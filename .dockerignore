@@ -3,6 +3,8 @@
 !server.mjs
 !store.mjs
 !view.mjs
+!cover-design.mjs
+!design-variants.mjs
 !site.css
 !site.js
 !Dockerfile

@@ -8,6 +8,8 @@ Run `npm start` with Node 22 or newer. Open `http://127.0.0.1:4173`. To enable `
 
 Run `npm test` to verify authenticated draft and publish, safe rendering, persistence, and the stale-edit guard.
 
+Run `npm ci`, `npx playwright install chromium --only-shell`, and `npm run test:browser` to exercise the browser file picker, draft preview, publication, and withdrawal with synthetic text. The verification workflow runs the same check with its pinned Playwright image. The serving image does not include Playwright or test data.
+
 ## Cover design review
 
 The ink and paper palette, restrained seal-red accent, and empty art well leave room for the author’s drawing. The three compositions use the same hierarchy, links, and synthetic chapter. Run `node review-cover.mjs` to produce a self-contained desktop and phone review sheet. CI attaches it to the exact checkout so the owner can review alternatives from a PR run.
