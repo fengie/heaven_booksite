@@ -18,6 +18,13 @@ jobs:
         with:
           persist-credentials: false
       - run: npm test
+      - name: Render the cover review
+        run: node review-cover.mjs > cover-review.html
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: cover-review-${{ github.sha }}
+          path: cover-review.html
+          if-no-files-found: error
   image:
     name: Verify Booksite image and revision
     runs-on: ubuntu-latest

@@ -1,3 +1,5 @@
+import { coverDesigns, publishedCover } from './cover-design.mjs';
+
 export const title = 'Shattered Dao Heart';
 const author = 'YouHui WuGui';
 const safe = value => String(value ?? '').replace(/[&<>"']/g, character =>
@@ -25,16 +27,17 @@ const chapterName = chapter => chapter.number === 0 ? 'Prologue' : `Chapter ${ch
 const chapterUrl = chapter => '/read/' + chapter.slug;
 const chapterCard = chapter => `<li><a href="${chapterUrl(chapter)}"><span>${chapterName(chapter)}</span><strong>${safe(chapter.title)}</strong><span aria-hidden="true">↗</span></a></li>`;
 
-export function home(chapters, links) {
+export function home(chapters, links, cover = publishedCover) {
+  if (!Object.hasOwn(coverDesigns, cover)) throw new TypeError('Unknown Booksite cover composition.');
   const first = chapters[0];
   const latest = chapters.at(-1);
-  return layout('Home', `<section class="hero">
+  return layout('Home', `<section class="hero" data-cover="${cover}">
 <div class="hero-text"><p class="edition">A cultivation novel</p><h1>Shattered<br>Dao Heart</h1>
 <p class="byline">By ${author} <span lang="zh">有悔无归</span></p>
 <div class="actions"><a class="button primary" href="${first ? chapterUrl(first) : '/chapters'}">${first ? 'Start reading' : 'Browse chapters'} <span aria-hidden="true">→</span></a>
 ${first ? '<a class="button quiet" data-resume hidden>Continue reading</a>' : ''}
 ${latest && latest !== first ? `<a class="button quiet" href="${chapterUrl(latest)}">Latest chapter</a>` : ''}</div>
-</div><figure class="art"><div class="paper"><span aria-hidden="true">✦</span></div><figcaption>Space for the author’s cover illustration</figcaption></figure>
+</div><figure class="art"><div class="paper" aria-hidden="true"></div><figcaption>Space for the author’s cover illustration</figcaption></figure>
 </section><section class="catalog recent"><div class="section-head"><h2>Chapters</h2><a href="/chapters">Chapter index →</a></div>
 ${chapters.length ? `<ol class="chapter-list">${chapters.slice(-3).reverse().map(chapterCard).join('')}</ol>` : '<p class="empty">Chapters will appear here as they’re published.</p>'}</section>`, links);
 }

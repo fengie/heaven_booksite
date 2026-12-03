@@ -20,7 +20,12 @@ h1{font-size:clamp(2.65rem,7vw,5.4rem);letter-spacing:-.045em;line-height:1;marg
 .art{margin:0;color:var(--muted);text-align:center}
 .paper{position:relative;min-height:22rem;aspect-ratio:4/5;max-height:38rem;display:grid;place-items:center;border:1px solid var(--line);background:var(--paper);color:var(--accent)}
 .paper::before{content:"";position:absolute;inset:.65rem;border:1px solid var(--line)}
-.paper span{border:1px solid var(--line);border-radius:50%;display:grid;place-items:center;width:32%;aspect-ratio:1;font-size:1.5rem}
+.hero[data-cover="folio"] .art{padding-inline-start:1.3rem;border-inline-start:1px solid var(--line)}
+.hero[data-cover="scroll"]{display:block;max-width:74rem;text-align:center}
+.hero[data-cover="scroll"] :is(.byline,.actions){justify-content:center}
+.hero[data-cover="scroll"] .art{margin-top:2.8rem}
+.hero[data-cover="scroll"] .paper{aspect-ratio:5/2;min-height:9rem;max-height:27rem}
+@media(min-width:701px){.hero[data-cover="colophon"]{grid-template-columns:minmax(18rem,.75fr) 1fr}.hero[data-cover="colophon"] .art{grid-column:1;grid-row:1}.hero[data-cover="colophon"] .hero-text{grid-column:2;grid-row:1}}
 figcaption{font-size:.82rem;margin-top:.7rem}
 .button{padding:.7rem 1rem;border:1px solid var(--ink);background:transparent;color:var(--ink);text-decoration:none;font-weight:600;cursor:pointer}
 .button.primary{background:var(--ink);color:var(--page)}

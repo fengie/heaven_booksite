@@ -1,6 +1,6 @@
 FROM node:22-bookworm-slim
 WORKDIR /app
-COPY --chown=node:node package.json server.mjs store.mjs view.mjs site.css site.js ./
+COPY --chown=node:node package.json server.mjs store.mjs view.mjs cover-design.mjs design-variants.mjs site.css site.js ./
 RUN install -d -m 0700 -o node -g node /data
 ARG BOOKSITE_SOURCE_SHA
 RUN printf '%s' "$BOOKSITE_SOURCE_SHA" | grep -Eq '^[a-f0-9]{40}$'
