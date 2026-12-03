@@ -144,9 +144,15 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
   const host = process.env.BOOKSITE_HOST || '127.0.0.1';
   if (host !== '127.0.0.1' && !process.env.BOOKSITE_DATA_DIR) throw Error('Configure persistent chapter storage.');
   const origin = process.env.BOOKSITE_ORIGIN || (host === '127.0.0.1' ? `http://127.0.0.1:${port}` : undefined);
+  const sourceSha = await readFile(new URL('./.booksite-image-revision', import.meta.url), 'utf8')
+    .then(contents => contents.trim())
+    .catch(error => {
+      if (error.code === 'ENOENT') return null;
+      throw error;
+    });
   createBooksite({
     directory: resolve(process.env.BOOKSITE_DATA_DIR || '.book-data'),
-    origin, ownerToken: process.env.BOOKSITE_OWNER_TOKEN, sourceSha: process.env.BOOKSITE_SOURCE_SHA,
+    origin, ownerToken: process.env.BOOKSITE_OWNER_TOKEN, sourceSha,
     links: { author: process.env.BOOKSITE_AUTHOR_URL || 'https://linktr.ee/YouHuiWuGui',
       patreon: process.env.BOOKSITE_PATREON_URL }
   }).listen(port, host, () => console.log(`Booksite listening on ${host}:${port}`));

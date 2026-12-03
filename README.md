@@ -22,6 +22,8 @@ Build the Docker image from the reviewed checkout with `docker build --build-arg
 
 Keep one serving instance on the storage mount. Stop parallel writers during a deployment or import. Back up the chapter directory before deploying. Rollback restores the previous application image separately from the manuscript data. Check the served revision, a public chapter route, and an owner-only draft flow after deployment.
 
+Run `bash scripts/smoke-image.sh heaven-booksite "$(git rev-parse HEAD)"` after building on Linux with Docker. It verifies the revision baked into the image, author access and a synthetic chapter surviving container replacement on a disposable private volume. The verification job runs the same command.
+
 The repository contains no manuscript data. The edition and chapter release schedule belong to the author. Illustration frames are reserved for the author’s art.
 
 ## Toolbox inheritance

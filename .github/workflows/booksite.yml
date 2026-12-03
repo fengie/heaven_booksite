@@ -34,6 +34,7 @@ jobs:
   image:
     name: Verify Booksite image and revision
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -44,11 +45,4 @@ jobs:
           revision="$(git rev-parse HEAD)"
           test "$revision" = "$GITHUB_SHA"
           docker build --build-arg "BOOKSITE_SOURCE_SHA=$revision" -t booksite-test .
-          test "$(docker image inspect --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}' booksite-test)" = "$revision"
-          container="$(docker run --rm -d -p 127.0.0.1::4173 booksite-test)"
-          trap 'docker stop "$container" >/dev/null' EXIT
-          address="$(docker port "$container" 4173/tcp)"
-          curl --fail --silent --show-error --retry 10 --retry-connrefused "http://$address/healthz"
-          curl --fail --silent --show-error "http://$address/version.json" |
-            jq --exit-status --arg revision "$revision" '.repository == "fengie/heaven_booksite" and .sha == $revision'
-          test "$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' "http://$address/studio")" = 503
+          bash scripts/smoke-image.sh booksite-test "$revision"
