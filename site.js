@@ -1,0 +1,57 @@
+const fileInput = document.querySelector('[data-import]');
+if (fileInput) {
+  fileInput.addEventListener('change', async () => {
+    const file = fileInput.files[0];
+    const status = document.querySelector('[data-file-status]');
+    if (!file) return;
+    if (file.size > 720000) {
+      status.textContent = 'Choose a smaller text file.';
+      return;
+    }
+    try {
+      const text = await file.text();
+      if (fileInput.files[0] !== file) return;
+      if (text.length > 180000 || text.includes('\0')) {
+        status.textContent = 'Choose a plain text or Markdown chapter under 180,000 characters.';
+        return;
+      }
+      document.querySelector('textarea[name="body"]').value = text;
+      status.textContent = 'File loaded into the editor. Review it before saving or publishing.';
+    } catch {
+      status.textContent = 'The file could not be opened.';
+    }
+  });
+}
+
+const prefs = {
+    get(key) { try { return localStorage.getItem(key); } catch { return null; } },
+    set(key, value) { try { localStorage.setItem(key, value); } catch {} }
+};
+const resume = document.querySelector('[data-resume]');
+const lastChapter = prefs.get('sdh-last-chapter');
+if (resume && /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(lastChapter || '') && lastChapter.length <= 96) {
+  resume.href = '/read/' + lastChapter;
+  resume.hidden = false;
+}
+const reader = document.querySelector('[data-reader]');
+if (reader) {
+  const sizes = ['regular', 'large', 'largest'];
+  prefs.set('sdh-last-chapter', reader.dataset.chapter);
+  const theme = document.querySelector('[data-theme]');
+  const size = document.querySelector('[data-text-size]');
+  reader.dataset.size = sizes.includes(prefs.get('sdh-size')) ? prefs.get('sdh-size') : sizes[0];
+  document.documentElement.dataset.theme = prefs.get('sdh-theme') === 'ink' ? 'ink' : 'paper';
+  theme.setAttribute('aria-pressed', String(document.documentElement.dataset.theme === 'ink'));
+  theme.addEventListener('click', () => {
+    const next = document.documentElement.dataset.theme === 'ink' ? 'paper' : 'ink';
+    document.documentElement.dataset.theme = next;
+    prefs.set('sdh-theme', next);
+    theme.setAttribute('aria-pressed', String(next === 'ink'));
+  });
+  size.addEventListener('click', () => {
+    const next = sizes[(sizes.indexOf(reader.dataset.size) + 1) % sizes.length];
+    reader.dataset.size = next;
+    prefs.set('sdh-size', next);
+    size.textContent = 'Text size · ' + next;
+  });
+}

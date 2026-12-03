@@ -1,0 +1,68 @@
+import assert from 'node:assert/strict';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import test from 'node:test';
+import { createBooksite } from '../server.mjs';
+
+test('drafts are private, explicit publication persists, and stale edits cannot replace it', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'heaven-booksite-test-'));
+  const token = 'synthetic-owner-token-for-test-only-1234';
+  const authorization = 'Basic ' + Buffer.from('owner:' + token).toString('base64');
+  let server;
+  t.after(async () => {
+    if (server?.listening) await new Promise(resolve => server.close(resolve));
+    await rm(directory, { recursive: true, force: true, maxRetries: 3 });
+  });
+  const origin = 'http://127.0.0.1:4173';
+  async function start() {
+    server = createBooksite({ directory, origin, ownerToken: token, links: { patreon: 'https://www.patreon.com/example' } });
+    await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+    return 'http://127.0.0.1:' + server.address().port;
+  }
+  let url = await start();
+  const chapter = { slug: 'prologue', number: '0', title: 'Synthetic prologue', body: '<script>draft text</script>', revision: '' };
+  const post = (changes, sentOrigin = origin) => fetch(url + '/studio', {
+    method: 'POST', redirect: 'manual', headers: { authorization, origin: sentOrigin },
+    body: new URLSearchParams({ ...chapter, ...changes })
+  });
+  assert.equal((await fetch(url + '/studio')).status, 401);
+  assert.equal((await post({ intent: 'publish' }, 'https://example.invalid')).status, 403);
+  assert.equal((await post({ intent: 'draft' })).status, 303);
+  assert.equal((await fetch(url + '/read/prologue')).status, 404);
+  assert.doesNotMatch(await (await fetch(url + '/chapters')).text(), /Synthetic prologue/);
+  const editor = await (await fetch(url + '/studio?chapter=prologue', { headers: { authorization } })).text();
+  const revision = /name="revision" value="([^"]+)"/.exec(editor)[1];
+  assert.equal((await post({ revision, intent: 'publish' })).status, 303);
+  assert.equal((await post({ revision, intent: 'publish', body: 'STALE EDIT' })).status, 409);
+  const current = await (await fetch(url + '/studio?chapter=prologue', { headers: { authorization } })).text();
+  const currentRevision = /name="revision" value="([^"]+)"/.exec(current)[1];
+  assert.equal((await post({ revision: currentRevision, intent: 'draft', body: 'UNPUBLISHED EDIT' })).status, 303);
+  await new Promise(resolve => server.close(resolve));
+  url = await start();
+  const response = await fetch(url + '/read/prologue');
+  const text = await response.text();
+  assert.equal(response.status, 200);
+  assert.match(text, /&lt;script&gt;draft text&lt;\/script&gt;/);
+  assert.doesNotMatch(text, /UNPUBLISHED EDIT|STALE EDIT|<script>draft text/);
+  assert.match(await (await fetch(url + '/')).text(), /href="https:\/\/www\.patreon\.com\/example"/);
+});
+
+test('a reader-only deployment reports its exact revision and keeps the studio disabled', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'heaven-booksite-read-only-'));
+  const sourceSha = '1234567890abcdef1234567890abcdef12345678';
+  const server = createBooksite({ directory, sourceSha });
+  t.after(async () => {
+    if (server.listening) await new Promise(resolve => server.close(resolve));
+    await rm(directory, { recursive: true, force: true });
+  });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  const url = 'http://127.0.0.1:' + server.address().port;
+  assert.equal(await (await fetch(url + '/healthz')).text(), 'ok\n');
+  const version = await fetch(url + '/version.json');
+  assert.equal(version.headers.get('cache-control'), 'no-store');
+  assert.deepEqual(await version.json(), { repository: 'fengie/heaven_booksite', sha: sourceSha });
+  assert.equal((await fetch(url + '/studio')).status, 503);
+  assert.equal((await fetch(url + '/studio', { method: 'POST' })).status, 503);
+  assert.equal((await fetch(url + '/chapters')).status, 200);
+});
