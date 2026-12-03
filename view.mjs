@@ -47,11 +47,14 @@ export function index(chapters, links) {
 ${chapters.length ? `<ol class="chapter-list">${chapters.map(chapterCard).join('')}</ol>` : '<p class="empty">Chapters will appear here as they’re published.</p>'}</section>`, links);
 }
 
-export function reader(chapter, before, after, links) {
-  const paragraphs = chapter.body.split(/\n\s*\n/).filter(Boolean).map(block => {
+function chapterProse(chapter) {
+  return chapter.body.split(/\n\s*\n/).filter(Boolean).map(block => {
     if (/^(?:\*\s*){3}$/.test(block)) return '<hr>';
     return '<p>' + safe(block).replaceAll('\n', '<br>') + '</p>';
   }).join('');
+}
+
+export function reader(chapter, before, after, links) {
   const navigation = `<nav class="chapter-nav" aria-label="Chapter navigation">
 ${before ? `<a rel="prev" href="${chapterUrl(before)}">← Previous</a>` : '<span></span>'}
 <a href="/chapters">Chapter index</a>
@@ -59,7 +62,14 @@ ${after ? `<a rel="next" href="${chapterUrl(after)}">Next →</a>` : '<span></sp
   return layout(chapter.title, `<article class="reader" data-reader data-chapter="${chapter.slug}">
 <header><p class="edition">${chapterName(chapter)}</p><h1>${safe(chapter.title)}</h1>
 <div class="reading-controls"><button type="button" data-text-size>Text size</button><button type="button" data-theme>Reading theme</button></div></header>
-${navigation}<div class="prose">${paragraphs}</div>${navigation}</article>`, links);
+${navigation}<div class="prose">${chapterProse(chapter)}</div>${navigation}</article>`, links);
+}
+
+export function draftPreview(chapter, links) {
+  return layout('Draft preview', `<article class="reader">
+<p class="notice">Private draft preview · <a href="/studio?chapter=${chapter.slug}">Return to editor</a></p>
+<header><p class="edition">${chapterName(chapter)}</p><h1>${safe(chapter.title)}</h1></header>
+<div class="prose">${chapterProse(chapter)}</div></article>`, links, true);
 }
 
 export function studio(records, selected, links, message = '') {
@@ -68,7 +78,7 @@ export function studio(records, selected, links, message = '') {
 ${message ? `<p role="status" class="notice">${safe(message)}</p>` : ''}
 <div class="studio-layout"><aside><h2>Chapters</h2><p><a href="/studio">New chapter</a></p>
 ${records.length ? `<ul>${records.map(record => `<li><a href="/studio?chapter=${record.draft.slug}">${safe(record.draft.title)}</a> <small>${record.published ? 'Published' : 'Draft'}</small></li>`).join('')}</ul>` : '<p>No chapters yet.</p>'}</aside>
-<form method="post" action="/studio">
+<div><form method="post" action="/studio">
 <input type="hidden" name="revision" value="${safe(selected?.revision)}">
 <div class="fields"><label>Chapter number<input name="number" type="number" min="0" max="10000" required value="${safe(chapter?.number)}"></label>
 <label>Chapter URL slug<input name="slug" required maxlength="96" pattern="[a-z0-9]+(-[a-z0-9]+)*" ${chapter ? 'readonly' : ''} value="${safe(chapter?.slug)}"></label></div>
@@ -77,6 +87,13 @@ ${records.length ? `<ul>${records.map(record => `<li><a href="/studio?chapter=${
 <p data-file-status role="status"></p>
 <label>Chapter text<textarea name="body" rows="16" required maxlength="180000">${safe(chapter?.body)}</textarea></label>
 <p>Use blank lines between paragraphs. A line of three asterisks makes a scene break.</p>
-<div class="actions"><button class="button" name="intent" value="draft">Save draft</button><button class="button primary" name="intent" value="publish">Publish chapter</button></div>
-</form></div></section>`, links, true);
+<div class="actions"><button class="button" name="intent" value="draft">Save draft</button><button class="button primary" name="intent" value="publish">Publish chapter</button>
+${chapter ? `<a href="/studio?chapter=${chapter.slug}&amp;view=preview">Preview saved draft</a>` : ''}</div>
+</form>
+${selected?.published ? `<details class="unpublish"><summary>Take the chapter offline</summary>
+<form method="post" action="/studio"><input type="hidden" name="slug" value="${chapter.slug}">
+<input type="hidden" name="revision" value="${safe(selected.revision)}">
+<p>The public chapter will be removed. Your saved draft will remain in the studio.</p>
+<button class="button" name="intent" value="unpublish">Unpublish chapter</button></form></details>` : ''}
+</div></div></section>`, links, true);
 }

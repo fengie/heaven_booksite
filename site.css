@@ -58,5 +58,7 @@ h2{font-size:2rem;margin:.3em 0}
 .studio input:not([type=hidden]),.studio textarea{display:block;width:100%;color:var(--ink);background:var(--paper);border:1px solid var(--line);padding:.5rem}
 .studio textarea{resize:vertical;font-family:var(--serif)}
 .notice{border-left:2px solid var(--accent);padding-left:.7rem}
+.unpublish{margin-top:1.8rem;padding-top:1rem;border-top:1px solid var(--line)}
+.unpublish summary{cursor:pointer;width:fit-content}
 .foot{font-size:.85rem;border-top:1px solid var(--line);border-bottom:0;color:var(--muted);flex-wrap:wrap}
 @media(max-width:700px){.hero,.studio-layout{grid-template-columns:1fr}.hero{gap:2rem}.paper{min-height:0;max-height:24rem}.mast{align-items:flex-start;flex-direction:column}.chapter-list a{grid-template-columns:5rem 1fr auto}.fields{grid-template-columns:1fr}}

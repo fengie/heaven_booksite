@@ -33,15 +33,15 @@ export function createLibrary(directory) {
     return records.filter(Boolean);
   }
 
-  function save(slug, chapter, publish, revision) {
+  function save(slug, chapter, intent, revision) {
     const operation = pending.then(async () => {
       await ready();
       const previous = await read(slug);
-      if ((previous?.revision ?? '') !== revision) return false;
+      if ((previous?.revision ?? '') !== revision || (intent === 'unpublish' && !previous?.published)) return false;
       const next = {
         revision: randomUUID(),
-        draft: chapter,
-        published: publish ? chapter : previous?.published ?? null
+        draft: intent === 'unpublish' ? previous.draft : chapter,
+        published: intent === 'publish' ? chapter : intent === 'unpublish' ? null : previous?.published ?? null
       };
       const temp = join(directory, '.' + randomUUID() + '.tmp');
       try {

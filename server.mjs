@@ -4,7 +4,7 @@ import { createServer } from 'node:http';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { createLibrary, validSlug } from './store.mjs';
-import { home, index, layout, ordered, reader, studio } from './view.mjs';
+import { draftPreview, home, index, layout, ordered, reader, studio } from './view.mjs';
 
 const maxBodyBytes = 2 * 1024 * 1024;
 const assets = new Map([
@@ -15,8 +15,12 @@ const digest = text => createHash('sha256').update(text).digest();
 const fixedHeaders = {
   'Content-Security-Policy': "default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
   'X-Content-Type-Options': 'nosniff',
-  'Referrer-Policy': 'no-referrer'
+  // Native same-site form navigation must send its Origin for the studio check.
+  'Referrer-Policy': 'same-origin'
 };
+const noStore = { 'Cache-Control': 'no-store' };
+const studioMessages = new Map([['draft', 'Draft saved.'], ['publish', 'Chapter published.'],
+  ['unpublish', 'Chapter unpublished. The draft is still available.']]);
 
 function urlLink(value) {
   if (!value) return null;
@@ -36,19 +40,23 @@ async function readForm(request) {
     chunks.push(chunk);
   }
   const form = new URLSearchParams(Buffer.concat(chunks).toString('utf8'));
-  for (const key of ['number', 'slug', 'title', 'body', 'revision', 'intent']) {
+  for (const key of ['slug', 'revision', 'intent']) {
     if (form.getAll(key).length !== 1) return null;
   }
   const slug = form.get('slug');
+  const intent = form.get('intent');
+  const revision = form.get('revision');
+  if (!validSlug(slug) || !studioMessages.has(intent) || (revision && !/^[a-f0-9-]{36}$/.test(revision))) return null;
+  if (intent === 'unpublish') return revision ? { slug, chapter: null, intent, revision } : null;
+  for (const key of ['number', 'title', 'body']) {
+    if (form.getAll(key).length !== 1) return null;
+  }
   const number = form.get('number');
   const title = form.get('title').trim();
   const body = form.get('body').replaceAll('\r\n', '\n').trim();
-  const intent = form.get('intent');
-  const revision = form.get('revision');
-  if (!validSlug(slug) || !/^\d{1,5}$/.test(number) || Number(number) > 10000 ||
-      !title || title.length > 160 || !body || body.length > 180000 ||
-      !['draft', 'publish'].includes(intent) || (revision && !/^[a-f0-9-]{36}$/.test(revision))) return null;
-  return { chapter: { slug, number: Number(number), title, body }, publish: intent === 'publish', revision };
+  if (!/^\d{1,5}$/.test(number) || Number(number) > 10000 ||
+      !title || title.length > 160 || !body || body.length > 180000) return null;
+  return { slug, chapter: { slug, number: Number(number), title, body }, intent, revision };
 }
 
 export function createBooksite({ directory, origin, ownerToken, links = {}, sourceSha = null }) {
@@ -99,31 +107,31 @@ export function createBooksite({ directory, origin, ownerToken, links = {}, sour
             return failure(403, 'Request refused', 'Open the chapter editor from the main site before submitting.');
           const input = await readForm(request);
           if (!input) return failure(400, 'Check the chapter fields', 'Use a unique chapter slug, a title, and a text file within the upload limit.');
-          const saved = await library.save(input.chapter.slug, input.chapter, input.publish, input.revision);
+          const saved = await library.save(input.slug, input.chapter, input.intent, input.revision);
           if (!saved) return failure(409, 'Chapter changed', 'Open the latest saved chapter before applying these edits.');
-          return send(303, '', { 'Location': '/studio?chapter=' + input.chapter.slug + '&status=' +
-            (input.publish ? 'published' : 'draft'), 'Cache-Control': 'no-store' });
+          return send(303, '', { ...noStore, Location: '/studio?chapter=' + input.slug + '&status=' + input.intent });
         }
         if (!reading) return failure(405, 'Method unavailable', 'Use the chapter editor to submit changes.', { Allow: 'GET, HEAD, POST' });
         const slug = url.searchParams.get('chapter');
         const selected = slug ? await library.read(slug) : null;
         if (slug && !selected) return failure(404, 'Chapter not found', 'Choose a saved chapter in the studio.');
-        const status = url.searchParams.get('status');
-        const message = status === 'published' ? 'Chapter published.' : status === 'draft' ? 'Draft saved.' : '';
+        if (selected && url.searchParams.get('view') === 'preview')
+          return send(200, draftPreview(selected.draft, navigation), noStore);
+        const message = studioMessages.get(url.searchParams.get('status'));
         const records = (await library.list()).sort((a, b) => a.draft.number - b.draft.number);
-        return send(200, studio(records, selected, navigation, message), { 'Cache-Control': 'no-store' });
+        return send(200, studio(records, selected, navigation, message), noStore);
       }
 
       if (!reading) return failure(405, 'Method unavailable', 'Open the chapter index to read.', { Allow: 'GET, HEAD' });
       if (route !== '/' && route !== '/chapters' && !route.startsWith('/read/'))
         return failure(404, 'Page not found', 'The chapter index lists all published chapters.');
       const chapters = ordered((await library.list()).map(record => record.published).filter(Boolean));
-      if (route === '/') return send(200, home(chapters, navigation));
-      if (route === '/chapters') return send(200, index(chapters, navigation));
+      if (route === '/') return send(200, home(chapters, navigation), noStore);
+      if (route === '/chapters') return send(200, index(chapters, navigation), noStore);
       const slug = route.slice(6);
       const position = chapters.findIndex(chapter => chapter.slug === slug);
       if (position === -1) return failure(404, 'Chapter not found', 'The chapter index lists all published chapters.');
-      return send(200, reader(chapters[position], chapters[position - 1], chapters[position + 1], navigation));
+      return send(200, reader(chapters[position], chapters[position - 1], chapters[position + 1], navigation), noStore);
     } catch {
       if (!response.headersSent && !response.destroyed)
         failure(500, 'The page could not be loaded', 'Try again in a moment.');

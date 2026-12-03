@@ -27,7 +27,10 @@ test('drafts are private, explicit publication persists, and stale edits cannot 
     body: new URLSearchParams({ ...chapter, ...changes })
   });
   assert.equal((await fetch(url + '/studio')).status, 401);
+  const studio = await fetch(url + '/studio', { headers: { authorization } });
+  assert.equal(studio.headers.get('referrer-policy'), 'same-origin');
   assert.equal((await post({ intent: 'publish' }, 'https://example.invalid')).status, 403);
+  assert.equal((await post({ intent: 'publish' }, 'null')).status, 403);
   assert.equal((await post({ intent: 'draft' })).status, 303);
   assert.equal((await fetch(url + '/read/prologue')).status, 404);
   assert.doesNotMatch(await (await fetch(url + '/chapters')).text(), /Synthetic prologue/);
@@ -46,6 +49,34 @@ test('drafts are private, explicit publication persists, and stale edits cannot 
   assert.match(text, /&lt;script&gt;draft text&lt;\/script&gt;/);
   assert.doesNotMatch(text, /UNPUBLISHED EDIT|STALE EDIT|<script>draft text/);
   assert.match(await (await fetch(url + '/')).text(), /href="https:\/\/www\.patreon\.com\/example"/);
+
+  const previewUrl = url + '/studio?chapter=prologue&view=preview';
+  assert.equal((await fetch(previewUrl)).status, 401);
+  const preview = await fetch(previewUrl, { headers: { authorization } });
+  assert.equal(preview.headers.get('cache-control'), 'no-store');
+  const privatePage = await preview.text();
+  assert.match(privatePage, /<p>UNPUBLISHED EDIT<\/p>/);
+  assert.doesNotMatch(privatePage, /<textarea|data-reader/);
+  const savedEditor = await (await fetch(url + '/studio?chapter=prologue', { headers: { authorization } })).text();
+  const savedRevision = /name="revision" value="([^"]+)"/.exec(savedEditor)[1];
+  const unpublish = (revision, sentOrigin = origin) => fetch(url + '/studio', {
+    method: 'POST', redirect: 'manual', headers: { authorization, origin: sentOrigin },
+    body: new URLSearchParams({ slug: 'prologue', revision, intent: 'unpublish' })
+  });
+  assert.equal((await unpublish(savedRevision, 'https://example.invalid')).status, 403);
+  assert.equal((await unpublish(currentRevision)).status, 409);
+  assert.equal((await fetch(url + '/read/prologue')).status, 200);
+  assert.equal((await unpublish(savedRevision)).status, 303);
+  assert.equal((await fetch(url + '/read/prologue')).status, 404);
+  assert.doesNotMatch(await (await fetch(url + '/chapters')).text(), /Synthetic prologue/);
+  assert.equal((await post({ revision: savedRevision, intent: 'publish' })).status, 409);
+  const withdrawnEditor = await (await fetch(url + '/studio?chapter=prologue', { headers: { authorization } })).text();
+  assert.match(withdrawnEditor, /UNPUBLISHED EDIT/);
+  const withdrawnRevision = /name="revision" value="([^"]+)"/.exec(withdrawnEditor)[1];
+  assert.equal((await post({ revision: withdrawnRevision, intent: 'publish', body: 'Revised edition' })).status, 303);
+  const restored = await fetch(url + '/read/prologue');
+  assert.equal(restored.headers.get('cache-control'), 'no-store');
+  assert.match(await restored.text(), /Revised edition/);
 });
 
 test('a reader-only deployment reports its exact revision and keeps the studio disabled', async t => {
