@@ -64,3 +64,53 @@ test('rejects an ambiguous origin or revision before making any request', async 
   await assert.rejects(checkDeployedRevision(origin, 'abcd', fetchResponse), /full verified Booksite/);
   assert.deepEqual(requests, []);
 });
+
+const privateDraft = { origin: origin + '/', slug: 'synthetic-private-draft', ownerToken: 'x'.repeat(40) };
+
+function draftTransport(entries, publicStatus = 404) {
+  const requests = [];
+  const fetchResponse = async (url, options) => {
+    assert.equal(url.origin, origin);
+    assert.equal(options.redirect, 'error');
+    const authorization = options.headers?.authorization;
+    requests.push([url.pathname + url.search, options.method, Boolean(authorization)]);
+    if (url.pathname === '/read/' + privateDraft.slug) return new Response(null, { status: publicStatus, headers: noStore });
+    if (url.search) {
+      assert.equal(url.pathname, '/studio');
+      assert.equal(url.search, '?chapter=synthetic-private-draft&view=preview');
+      if (authorization) assert.equal(authorization, 'Basic ' + Buffer.from('owner:' + privateDraft.ownerToken).toString('base64'));
+      return new Response(null, { status: authorization ? 200 : 401, headers: noStore });
+    }
+    assert.equal(authorization, undefined);
+    return entries[url.pathname];
+  };
+  return { requests, fetchResponse };
+}
+
+test('checks an existing private draft without posting, reading its body, or forwarding credentials', async () => {
+  const { requests, fetchResponse } = draftTransport(responses());
+  const result = await checkDeployedRevision(origin, sha, fetchResponse, privateDraft);
+  assert.deepEqual(result, { origin, repository, revision: sha, health: 'ok', anonymousStudio: 'denied', privateDraft: 'verified' });
+  assert.deepEqual(requests, [
+    ['/healthz', 'GET', false], ['/version.json', 'GET', false], ['/studio', 'HEAD', false],
+    ['/read/synthetic-private-draft', 'HEAD', false],
+    ['/studio?chapter=synthetic-private-draft&view=preview', 'HEAD', false],
+    ['/studio?chapter=synthetic-private-draft&view=preview', 'HEAD', true]
+  ]);
+});
+
+test('refuses the draft check before authentication if origin, revision or privacy verification fails', async () => {
+  const invalid = draftTransport({});
+  for (const overrides of [{ origin: 'https://elsewhere.example.test' }, { slug: '../draft' }, { ownerToken: 'short' }])
+    await assert.rejects(checkDeployedRevision(origin, sha, invalid.fetchResponse, { ...privateDraft, ...overrides }),
+      /draft check requires the configured HTTPS origin/);
+  assert.equal(invalid.requests.length, 0);
+
+  const stale = draftTransport(responses());
+  await assert.rejects(checkDeployedRevision(origin, 'b'.repeat(40), stale.fetchResponse, privateDraft), /different source/);
+  assert.equal(stale.requests.length, 3);
+  const published = draftTransport(responses(), 200);
+  await assert.rejects(checkDeployedRevision(origin, sha, published.fetchResponse, privateDraft),
+    /^Error: Public chapter route did not return uncached HTTP 404\.$/);
+  assert.ok(published.requests.every(([, , authenticated]) => !authenticated));
+});

@@ -1,4 +1,5 @@
 import { pathToFileURL } from 'node:url';
+import { validSlug } from '../store.mjs';
 
 const repository = 'fengie/heaven_booksite';
 
@@ -14,20 +15,25 @@ async function readSmallResponse(response) {
   return body + decoder.decode();
 }
 
-export async function checkDeployedRevision(address, revision, fetchResponse = fetch) {
+export async function checkDeployedRevision(address, revision, fetchResponse = fetch, privateDraft) {
   const origin = new URL(address);
   if (origin.protocol !== 'https:' || origin.href !== origin.origin + '/')
     throw new Error('Enter the exact public HTTPS origin.');
   if (!/^[a-f0-9]{40}$/.test(revision))
     throw new Error('Enter the full verified Booksite source revision.');
+  if (privateDraft && (![origin.origin, origin.href].includes(privateDraft.origin) || !validSlug(privateDraft.slug) ||
+      typeof privateDraft.ownerToken !== 'string' || !/^[a-zA-Z0-9_-]{32,128}$/.test(privateDraft.ownerToken) ||
+      process.env.NODE_TLS_REJECT_UNAUTHORIZED === '0'))
+    throw new Error('The draft check requires the configured HTTPS origin, a draft slug, and an owner token with TLS verification enabled.');
 
-  async function request(path, status, method = 'GET') {
+  async function request(path, status, method = 'GET', { authorization, label = path } = {}) {
     const response = await fetchResponse(new URL(path, origin), {
-      method, redirect: 'error', signal: AbortSignal.timeout(5000)
+      method, redirect: 'error', signal: AbortSignal.timeout(5000),
+      ...(authorization ? { headers: { authorization } } : {})
     });
     if (response.status !== status || !/(?:^|,)\s*no-store\s*(?:,|$)/i.test(response.headers.get('cache-control') ?? '')) {
       await response.body?.cancel();
-      throw new Error(`${path} did not return uncached HTTP ${status}.`);
+      throw new Error(`${label} did not return uncached HTTP ${status}.`);
     }
     return response;
   }
@@ -44,13 +50,30 @@ export async function checkDeployedRevision(address, revision, fetchResponse = f
   if (!/^Basic\s+realm="Shattered Dao Heart studio"/i.test(studio.headers.get('www-authenticate') ?? ''))
     throw new Error('The deployed author studio did not return its owner challenge.');
 
-  return { origin: origin.origin, repository, revision, health: 'ok', anonymousStudio: 'denied' };
+  const report = { origin: origin.origin, repository, revision, health: 'ok', anonymousStudio: 'denied' };
+  if (privateDraft) {
+    const preview = `/studio?chapter=${privateDraft.slug}&view=preview`;
+    await Promise.all([
+      request('/read/' + privateDraft.slug, 404, 'HEAD', { label: 'Public chapter route' }),
+      request(preview, 401, 'HEAD', { label: 'Anonymous draft preview' })
+    ]);
+    const authorization = 'Basic ' + Buffer.from('owner:' + privateDraft.ownerToken).toString('base64');
+    await request(preview, 200, 'HEAD', { authorization, label: 'Owner draft preview' });
+    report.privateDraft = 'verified';
+  }
+  return report;
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   try {
-    if (process.argv.length !== 4) throw new Error('Usage: node scripts/check-deployed-revision.mjs HTTPS_ORIGIN SOURCE_SHA');
-    process.stdout.write(JSON.stringify(await checkDeployedRevision(...process.argv.slice(2))) + '\n');
+    const [address, revision, option, ...extra] = process.argv.slice(2);
+    if (!address || !revision || (option !== undefined && option !== '--check-draft') || extra.length)
+      throw new Error('Usage: node scripts/check-deployed-revision.mjs HTTPS_ORIGIN SOURCE_SHA [--check-draft]');
+    const privateDraft = option ? {
+      origin: process.env.BOOKSITE_ORIGIN, slug: process.env.BOOKSITE_PROBE_DRAFT,
+      ownerToken: process.env.BOOKSITE_OWNER_TOKEN
+    } : undefined;
+    process.stdout.write(JSON.stringify(await checkDeployedRevision(address, revision, fetch, privateDraft)) + '\n');
   } catch (error) {
     process.stderr.write(`Booksite deployment check failed: ${error.message}\n`);
     process.exitCode = 1;
