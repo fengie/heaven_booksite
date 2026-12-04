@@ -8,8 +8,15 @@ test "$(docker image inspect --format '{{ index .Config.Labels "org.opencontaine
 
 volume=$(docker volume create)
 container=
+restored_volume=
+backup_directory=
 cleanup() {
   if [[ -n "$container" ]]; then docker rm -f "$container" >/dev/null || true; fi
+  if [[ -n "$restored_volume" ]]; then docker volume rm "$restored_volume" >/dev/null; fi
+  if [[ -n "$backup_directory" ]]; then
+    rm -f "$backup_directory/chapters.tar"
+    rmdir "$backup_directory"
+  fi
   docker volume rm "$volume" >/dev/null
 }
 trap cleanup EXIT
@@ -68,8 +75,11 @@ test "$(curl --silent --show-error --max-time 5 --output /dev/null --write-out '
   --data-urlencode "slug=smoke-chapter" --data-urlencode "number=1" \
   --data-urlencode "title=Smoke chapter" --data-urlencode "body=Synthetic publishing witness." \
   --data-urlencode "revision=" --data-urlencode "intent=publish" "$url/studio")" = 303
-docker exec --user 1000:1000 "$container" node -e \
-  'const file = require("node:fs").statSync("/data/smoke-chapter.json"); if (file.uid !== 1000 || file.gid !== 1000 || (file.mode & 0o777) !== 0o600) process.exit(1);'
+verify_chapter_permissions() {
+  docker exec --user 1000:1000 "$container" node -e \
+    'const file = require("node:fs").statSync("/data/smoke-chapter.json"); if (file.uid !== 1000 || file.gid !== 1000 || (file.mode & 0o777) !== 0o600) process.exit(1);'
+}
+verify_chapter_permissions
 
 draft_revision=$(docker exec --user 1000:1000 "$container" node -p 'require("/data/smoke-chapter.json").revision')
 test "$(curl --silent --show-error --max-time 5 --output /dev/null --write-out '%{http_code}' \
@@ -81,9 +91,34 @@ test "$(curl --silent --show-error --max-time 5 --output /dev/null --write-out '
 docker stop "$container" >/dev/null
 container=
 start --env "BOOKSITE_OWNER_TOKEN=$token" --env "BOOKSITE_ORIGIN=$origin"
-preview=$(curl --fail --silent --show-error --max-time 5 --user "owner:$token" "$url/studio?chapter=smoke-chapter&view=preview")
-[[ "$preview" == *"Synthetic private revision."* ]]
-test "$(curl --silent --show-error --max-time 5 --output /dev/null --write-out '%{http_code}' "$url/studio?chapter=smoke-chapter&view=preview")" = 401
+verify_private_preview() {
+  local preview_url="$url/studio?chapter=smoke-chapter&view=preview"
+  local preview
+  preview=$(curl --fail --silent --show-error --max-time 5 --user "owner:$token" "$preview_url")
+  [[ "$preview" == *"Synthetic private revision."* ]]
+  test "$(curl --silent --show-error --max-time 5 --output /dev/null --write-out '%{http_code}' "$preview_url")" = 401
+}
+verify_private_preview
+
+docker stop "$container" >/dev/null
+container=
+umask 077
+backup_directory=$(mktemp -d)
+backup="$backup_directory/chapters.tar"
+docker run --rm --network none --read-only --entrypoint tar \
+  --volume "$volume:/data:ro,nocopy" "$image" -C /data -cf - . > "$backup"
+test -s "$backup"
+
+restored_volume=$(docker volume create)
+chapterMount="$restored_volume:/data:nocopy"
+docker run --rm --network none --read-only --user 0:0 --entrypoint sh \
+  --volume "$chapterMount" "$image" -ec 'chown 1000:1000 /data && chmod 0700 /data'
+docker run --rm -i --network none --read-only --entrypoint sh \
+  --volume "$chapterMount" "$image" -ec 'umask 077; exec tar --no-same-owner --no-same-permissions -C /data -xf -' < "$backup"
+
+start --env "BOOKSITE_OWNER_TOKEN=$token" --env "BOOKSITE_ORIGIN=$origin"
+verify_private_preview
+verify_chapter_permissions
 
 docker stop "$container" >/dev/null
 container=
@@ -92,4 +127,4 @@ test "$(curl --silent --show-error --max-time 5 --output /dev/null --write-out '
 chapter=$(curl --fail --silent --show-error --max-time 5 "$url/read/smoke-chapter")
 [[ "$chapter" == *"Synthetic publishing witness."* ]]
 [[ "$chapter" != *"Synthetic private revision."* ]]
-printf '%s\n' 'Booksite image revision, studio access and chapter persistence verified.'
+printf '%s\n' 'Booksite revision, studio access, chapter persistence and backup restore verified.'
