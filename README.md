@@ -24,6 +24,8 @@ The review sheet compares all three chapter openings using an identical syntheti
 
 Chapters with more than one scene have a collapsible scene index in the reader and draft preview. It uses the author’s scene breaks and works without JavaScript. Public links use the same revision-specific passage targets as Continue Reading.
 
+Continue Reading appears on the home page and chapter index when the reader has a saved position in a published chapter. The index uses the chapter’s own folio mark and title.
+
 ## Deployment configuration
 
 The Toolbox source policy covers fast-forward updates to managed checkouts. The web application has a separate deployment contract in `.heaven/app-update-policy.json`. The signed archive is ready for import on a suitable host. Serving it requires a host with HTTPS and persistent private chapter storage.

@@ -122,6 +122,7 @@ test('the owner can upload, preview, publish and withdraw a chapter from a real 
   await plainPage.goto('/chapters');
   assert.equal(await plainPage.locator('[data-chapter-index]').getByRole('link').count(), 2);
   assert.equal(await plainPage.getByRole('searchbox').count(), 0);
+  assert.equal(await plainPage.getByRole('link', {name:/Continue reading/}).count(), 0);
   const nextOpening = await plainPage.locator('a[href="/read/second"] .folio-mark').getAttribute('data-opening');
   await plainPage.setViewportSize({width:320,height:840});
   await plainPage.goto(chapter);
@@ -161,6 +162,17 @@ test('the owner can upload, preview, publish and withdraw a chapter from a real 
   await resume.click();
   await page.waitForURL(chapter + '#' + passage);
   assert.ok(await marker.evaluate(node => Math.abs(node.getBoundingClientRect().top) <= 16));
+  for (const width of [1200, 320]) {
+    await page.setViewportSize({ width, height: 840 });
+    await page.goto('/chapters');
+    const indexResume = page.getByRole('link', { name: 'Continue reading Synthetic Chapter' });
+    assert.equal(await indexResume.getAttribute('href'), chapter + '#' + passage);
+    assert.equal(await indexResume.locator('.folio-mark').getAttribute('data-opening'), opening);
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    await indexResume.click();
+    await page.waitForURL(chapter + '#' + passage);
+    assert.ok(await marker.evaluate(node => Math.abs(node.getBoundingClientRect().top) <= 16));
+  }
   await page.goto(studio);
   await page.getByLabel('Chapter text').fill([prose, ...paragraphs, 'Revised ending.'].join('\n\n'));
   await submit('Publish chapter', 'publish');
@@ -177,6 +189,8 @@ test('the owner can upload, preview, publish and withdraw a chapter from a real 
   await page.goto('/');
   assert.equal(await page.getByRole('link', { name: /Start reading/ }).getAttribute('href'), '/read/second');
   assert.equal(await resume.count(), 0);
+  await page.goto('/chapters');
+  assert.equal(await page.getByRole('link', { name: /Continue reading/ }).count(), 0);
 });
 
 test('authored openings have distinct layouts and fit narrow screens', { timeout: 15000 }, async t => {
@@ -205,7 +219,7 @@ test('authored openings have distinct layouts and fit narrow screens', { timeout
   assert.equal(desktop.size, 3);
   for (const width of ['desktop', 'phone']) {
     const frame = page.frameLocator(`iframe[title="Chapter index on ${width}"]`);
-    const marks = await frame.locator('.folio-mark').evaluateAll(nodes =>
+    const marks = await frame.locator('[data-chapter-index] .folio-mark').evaluateAll(nodes =>
       nodes.map(node => node.dataset.opening));
     assert.deepEqual(new Set(marks), new Set(['margin', 'inscription', 'register']));
   }

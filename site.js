@@ -50,14 +50,23 @@ const prefs = {
     get(key) { try { return localStorage.getItem(key); } catch { return null; } },
     set(key, value) { try { localStorage.setItem(key, value); } catch {} }
 };
-const resume = document.querySelector('[data-resume]');
+const homeResume = document.querySelector('[data-resume]');
+const indexResume = document.querySelector('[data-index-resume]');
 const lastChapter = prefs.get('sdh-last-chapter');
-if (resume && resume.dataset.resume.split(' ').includes(lastChapter)) {
+const lastChapterUrl = '/read/' + lastChapter;
+const indexEntry = indexResume && lastChapter && Array.from(chapterIndex.children, row => row.firstElementChild)
+  .find(link => link.getAttribute('href') === lastChapterUrl);
+const resume = indexEntry ? indexResume : homeResume;
+if (indexEntry || homeResume?.dataset.resume.split(' ').includes(lastChapter)) {
   const savedPosition = prefs.get('sdh-reading-position') || '';
   const [savedChapter, passage] = savedPosition.split('#');
   const fragment = savedChapter === lastChapter && /^passage-[0-9a-f]{12}-[1-9][0-9]{0,5}$/.test(passage)
     ? '#' + passage : '';
-  resume.href = '/read/' + lastChapter + fragment;
+  resume.href = lastChapterUrl + fragment;
+  if (indexEntry) {
+    indexResume.querySelector('[data-resume-title]').textContent = indexEntry.querySelector('.index-entry strong').textContent;
+    indexResume.querySelector('.folio-mark').dataset.opening = indexEntry.querySelector('.folio-mark').dataset.opening;
+  }
   resume.hidden = false;
 }
 const publishedReader = document.querySelector('[data-reader]');
