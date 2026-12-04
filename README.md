@@ -79,7 +79,7 @@ bash scripts/smoke-image.sh "heaven-booksite:sha-$BOOKSITE_SHA" "$BOOKSITE_SHA" 
   "heaven-booksite:sha-$PREVIOUS_SHA" "$PREVIOUS_SHA"
 ```
 
-The rehearsal writes a synthetic published chapter and private draft with the candidate, then verifies both with the previous image on the same volume. It restores the volume backup and verifies the candidate again. Use the result as compatibility evidence alongside the actual host rollback checks.
+The rehearsal writes a synthetic published chapter and private draft with the candidate and restores a backup to a fresh volume. Compose then verifies the candidate, rolls back to the previous image, and returns to the candidate on that same restored volume. Each replacement verifies the served revision and reads both chapter versions. Use the result as compatibility evidence alongside the actual host rollback checks.
 
 The image workflow runs the deployment check against the reloaded Docker image through a loopback HTTPS reverse proxy. A disposable certificate and chapter volume let the check verify the served revision, studio origin enforcement, and owner-only preview before the archive is attested.
 

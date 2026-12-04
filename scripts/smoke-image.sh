@@ -131,15 +131,7 @@ verify_public_chapter() {
   [[ "$chapter" != *"Synthetic private revision."* ]]
 }
 
-if [[ -n "$previous_image" ]]; then
-  docker stop "$container" >/dev/null
-  container=
-  start "$previous_image" "$previous_revision" --env "BOOKSITE_OWNER_TOKEN=$token" --env "BOOKSITE_ORIGIN=$origin"
-  verify_public_chapter
-  verify_private_preview
-  verify_chapter_permissions
-  printf 'Booksite rollback rehearsal verified %s with the unchanged synthetic chapter volume.\n' "$previous_revision"
-fi
+verify_public_chapter
 
 docker stop "$container" >/dev/null
 container=
@@ -157,15 +149,26 @@ docker run --rm --network none --read-only --user 0:0 --entrypoint sh \
 docker run --rm -i --network none --read-only --entrypoint sh \
   --volume "$chapterMount" "$image" -ec 'umask 077; exec tar --no-same-owner --no-same-permissions -C /data -xf -' < "$backup"
 
-export BOOKSITE_IMAGE="$image" BOOKSITE_CHAPTER_VOLUME="$restored_volume" BOOKSITE_PORT=0
+export BOOKSITE_CHAPTER_VOLUME="$restored_volume" BOOKSITE_PORT=0
 export BOOKSITE_OWNER_TOKEN="$token" BOOKSITE_ORIGIN="$origin"
 compose=(docker compose -f "$(dirname "$0")/../compose.yaml" -p "booksite-smoke-${restored_volume:0:16}")
-"${compose[@]}" up -d
-container=$("${compose[@]}" ps -q booksite)
-verify_running_image "$revision"
-verify_public_chapter
-verify_private_preview
-verify_chapter_permissions
+verify_compose_release() {
+  export BOOKSITE_IMAGE="$1"
+  "${compose[@]}" up -d
+  container=$("${compose[@]}" ps -q booksite)
+  verify_running_image "$2"
+  verify_public_chapter
+  verify_private_preview
+  verify_chapter_permissions
+}
+verify_compose_release "$image" "$revision"
+
+if [[ -n "$previous_image" ]]; then
+  verify_compose_release "$previous_image" "$previous_revision"
+  verify_compose_release "$image" "$revision"
+  printf 'Booksite Compose rollback verified %s and returned to %s with the same synthetic chapter volume.\n' \
+    "$previous_revision" "$revision"
+fi
 
 "${compose[@]}" down >/dev/null
 compose=()
