@@ -20,7 +20,7 @@ The reader and private preview can follow the device’s light or dark setting, 
 
 The ink and paper palette, restrained seal-red accent, and empty art well leave room for the author’s drawing. The three compositions use the same hierarchy, links, and synthetic chapter. Run `node review-cover.mjs paper` or `node review-cover.mjs ink` to produce a self-contained desktop and phone review sheet. CI attaches both sheets to the exact checkout. The browser checks compare rendered text contrast in both palettes.
 
-The current folio choice pairs a left-aligned opening page with a portrait illustration well. The landscape scroll gives artwork more horizontal space and moves it below the title. The colophon gives artwork the first visual position on desktop. The project seed only orders them for review. The published composition is an explicit choice in `cover-design.mjs`.
+The current folio choice pairs a left-aligned opening page with a portrait illustration well, a binding rule, and the book’s red 心 seal. The landscape scroll gives artwork more horizontal space and centers its seal on the lower edge. The colophon gives artwork the first visual position on desktop and places its seal at the upper left. The project seed only orders them for review. The published composition is an explicit choice in `cover-design.mjs`.
 
 The [design transfer manifest](.heaven/design-transfer.json) records the exact Toolbox revision and Git blob for the shared ranking helper. Booksite tests check the copied bytes. To update the helper, use Toolbox’s reviewed public-child transfer preflight and rerun the Booksite browser comparisons.
 
