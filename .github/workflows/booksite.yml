@@ -33,6 +33,7 @@ jobs:
           if-no-files-found: error
   image:
     name: Verify Booksite image and revision
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -40,9 +41,52 @@ jobs:
         with:
           persist-credentials: false
       - name: Build and smoke test the exact checkout
+        run: bash scripts/build-verified-image.sh
+
+  release:
+    name: Publish verified Booksite image
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'fengie/heaven_booksite'
+    needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    env:
+      IMAGE_NAME: ghcr.io/fengie/heaven_booksite
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Build and smoke test the exact checkout
+        run: bash scripts/build-verified-image.sh
+      - name: Publish the same tested image
+        id: publish
+        env:
+          GHCR_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          revision="$(git rev-parse HEAD)"
-          test "$revision" = "$GITHUB_SHA"
-          docker build --build-arg "RAILWAY_GIT_COMMIT_SHA=$revision" -t booksite-test .
-          bash scripts/smoke-image.sh booksite-test "$revision"
+          tag="sha-$GITHUB_SHA"
+          ref="$IMAGE_NAME:$tag"
+          printf '%s' "$GHCR_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          docker image tag booksite-test "$ref"
+          push_result="$(docker image push "$ref")"
+          digest="$(awk -v tag="$tag:" '$1 == tag && $2 == "digest:" {print $3}' <<<"$push_result")"
+          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+          docker manifest inspect "$IMAGE_NAME@$digest" >/dev/null
+          printf 'digest=%s\n' "$digest" >> "$GITHUB_OUTPUT"
+      - name: Attest the published digest
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
+        with:
+          subject-name: ${{ env.IMAGE_NAME }}
+          subject-digest: ${{ steps.publish.outputs.digest }}
+          push-to-registry: true
+      - name: Record the attested image reference
+        env:
+          IMAGE_DIGEST: ${{ steps.publish.outputs.digest }}
+        run: printf 'Attested image `%s@%s` from source `%s`.\n' "$IMAGE_NAME" "$IMAGE_DIGEST" "$GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
+      - name: Clear registry login
+        if: always()
+        run: docker logout ghcr.io

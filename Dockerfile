@@ -9,6 +9,7 @@ RUN printf '%s' "$BOOKSITE_SOURCE_SHA" | grep -Eq '^[a-f0-9]{40}$' \
     && printf '%s\n' "$BOOKSITE_SOURCE_SHA" > .booksite-image-revision \
     && chmod 0444 .booksite-image-revision
 LABEL org.opencontainers.image.revision=$BOOKSITE_SOURCE_SHA
+LABEL org.opencontainers.image.source=https://github.com/fengie/heaven_booksite
 ENV BOOKSITE_HOST=0.0.0.0 BOOKSITE_DATA_DIR=/data PORT=4173
 EXPOSE 4173
 USER node
