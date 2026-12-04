@@ -47,6 +47,8 @@ Mount the persistent directory directly at `/data` and run the image with a read
 
 Expose the author studio only through the configured HTTPS origin. When using a reverse proxy, keep the backend HTTP listener private and terminate TLS at the proxy. The local HTTP exception is only for a source checkout bound to loopback.
 
+With a configured HTTPS origin, Booksite advertises `/sitemap.xml` in `/robots.txt`. The sitemap contains the public landing pages and currently published chapter URLs. Withdrawn chapters disappear on the next request. The author studio stays private and loopback previews do not advertise a sitemap.
+
 From outside the host, run `node scripts/check-deployed-revision.mjs "$BOOKSITE_ORIGIN" "$BOOKSITE_SHA"` to confirm HTTPS health, the exact served revision, and the anonymous studio refusal. This probe only makes read requests and needs no studio token. For acceptance, still exercise an owner-only synthetic draft and verify storage retention, backup restoration, and rollback through the host.
 
 Run `bash scripts/smoke-image.sh heaven-booksite "$(git rev-parse HEAD)"` after building on Linux with Docker. The verification job uses the same smoke test to exercise the reported source revision, studio access, volume retention, and backup restore. It restores a synthetic chapter and its private draft to a fresh volume and checks both public and authenticated access.

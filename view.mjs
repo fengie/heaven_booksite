@@ -30,6 +30,12 @@ const chapterUrl = chapter => '/read/' + chapter.slug;
 const chapterCard = chapter => `<li><a href="${chapterUrl(chapter)}"><span>${chapterName(chapter)}</span><strong>${safe(chapter.title)}</strong><span aria-hidden="true">↗</span></a></li>`;
 const folioMark = chapter => `<span class="folio-mark" data-opening="${selectChapterOpening(chapter)}" aria-hidden="true"></span>`;
 
+export function sitemap(chapters, origin) {
+  const paths = ['/', '/chapters', ...chapters.map(chapterUrl)];
+  const locations = paths.map(path => `<url><loc>${safe(new URL(path, origin).href)}</loc></url>`);
+  return `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${locations.join('\n')}\n</urlset>\n`;
+}
+
 export function home(chapters, links, cover = publishedCover) {
   if (!Object.hasOwn(coverDesigns, cover)) throw new TypeError('Unknown Booksite cover composition.');
   const first = chapters[0];

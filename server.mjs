@@ -4,7 +4,7 @@ import { createServer } from 'node:http';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { createLibrary, validSlug } from './store.mjs';
-import { draftPreview, home, index, layout, ordered, reader, studio } from './view.mjs';
+import { draftPreview, home, index, layout, ordered, reader, sitemap, studio } from './view.mjs';
 
 const maxBodyBytes = 2 * 1024 * 1024;
 const assets = new Map([
@@ -83,14 +83,14 @@ export function createBooksite({ directory, origin, ownerToken, allowLoopbackPre
     throw Error('The owner token must contain 32–128 URL-safe characters.');
   const expected = ownerToken ? digest('owner:' + ownerToken) : null;
   let originUrl;
-  if (expected) {
-    const badOrigin = () => Error('The studio requires an exact HTTPS origin outside a loopback preview.');
-    try { originUrl = new URL(origin); } catch { throw badOrigin(); }
-    const loopback = allowLoopbackPreview === true && originUrl.protocol === 'http:' &&
-      ['127.0.0.1', 'localhost', '[::1]'].includes(originUrl.hostname);
-    if (originUrl.href !== originUrl.origin + '/' || (originUrl.protocol !== 'https:' && !loopback))
-      throw badOrigin();
+  const configuredOrigin = URL.parse(origin);
+  if (configuredOrigin && configuredOrigin.href === configuredOrigin.origin + '/') {
+    const loopback = allowLoopbackPreview === true && configuredOrigin.protocol === 'http:' &&
+      ['127.0.0.1', 'localhost', '[::1]'].includes(configuredOrigin.hostname);
+    if (configuredOrigin.protocol === 'https:' || loopback) originUrl = configuredOrigin;
   }
+  if (expected && !originUrl) throw Error('The studio requires an exact HTTPS origin outside a loopback preview.');
+  const publicOrigin = originUrl?.protocol === 'https:' ? originUrl : null;
 
   return createServer(async (request, response) => {
     const send = (status, body, headers = {}) => {
@@ -111,6 +111,10 @@ export function createBooksite({ directory, origin, ownerToken, allowLoopbackPre
       if (route === '/version.json' && reading && /^[a-f0-9]{40}$/.test(sourceSha || ''))
         return send(200, JSON.stringify({ repository: 'fengie/heaven_booksite', sha: sourceSha }) + '\n',
           { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+      if (route === '/robots.txt' && reading) {
+        const rules = publicOrigin ? `Disallow: /studio\nSitemap: ${new URL('/sitemap.xml', publicOrigin).href}\n` : 'Disallow: /\n';
+        return send(200, 'User-agent: *\n' + rules, { ...noStore, 'Content-Type': 'text/plain; charset=utf-8' });
+      }
       if (assets.has(route) && reading) {
         const [file, type] = assets.get(route);
         return send(200, await readFile(file), { 'Content-Type': type, 'Cache-Control': 'public, max-age=600' });
@@ -145,9 +149,12 @@ export function createBooksite({ directory, origin, ownerToken, allowLoopbackPre
       }
 
       if (!reading) return failure(405, 'Method unavailable', 'Open the chapter index to read.', { Allow: 'GET, HEAD' });
-      if (route !== '/' && route !== '/chapters' && !route.startsWith('/read/'))
+      if (route !== '/' && route !== '/chapters' && !route.startsWith('/read/') &&
+          !(publicOrigin && route === '/sitemap.xml'))
         return failure(404, 'Page not found', 'The chapter index lists all published chapters.');
       const chapters = ordered((await library.list()).map(record => record.published).filter(Boolean));
+      if (route === '/sitemap.xml')
+        return send(200, sitemap(chapters, publicOrigin), { ...noStore, 'Content-Type': 'application/xml; charset=utf-8' });
       if (route === '/') return send(200, home(chapters, navigation), noStore);
       if (route === '/chapters') return send(200, index(chapters, navigation), noStore);
       const slug = route.slice(6);
