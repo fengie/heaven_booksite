@@ -41,13 +41,10 @@ The Toolbox source policy covers fast-forward updates to managed checkouts. The 
 The main-branch workflow tests the reloaded image archive, attests the archive, and links to the download in its run summary. Set `BOOKSITE_SHA` to that run's full source revision and verify the downloaded file before importing it on a Linux amd64 Docker host:
 
 ```bash
-gh attestation verify booksite-image.tar.gz --repo fengie/heaven_booksite \
-  --signer-workflow fengie/heaven_booksite/.github/workflows/booksite.yml \
-  --source-ref refs/heads/main --source-digest "$BOOKSITE_SHA"
-docker image load --input booksite-image.tar.gz
+node scripts/import-verified-image.mjs booksite-image.tar.gz "$BOOKSITE_SHA"
 ```
 
-Deploy the imported tag `heaven-booksite:sha-$BOOKSITE_SHA`. Preserve the previous verified archive for rollback before the Actions artifact expires. The workflow never receives chapter data or the studio token.
+The import command verifies a private staged copy before loading it, then checks the loaded image's source labels. Deploy the printed tag `heaven-booksite:sha-$BOOKSITE_SHA`. Preserve the previous verified archive for rollback before the Actions artifact expires. The workflow never receives chapter data or the studio token.
 
 Build the Docker image from the reviewed checkout with `docker build --build-arg "BOOKSITE_SOURCE_SHA=$(git rev-parse HEAD)" -t heaven-booksite .`. The image runs as the unprivileged Node user and carries the built revision in its OCI label and `/version.json`. Set `PORT` to the service port and set `BOOKSITE_ORIGIN` to its exact HTTPS origin. Mount a persistent private directory writable by the app user at `/data`. Provide `BOOKSITE_OWNER_TOKEN` through the host’s secret store. Set `BOOKSITE_AUTHOR_URL` and `BOOKSITE_PATREON_URL` to approved HTTPS links. The Patreon link appears when configured. The `/healthz` endpoint supports the host’s HTTP check.
 
