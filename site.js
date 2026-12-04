@@ -121,10 +121,21 @@ if (publishedReader) {
   prefs.set('sdh-last-chapter', chapter);
   const passages = publishedReader.querySelectorAll('.prose p[id]');
   let previous;
+  let jumpScrollY;
   const remember = passage => {
     previous = passage?.id || '';
     prefs.set('sdh-reading-position', `${chapter}#${previous}#${passage?.dataset.passage || ''}`);
   };
+  const rememberJump = () => {
+    const passage = document.getElementById(location.hash.slice(1));
+    if (!passage?.matches('.prose p[data-passage]') || !publishedReader.contains(passage)) return;
+    // Fragment navigation can stop short of the target or perform no scroll.
+    // Keep the explicit passage until the reader moves again.
+    jumpScrollY = window.scrollY;
+    remember(passage);
+  };
+  window.addEventListener('pageshow', rememberJump);
+  window.addEventListener('hashchange', rememberJump);
   // Old exact anchors still belong to their original revision. Only the
   // reader's own bookmark can move to a uniquely matching published passage.
   if (savedChapter === chapter && savedFragment && location.hash === savedFragment &&
@@ -134,7 +145,10 @@ if (publishedReader) {
       const passage = matches[0];
       history.replaceState(history.state, '', '#' + passage.id);
       remember(passage);
-      requestAnimationFrame(() => passage.scrollIntoView({ block: 'start' }));
+      requestAnimationFrame(() => {
+        passage.scrollIntoView({ block: 'start' });
+        rememberJump();
+      });
     }
   }
   let scheduled = false;
@@ -143,6 +157,8 @@ if (publishedReader) {
     scheduled = true;
     requestAnimationFrame(() => {
       scheduled = false;
+      if (window.scrollY === jumpScrollY) return;
+      jumpScrollY = undefined;
       // Find the last passage to reach the top without measuring every paragraph.
       let start = 0, end = passages.length;
       while (start < end) {
