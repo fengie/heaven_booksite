@@ -97,6 +97,8 @@ test('drafts are private, explicit publication persists, and stale edits cannot 
   assert.match(privatePage, /<p(?: id="scene-1")?>UNPUBLISHED EDIT<\/p>/);
   assert.doesNotMatch(privatePage, /<textarea|data-reader/);
   const savedEditor = await (await fetch(url + '/studio?chapter=prologue', { headers: { authorization } })).text();
+  assert.match(savedEditor, /Published · unpublished changes/);
+  assert.match(savedEditor, /href="\/read\/prologue">View published chapter/);
   const savedRevision = /name="revision" value="([^"]+)"/.exec(savedEditor)[1];
   const unpublish = (revision, sentOrigin = origin) => fetch(url + '/studio', {
     method: 'POST', redirect: 'manual', headers: { authorization, origin: sentOrigin },

@@ -40,6 +40,9 @@ test('the owner can upload, preview, publish and withdraw a chapter from a real 
   const studio = '/studio?chapter=sample';
   const preview = studio + '&view=preview';
   const chapter = '/read/sample';
+  const publicationState = page.locator('aside li').filter({ has: page.locator('a[aria-current="page"]') })
+    .locator('.publication-state');
+  const publishedLink = page.getByRole('link', { name: 'View published chapter' });
   const prose = 'Synthetic text for the Booksite browser check.';
   const paragraphs = Array.from({ length: 36 }, (_, index) => `Synthetic passage ${index + 1}. The river bent toward the old bridge.`);
   const submit = async (button, status) => {
@@ -76,6 +79,8 @@ test('the owner can upload, preview, publish and withdraw a chapter from a real 
   });
   await page.getByRole('status').filter({ hasText: 'File loaded' }).waitFor();
   await submit('Save draft', 'draft');
+  assert.equal(await publicationState.textContent(), 'Private draft');
+  assert.equal(await publishedLink.count(), 0);
   assert.equal((await fetch(origin + preview)).status, 401);
   assert.equal((await fetch(origin + chapter)).status, 404);
 
@@ -143,7 +148,11 @@ test('the owner can upload, preview, publish and withdraw a chapter from a real 
   assert.equal((await fetch(origin + chapter)).status, 404);
   await page.getByRole('link', { name: 'Return to editor' }).click();
   await submit('Publish chapter', 'publish');
-  await page.goto(chapter);
+  assert.equal(await publicationState.textContent(), 'Published');
+  await submit('Save draft', 'draft');
+  assert.equal(await publicationState.textContent(), 'Published');
+  await publishedLink.click();
+  await page.waitForURL(chapter);
   await page.getByText(prose, { exact: true }).waitFor();
   assert.equal(await page.locator('.chapter-opening').getAttribute('data-opening'), opening);
   assert.equal(await page.locator('html').getAttribute('data-theme'), 'ink');
@@ -261,6 +270,12 @@ test('the owner can upload, preview, publish and withdraw a chapter from a real 
   await page.getByLabel('Chapter text').fill([prose, 'New opening passage.', ...paragraphs, 'Revised ending.'].join('\n\n'));
   await openingPicker.selectOption('');
   await submit('Save draft', 'draft');
+  assert.equal(await publicationState.textContent(), 'Published · unpublished changes');
+  for (const width of [1200, 320]) {
+    await page.setViewportSize({ width, height: 840 });
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    assert.ok(await publishedLink.isVisible());
+  }
   const unsaved = 'Synthetic unsaved edit from a second tab.\n\nKeep both paragraphs.';
   await stalePage.getByLabel('Chapter text').fill(unsaved);
   const [conflict] = await Promise.all([
@@ -279,10 +294,12 @@ test('the owner can upload, preview, publish and withdraw a chapter from a real 
   assert.match(await stalePage.getByLabel('Chapter text').inputValue(), /Revised ending\.$/);
   assert.equal(await stalePage.getByLabel('Chapter opening').inputValue(), '');
   await stalePage.close();
-  await page.goto(chapter);
+  await publishedLink.click();
+  await page.waitForURL(chapter);
   assert.equal(await page.locator('.chapter-opening').getAttribute('data-opening'), opening);
   await page.goto(studio);
   await submit('Publish chapter', 'publish');
+  assert.equal(await publicationState.textContent(), 'Published');
   await page.goto('/');
   assert.equal(await resume.getAttribute('href'), chapter + '#' + passage);
   await resume.click();
@@ -305,6 +322,8 @@ test('the owner can upload, preview, publish and withdraw a chapter from a real 
   await page.goto(studio);
   await page.getByText('Take the chapter offline', { exact: true }).click();
   await submit('Unpublish chapter', 'unpublish');
+  assert.equal(await publicationState.textContent(), 'Private draft');
+  assert.equal(await publishedLink.count(), 0);
   assert.equal((await fetch(origin + chapter)).status, 404);
   assert.match(await page.getByLabel('Chapter text').inputValue(), /^Synthetic text/);
   await page.goto('/');
