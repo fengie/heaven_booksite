@@ -6,8 +6,16 @@ import { join } from 'node:path';
 export const slugPattern = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 export const validSlug = slug => typeof slug === 'string' && slug.length <= 96 && slugPattern.test(slug);
 
+const chapterMetadata = chapter => chapter ? {
+  slug: chapter.slug, number: chapter.number, title: chapter.title, opening: chapter.opening
+} : null;
+const recordMetadata = record => ({
+  draft: chapterMetadata(record.draft), published: chapterMetadata(record.published)
+});
+
 export function createLibrary(directory) {
   let pending = Promise.resolve();
+  let indexPromise;
 
   async function ready() {
     await mkdir(directory, { recursive: true, mode: 0o700 });
@@ -24,13 +32,28 @@ export function createLibrary(directory) {
     }
   }
 
-  async function list() {
+  async function loadIndex() {
     await ready();
     const files = await readdir(directory, { withFileTypes: true });
     const slugs = files.filter(file => file.isFile() && file.name.endsWith('.json'))
       .map(file => file.name.slice(0, -5)).filter(validSlug);
-    const records = await Promise.all(slugs.map(read));
-    return records.filter(Boolean);
+    const entries = await Promise.all(slugs.map(async slug => {
+      const record = await read(slug);
+      return record && [slug, recordMetadata(record)];
+    }));
+    return new Map(entries.filter(Boolean));
+  }
+
+  function index() {
+    indexPromise ??= loadIndex().catch(error => {
+      indexPromise = undefined;
+      throw error;
+    });
+    return indexPromise;
+  }
+
+  async function list() {
+    return Array.from((await index()).values());
   }
 
   function save(slug, chapter, intent, revision) {
@@ -38,6 +61,7 @@ export function createLibrary(directory) {
       await ready();
       const previous = await read(slug);
       if ((previous?.revision ?? '') !== revision || (intent === 'unpublish' && !previous?.published)) return false;
+      const entries = await index();
       const next = {
         revision: randomUUID(),
         draft: intent === 'unpublish' ? previous.draft : chapter,
@@ -47,6 +71,8 @@ export function createLibrary(directory) {
       try {
         await writeFile(temp, JSON.stringify(next) + '\n', { flag: 'wx', mode: 0o600, flush: true });
         await rename(temp, join(directory, slug + '.json'));
+        // Rename is the visible change even if the later durability check fails.
+        entries.set(slug, recordMetadata(next));
         // The Linux serving image must persist the renamed directory entry
         // as well as the file contents before acknowledging a save.
         if (process.platform === 'linux') {

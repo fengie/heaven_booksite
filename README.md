@@ -51,6 +51,8 @@ Build the Docker image from the reviewed checkout with `docker build --build-arg
 
 Mount the persistent directory directly at `/data` and run the image with a read-only root filesystem. The image refuses to start with no chapter mount, a read-only chapter mount, or an in-memory chapter mount. Verify the host's storage retention and backups separately. Keep one serving instance on the chapter mount and stop parallel writers during a deployment or import. Restore the previous application image separately from the manuscript data when rolling back. Check the served revision, a public chapter route, and an owner-only draft flow after deployment.
 
+Booksite keeps its chapter metadata index in memory and updates it when the studio saves. Stop the serving instance for file-level imports or restores and restart it with the updated volume.
+
 Expose the author studio only through the configured HTTPS origin. When using a reverse proxy, keep the backend HTTP listener private and terminate TLS at the proxy. The local HTTP exception is only for a source checkout bound to loopback.
 
 With a configured HTTPS origin, Booksite advertises `/sitemap.xml` in `/robots.txt`. The sitemap contains the public landing pages and currently published chapter URLs. Withdrawn chapters disappear on the next request. The author studio stays private and loopback previews do not advertise a sitemap.

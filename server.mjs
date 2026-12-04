@@ -162,8 +162,9 @@ export function createBooksite({ directory, origin, ownerToken, allowLoopbackPre
       if (route === '/chapters') return send(200, index(chapters, navigation), noStore);
       const slug = route.slice(6);
       const position = chapters.findIndex(chapter => chapter.slug === slug);
-      if (position === -1) return failure(404, 'Chapter not found', 'The chapter index lists all published chapters.');
-      return send(200, reader(chapters[position], chapters[position - 1], chapters[position + 1], navigation), noStore);
+      const chapter = position === -1 ? null : (await library.read(slug))?.published;
+      if (!chapter) return failure(404, 'Chapter not found', 'The chapter index lists all published chapters.');
+      return send(200, reader(chapter, chapters[position - 1], chapters[position + 1], navigation), noStore);
     } catch {
       if (!response.headersSent && !response.destroyed)
         failure(500, 'The page could not be loaded', 'Try again in a moment.');
