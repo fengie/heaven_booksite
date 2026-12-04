@@ -66,7 +66,8 @@ test('the owner can upload, preview, publish and withdraw a chapter from a real 
   await page.waitForURL(preview);
   await page.getByText(prose, { exact: true }).waitFor();
   assert.equal(await page.locator('.prose hr').count(), 1);
-  const opening = await page.locator('.chapter-opening').getAttribute('data-opening');
+  const automaticOpening = await page.locator('.chapter-opening').getAttribute('data-opening');
+  const opening = automaticOpening === 'register' ? 'margin' : 'register';
   await page.getByRole('button', { name: 'Reading theme' }).click();
   await page.getByRole('button', { name: 'Text size' }).click();
   assert.equal(await page.locator('html').getAttribute('data-theme'), 'ink');
@@ -83,6 +84,15 @@ test('the owner can upload, preview, publish and withdraw a chapter from a real 
   await page.getByRole('link', { name: 'Return to editor' }).click();
   await page.waitForURL(studio);
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  const openingPicker = page.getByLabel('Chapter opening');
+  assert.equal(await openingPicker.inputValue(), '');
+  await openingPicker.selectOption(opening);
+  await submit('Save draft', 'draft');
+  assert.equal(await openingPicker.inputValue(), opening);
+  await page.getByRole('link', { name: 'Preview saved draft' }).click();
+  assert.equal(await page.locator('.chapter-opening').getAttribute('data-opening'), opening);
+  assert.equal((await fetch(origin + chapter)).status, 404);
+  await page.getByRole('link', { name: 'Return to editor' }).click();
   await submit('Publish chapter', 'publish');
   await page.goto(chapter);
   await page.getByText(prose, { exact: true }).waitFor();
@@ -175,10 +185,16 @@ test('the owner can upload, preview, publish and withdraw a chapter from a real 
   }
   await page.goto(studio);
   await page.getByLabel('Chapter text').fill([prose, ...paragraphs, 'Revised ending.'].join('\n\n'));
+  await openingPicker.selectOption('');
+  await submit('Save draft', 'draft');
+  await page.goto(chapter);
+  assert.equal(await page.locator('.chapter-opening').getAttribute('data-opening'), opening);
+  await page.goto(studio);
   await submit('Publish chapter', 'publish');
   await page.goto('/');
   await resume.click();
   await page.waitForURL(chapter + '#' + passage);
+  assert.equal(await page.locator('.chapter-opening').getAttribute('data-opening'), automaticOpening);
   assert.equal(await page.locator('#' + passage).count(), 0);
   assert.equal(await page.evaluate(() => window.scrollY), 0);
   await page.goto(studio);
