@@ -96,9 +96,11 @@ function chapterHeading(chapter, opening, heading = 'h1') {
 <${heading} class="opening-title">${safe(chapter.title)}</${heading}></header>`;
 }
 
-const readingControls = `<div class="reading-controls" role="group" aria-label="Reading preferences">
-<button type="button" data-text-size>Text size</button>
-<label class="theme-choice" hidden>Reading theme <select data-reading-theme>
+const readingControls = `<div class="reading-controls" role="group" aria-label="Reading preferences" hidden>
+<label>Text size <select data-text-size>
+<option value="regular">Regular</option><option value="large">Large</option><option value="largest">Largest</option>
+</select></label>
+<label>Reading theme <select data-reading-theme>
 <option value="device">Follow device</option><option value="paper">Paper</option><option value="ink">Ink</option>
 </select></label></div>`;
 
