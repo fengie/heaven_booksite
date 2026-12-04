@@ -1,10 +1,27 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { coverDesigns, publishedCover, reviewOrder } from '../cover-design.mjs';
 import { chapterOpenings, selectChapterOpening } from '../chapter-design.mjs';
 import { rankDesignVariants } from '../design-variants.mjs';
 import { draftPreview, home, index, reader } from '../view.mjs';
+
+test('the shared ranking helper matches the recorded Toolbox source blob', () => {
+  const manifest = JSON.parse(readFileSync(new URL('../.heaven/design-transfer.json', import.meta.url), 'utf8'));
+  assert.equal(manifest.schema, 'heaven-booksite/design-transfer/v1');
+  assert.equal(manifest.sourceRepository, 'fengie/heaven-toolbox');
+  assert.equal(manifest.destinationRepository, 'fengie/heaven_booksite');
+  assert.match(manifest.sourceRevision, /^[0-9a-f]{40}$/);
+  assert.equal(manifest.entries.length, 1);
+  const [entry] = manifest.entries;
+  assert.equal(entry.parentPath, 'tools/app-platform/lib/design-variants.mjs');
+  assert.equal(entry.childPath, 'design-variants.mjs');
+  const helper = readFileSync(new URL('../design-variants.mjs', import.meta.url));
+  const blob = createHash('sha1').update(`blob ${helper.length}\0`).update(helper).digest('hex');
+  assert.equal(blob, entry.sourceGitBlob, 'Review Toolbox source parity before updating the shared design helper.');
+});
 
 test('cover ranking keeps the same alternatives in stable order regardless of declaration order', () => {
   const reverseOrder = Object.keys(coverDesigns).reverse();

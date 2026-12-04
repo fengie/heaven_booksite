@@ -20,6 +20,8 @@ The ink and paper palette, restrained seal-red accent, and empty art well leave 
 
 The current folio choice pairs a left-aligned opening page with a portrait illustration well. The landscape scroll gives artwork more horizontal space and moves it below the title. The colophon gives artwork the first visual position on desktop. The project seed only orders them for review. The published composition is an explicit choice in `cover-design.mjs`.
 
+The [design transfer manifest](.heaven/design-transfer.json) records the exact Toolbox revision and Git blob for the shared ranking helper. Booksite tests check the copied bytes. To update the helper, use Toolbox’s reviewed public-child transfer preflight and rerun the Booksite browser comparisons.
+
 Chapter openings use the same paper, ink, and seal-red palette. By default, the prologue uses the centered inscription. Each other chapter receives a margin, inscription, or register opening from its public address and the edition seed. Editing manuscript text or renumbering a regular chapter leaves its opening stable. The draft preview and published reader share the same composition and reading controls. Only the published reader updates the continue-reading link.
 
 In the studio, **Chapter opening** defaults to **Automatic**. Choose **Margin**, **Inscription**, or **Register** to set the layout for a chapter. Save and preview the choice in private. Publication applies it to the chapter and its chapter-index mark. Select **Automatic** to return to the edition’s default.
