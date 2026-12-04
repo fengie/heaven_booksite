@@ -173,6 +173,13 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
       throw error;
     });
   const directory = resolve(process.env.BOOKSITE_DATA_DIR || '.book-data');
+  const site = createBooksite({
+    directory,
+    origin, ownerToken: process.env.BOOKSITE_OWNER_TOKEN, sourceSha,
+    allowLoopbackPreview: sourceSha === null && host === '127.0.0.1',
+    links: { author: process.env.BOOKSITE_AUTHOR_URL || 'https://linktr.ee/YouHuiWuGui',
+      patreon: process.env.BOOKSITE_PATREON_URL }
+  });
   if (sourceSha !== null) {
     const mount = await requireChapterMount(directory);
     if (process.getuid?.() === 0) {
@@ -193,11 +200,5 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
       throw Error('Chapter storage is not readable and writable by Booksite.', { cause: error });
     });
   }
-  createBooksite({
-    directory,
-    origin, ownerToken: process.env.BOOKSITE_OWNER_TOKEN, sourceSha,
-    allowLoopbackPreview: sourceSha === null && host === '127.0.0.1',
-    links: { author: process.env.BOOKSITE_AUTHOR_URL || 'https://linktr.ee/YouHuiWuGui',
-      patreon: process.env.BOOKSITE_PATREON_URL }
-  }).listen(port, host, () => console.log(`Booksite listening on ${host}:${port}`));
+  site.listen(port, host, () => console.log(`Booksite listening on ${host}:${port}`));
 }
