@@ -2,7 +2,7 @@
 
 The author’s chapter site. Readers can browse chapters, read with adjustable text size and color, and find the author’s links. The owner studio accepts pasted text or a local `.txt` or `.md` file. Save a draft privately and use **Preview saved draft** to check its reader layout. Choose **Publish chapter** to put it online. To withdraw it, open **Take the chapter offline** and choose **Unpublish chapter**. The saved draft remains editable and can be published again. Files are read as plain text, with blank lines between paragraphs and a line of three asterisks for scene breaks.
 
-The studio chapter list flags unpublished changes on chapters that are already live. Use **Preview saved draft** and **View published chapter** to check both versions. If another studio tab saves first, the older tab rejects the update and shows its unsaved text so you can copy it. Open the latest saved chapter and reconcile the edits before submitting again.
+The studio chapter list flags unpublished changes on chapters that are already live. Use **Preview unsaved chapter** to see the editor’s current text and chapter opening in a separate tab. The editor keeps your changes until you save, and the reader bookmark stays with the published chapter. Use **Preview saved draft** and **View published chapter** to check the stored versions. If another studio tab saves first, the older tab rejects the update and shows its unsaved text so you can copy it. Open the latest saved chapter and reconcile the edits before submitting again.
 
 ## Local preview
 

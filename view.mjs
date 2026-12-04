@@ -120,9 +120,11 @@ ${chapterHeading(chapter, opening)}${readingControls}
 ${navigation}${chapterProse(chapter, true)}${chapterTurns}</article>`, links);
 }
 
-export function draftPreview(chapter, links) {
+export function draftPreview(chapter, links, { unsaved = false } = {}) {
+  const notice = unsaved ? 'Unsaved preview. Your changes are still in the editor tab.' :
+    `Private draft preview · <a href="/studio?chapter=${chapter.slug}">Return to editor</a>`;
   return layout('Draft preview', `<article class="reader" data-reading-preview>
-<p class="notice">Private draft preview · <a href="/studio?chapter=${chapter.slug}">Return to editor</a></p>
+<p class="notice">${notice}</p>
 ${chapterHeading(chapter, selectChapterOpening(chapter))}${readingControls}
 ${chapterProse(chapter)}</article>`, links, true);
 }
@@ -158,7 +160,7 @@ ${chapterHeading(sample, opening, 'h3')}</section>`).join('');
 ${message ? `<p role="status" class="notice">${safe(message)}</p>` : ''}
 <div class="studio-layout"><aside><h2>Chapters</h2><p><a href="/studio">New chapter</a></p>
 ${records.length ? `<ul>${chapterList}</ul>` : '<p>No chapters yet.</p>'}</aside>
-<div><form method="post" action="/studio">
+<div><form method="post" action="/studio" rel="noopener">
 <input type="hidden" name="revision" value="${safe(selected?.revision)}">
 <div class="fields"><label>Chapter number<input name="number" type="number" min="0" max="10000" required value="${safe(chapter?.number)}"></label>
 <label>Chapter URL slug<input name="slug" required maxlength="96" pattern="[a-z0-9]+(-[a-z0-9]+)*" ${chapter ? 'readonly' : ''} value="${safe(chapter?.slug)}"></label></div>
@@ -170,7 +172,9 @@ ${records.length ? `<ul>${chapterList}</ul>` : '<p>No chapters yet.</p>'}</aside
 <p data-file-status role="status"></p>
 <label>Chapter text<textarea name="body" rows="16" required maxlength="180000">${safe(chapter?.body)}</textarea></label>
 <p>Use blank lines between paragraphs. A line of three asterisks makes a scene break.</p>
-<div class="actions"><button class="button" name="intent" value="draft">Save draft</button><button class="button primary" name="intent" value="publish">Publish chapter</button>
+<div class="actions"><button class="button" name="intent" value="draft">Save draft</button>
+<button class="button" name="intent" value="preview" formtarget="_blank">Preview unsaved chapter</button>
+<button class="button primary" name="intent" value="publish">Publish chapter</button>
 ${chapter ? `<a href="/studio?chapter=${chapter.slug}&amp;view=preview">Preview saved draft</a>` : ''}
 ${selected?.published ? `<a href="${chapterUrl(selected.published)}">View published chapter</a>` : ''}</div>
 </form>
