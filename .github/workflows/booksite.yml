@@ -24,12 +24,16 @@ jobs:
       - run: npm test
       - name: Verify the author studio in Chromium
         run: npm run test:browser
-      - name: Render the cover review
-        run: node review-cover.mjs > cover-review.html
+      - name: Render the design review in Paper and Ink
+        run: |
+          node review-cover.mjs paper > cover-review.html
+          node review-cover.mjs ink > cover-review-ink.html
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: cover-review-${{ github.sha }}
-          path: cover-review.html
+          path: |
+            cover-review.html
+            cover-review-ink.html
           if-no-files-found: error
   image:
     name: Verify Booksite image and revision

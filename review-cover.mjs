@@ -3,6 +3,11 @@ import { coverDesigns, publishedCover, reviewOrder } from './cover-design.mjs';
 import { chapterOpenings, selectChapterOpening } from './chapter-design.mjs';
 import { home, index, reader } from './view.mjs';
 
+const [palette = 'paper', ...extraArguments] = process.argv.slice(2);
+if (!['paper', 'ink'].includes(palette) || extraArguments.length) {
+  throw new Error('Usage: node review-cover.mjs [paper|ink]');
+}
+const paletteLabel = palette === 'paper' ? 'Paper' : 'Ink';
 const css = await readFile(new URL('./site.css', import.meta.url), 'utf8');
 const escapeAttribute = html => html.replaceAll('&', '&amp;').replaceAll('"', '&quot;')
   .replaceAll('<', '&lt;').replaceAll('>', '&gt;');
@@ -11,6 +16,7 @@ const sample = { slug: 'courtyard-at-dusk', number: 4, title: 'The Courtyard at 
   body: 'The last light rested on the stone steps. Beyond the courtyard wall, the wind moved through the trees.\n\n***\n\nWhen the lamp was lit, the stones held a little of the day’s warmth.' };
 function comparison(variant, description, html, selected) {
   const page = html
+    .replace('<html lang="en">', `<html lang="en" data-theme="${palette}">`)
     .replace('<link rel="stylesheet" href="/site.css">', () => `<style>${css}</style>`)
     .replace('<script src="/site.js" defer></script>', '');
   const frame = (width, label) => `<iframe sandbox title="${variant} on ${label}" width="${width}" height="790" srcdoc="${escapeAttribute(page)}"></iframe>`;
@@ -33,7 +39,7 @@ process.stdout.write(`<!doctype html><html lang="en"><head><meta charset="utf-8"
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Shattered Dao Heart design review</title>
 <style>body{font:1rem system-ui,sans-serif;background:#f1ede5;color:#222c24;margin:2rem}section{margin-block:2.5rem}.frames{display:flex;gap:1rem;overflow:auto}iframe{flex:none;border:1px solid #aaa18d;background:white}</style>
-</head><body><h1>Shattered Dao Heart design review</h1><p>Desktop and phone previews with synthetic text.</p>
+</head><body><h1>Shattered Dao Heart design review</h1><p>${paletteLabel} palette. Desktop and phone previews with synthetic text.</p>
 <h2>Covers</h2>${covers.join('\n')}
 <h2>Chapter openings</h2>${openings.join('\n')}
 ${chapterIndex}</body></html>\n`);
