@@ -16,7 +16,7 @@ Run `npm ci`, `npx playwright install chromium --only-shell`, and `npm run test:
 
 ## Book design review
 
-The reader and private preview can follow the device’s light or dark setting, or use a saved Paper or Ink choice. The palette carries across chapter navigation. The device setting also works when JavaScript is disabled.
+The reader and private preview offer Regular, Large, and Largest text. Choose Paper or Ink, or follow the device’s light or dark setting. Both choices carry across chapter navigation. With JavaScript disabled, the reader uses the regular size and follows the device’s palette.
 
 The ink and paper palette, restrained seal-red accent, and empty art well leave room for the author’s drawing. The three compositions use the same hierarchy, links, and synthetic chapter. Run `node review-cover.mjs paper` or `node review-cover.mjs ink` to produce a self-contained desktop and phone review sheet. CI attaches both sheets to the exact checkout. The browser checks compare rendered text contrast in both palettes.
 

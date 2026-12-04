@@ -153,7 +153,16 @@ test('the owner can upload, preview, publish and withdraw a chapter from a real 
   await page.emulateMedia({ colorScheme: 'light' });
   assert.equal(await colorScheme(), 'light');
   await themePicker.selectOption('ink');
-  await page.getByRole('button', { name: 'Text size' }).click();
+  const sizePicker = page.getByRole('combobox', { name: 'Text size' });
+  const proseSize = () => page.locator('.prose').evaluate(node => parseFloat(getComputedStyle(node).fontSize));
+  assert.equal(await sizePicker.inputValue(), 'regular');
+  const regularSize = await proseSize();
+  await sizePicker.press('End');
+  assert.equal(await sizePicker.inputValue(), 'largest');
+  assert.ok(await proseSize() > regularSize);
+  await page.setViewportSize({ width: 320, height: 840 });
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  await sizePicker.selectOption('large');
   assert.equal(await page.locator('html').getAttribute('data-theme'), 'ink');
   assert.equal(await colorScheme(), 'dark');
   assert.equal(await page.evaluate(() => localStorage.getItem('sdh-last-chapter')), null);
@@ -210,7 +219,7 @@ test('the owner can upload, preview, publish and withdraw a chapter from a real 
   assert.equal(await page.locator('html').getAttribute('data-theme'), 'ink');
   assert.equal(await themePicker.inputValue(), 'ink');
   assert.equal(await page.locator('[data-reader]').getAttribute('data-size'), 'large');
-  assert.equal(await page.locator('[data-text-size]').textContent(), 'Text size · large');
+  assert.equal(await sizePicker.inputValue(), 'large');
   assert.equal(await page.evaluate(() => localStorage.getItem('sdh-last-chapter')), 'sample');
   await page.goto('/studio');
   await page.getByLabel('Chapter number').fill('10');
@@ -251,6 +260,7 @@ test('the owner can upload, preview, publish and withdraw a chapter from a real 
   await plainPage.goto(chapter);
   assert.equal(await plainPage.locator('html').evaluate(node => getComputedStyle(node).colorScheme), 'dark');
   assert.equal(await plainPage.getByLabel('Reading theme').isVisible(), false);
+  assert.equal(await plainPage.getByLabel('Text size').isVisible(), false);
   const turns = plainPage.getByRole('navigation', {name:'Continue through the book'});
   const next = turns.getByRole('link', {name:'Next chapter Another published chapter'});
   assert.equal(await next.locator('.folio-mark').getAttribute('data-opening'), nextOpening);

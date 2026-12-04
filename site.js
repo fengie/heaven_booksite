@@ -103,7 +103,6 @@ if (theme) {
     applyTheme(theme.value);
     prefs.set('sdh-theme', theme.value);
   });
-  theme.closest('label').hidden = false;
 }
 const homeResume = document.querySelector('[data-resume]');
 const indexResume = document.querySelector('[data-index-resume]');
@@ -182,16 +181,13 @@ if (publishedReader) {
 const reader = document.querySelector('[data-reader], [data-reading-preview]');
 if (reader) {
   const sizes = ['regular', 'large', 'largest'];
-  const size = document.querySelector('[data-text-size]');
-  const applySize = value => {
-    reader.dataset.size = value;
-    size.textContent = 'Text size · ' + value;
-  };
+  const size = reader.querySelector('[data-text-size]');
   const savedSize = prefs.get('sdh-size');
-  applySize(sizes.includes(savedSize) ? savedSize : sizes[0]);
-  size.addEventListener('click', () => {
-    const next = sizes[(sizes.indexOf(reader.dataset.size) + 1) % sizes.length];
-    applySize(next);
-    prefs.set('sdh-size', next);
+  size.value = sizes.includes(savedSize) ? savedSize : sizes[0];
+  reader.dataset.size = size.value;
+  size.addEventListener('change', () => {
+    reader.dataset.size = size.value;
+    prefs.set('sdh-size', size.value);
   });
+  size.closest('.reading-controls').hidden = false;
 }
