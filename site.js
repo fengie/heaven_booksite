@@ -39,7 +39,12 @@ if (reader) {
   if (reader.dataset.chapter) prefs.set('sdh-last-chapter', reader.dataset.chapter);
   const theme = document.querySelector('[data-theme]');
   const size = document.querySelector('[data-text-size]');
-  reader.dataset.size = sizes.includes(prefs.get('sdh-size')) ? prefs.get('sdh-size') : sizes[0];
+  const applySize = value => {
+    reader.dataset.size = value;
+    size.textContent = 'Text size · ' + value;
+  };
+  const savedSize = prefs.get('sdh-size');
+  applySize(sizes.includes(savedSize) ? savedSize : sizes[0]);
   document.documentElement.dataset.theme = prefs.get('sdh-theme') === 'ink' ? 'ink' : 'paper';
   theme.setAttribute('aria-pressed', String(document.documentElement.dataset.theme === 'ink'));
   theme.addEventListener('click', () => {
@@ -50,8 +55,7 @@ if (reader) {
   });
   size.addEventListener('click', () => {
     const next = sizes[(sizes.indexOf(reader.dataset.size) + 1) % sizes.length];
-    reader.dataset.size = next;
+    applySize(next);
     prefs.set('sdh-size', next);
-    size.textContent = 'Text size · ' + next;
   });
 }
