@@ -63,6 +63,8 @@ From outside the host, run `node scripts/check-deployed-revision.mjs "$BOOKSITE_
 
 Run `bash scripts/smoke-image.sh heaven-booksite "$(git rev-parse HEAD)"` after building on Linux with Docker. The verification job uses the same smoke test to exercise the reported source revision, studio access, volume retention, and backup restore. It restores a synthetic chapter and its private draft to a fresh volume and checks both public and authenticated access.
 
+The image workflow also rehearses the deployment check through a loopback HTTPS reverse proxy. It uses a disposable certificate and chapter directory to verify the reported revision, studio origin enforcement, and owner-only preview before the image build.
+
 Production backups contain unpublished drafts. Stop the serving instance before taking a file-level backup of the whole chapter volume, and store the backup privately with your host's encryption and retention controls. Rehearse restoring your trusted backup to a fresh private volume with directory permissions `0700` and chapter file permissions `0600` for the application user (UID 1000 in the Docker image). Preserve the original volume while validating the restored reader and studio. If only an application rollout fails, roll back the image and retain the current chapter volume.
 
 On Railway, attach a private volume at `/data`, set `RAILWAY_RUN_UID=0` for volume initialization, and use `/healthz` as the deployment health check. Booksite grants its application user access to the dedicated mount when it starts root-owned, then drops root before serving. A GitHub-triggered Railway build uses its commit SHA for the image revision. Keep `BOOKSITE_ORIGIN` set to the service's exact HTTPS origin and store the owner token as a secret.
