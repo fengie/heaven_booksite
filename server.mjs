@@ -5,7 +5,7 @@ import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { chapterOpenings } from './chapter-design.mjs';
 import { createLibrary, validSlug } from './store.mjs';
-import { draftPreview, home, index, layout, ordered, reader, sitemap, studio } from './view.mjs';
+import { draftPreview, home, index, layout, ordered, reader, sitemap, studio, studioConflict } from './view.mjs';
 
 const maxBodyBytes = 2 * 1024 * 1024;
 const assets = new Map([
@@ -137,7 +137,7 @@ export function createBooksite({ directory, origin, ownerToken, allowLoopbackPre
           const input = await readForm(request);
           if (!input) return failure(400, 'Check the chapter fields', 'Use a unique chapter slug, a title, and a text file within the upload limit.');
           const saved = await library.save(input.slug, input.chapter, input.intent, input.revision);
-          if (!saved) return failure(409, 'Chapter changed', 'Open the latest saved chapter before applying these edits.');
+          if (!saved) return send(409, studioConflict(input.slug, input.chapter, navigation), noStore);
           return send(303, '', { ...noStore, Location: '/studio?chapter=' + input.slug + '&status=' + input.intent });
         }
         if (!reading) return failure(405, 'Method unavailable', 'Use the chapter editor to submit changes.', { Allow: 'GET, HEAD, POST' });

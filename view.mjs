@@ -120,6 +120,16 @@ ${chapterHeading(chapter, selectChapterOpening(chapter))}${readingControls}
 ${chapterProse(chapter)}</article>`, links, true);
 }
 
+export function studioConflict(slug, submitted, links) {
+  const copy = submitted ? `<p>Copy your unsaved text before leaving this page. The latest saved chapter is unchanged.</p>
+<h2>${safe(submitted.title)}</h2>
+<p>${chapterName(submitted)} · ${safe(submitted.opening ?? 'automatic')} opening</p>
+<label>Unsaved chapter text<textarea rows="14" readonly>${safe(submitted.body)}</textarea></label>` :
+    '<p>Review the latest saved chapter before trying again.</p>';
+  return layout('Chapter changed', `<section class="studio"><h1>Chapter changed</h1>
+${copy}<a href="/studio?chapter=${safe(slug)}">Open latest saved chapter</a></section>`, links, true);
+}
+
 export function studio(records, selected, links, message = '') {
   const chapter = selected?.draft;
   const openingOptions = Object.keys(chapterOpenings).map(opening =>
