@@ -1,2 +1,3 @@
 /design-variants.mjs text eol=lf
 /scripts/smoke-image.sh text eol=lf
+/scripts/build-verified-image.sh text eol=lf
