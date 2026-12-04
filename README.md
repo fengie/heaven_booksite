@@ -20,7 +20,7 @@ The current folio choice pairs a left-aligned opening page with a portrait illus
 
 Chapter openings use the same paper, ink, and seal-red palette. The prologue uses the centered inscription. Each other chapter receives a margin, inscription, or register opening from its public address and the edition seed. Editing manuscript text or renumbering a regular chapter leaves its opening stable. The draft preview and published reader share the same composition and reading controls. Only the published reader updates the continue-reading link.
 
-The review sheet compares all three chapter openings using an identical synthetic title and body. For another publication, reuse the stable variant selector and the comparison method with authored layouts appropriate to that publication. Local checks cover the distinct desktop compositions, narrow-screen reflow, reading controls, and draft-to-published consistency.
+The review sheet compares all three chapter openings using an identical synthetic title and body. It also shows how the chapter index repeats each opening as a small printer’s mark. Readers can filter the index by title or chapter number, and the full list is available with JavaScript disabled. For another publication, reuse the stable variant selector and the comparison method with authored layouts appropriate to that publication. Local checks cover the distinct desktop compositions, narrow-screen reflow, reading controls, and draft-to-published consistency.
 
 ## Deployment configuration
 

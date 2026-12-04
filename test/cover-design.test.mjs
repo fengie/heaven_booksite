@@ -4,7 +4,7 @@ import test from 'node:test';
 import { coverDesigns, publishedCover, reviewOrder } from '../cover-design.mjs';
 import { chapterOpenings, selectChapterOpening } from '../chapter-design.mjs';
 import { rankDesignVariants } from '../design-variants.mjs';
-import { draftPreview, home, reader } from '../view.mjs';
+import { draftPreview, home, index, reader } from '../view.mjs';
 
 test('cover ranking keeps the same alternatives in stable order regardless of declaration order', () => {
   const reverseOrder = Object.keys(coverDesigns).reverse();
@@ -21,6 +21,8 @@ test('the published reader uses the pinned choice and the review shows every cov
   assert.equal(review, sheet());
   assert.match(home([], {}), new RegExp(`data-cover="${publishedCover}"`));
   assert.throws(() => home([], {}, 'unknown'), TypeError);
+  assert.match(review, /title="Chapter index on desktop" width="1120"/);
+  assert.match(review, /title="Chapter index on phone" width="390"/);
   let previous = -1;
   for (const variant of reviewOrder) {
     const desktop = review.indexOf(`title="${variant} on desktop" width="1120"`);
@@ -40,5 +42,7 @@ test('one edition has stable, distinct chapter openings and shares them across p
     selectChapterOpening({ ...chapter, slug: `chapter-${index}` }))), new Set(Object.keys(chapterOpenings)));
   assert.match(reader(chapter, null, null, {}), new RegExp(`data-opening="${opening}"`));
   assert.match(draftPreview(chapter, {}), new RegExp(`data-opening="${opening}"`));
+  assert.match(index([chapter], {}), new RegExp(`class="index-mark" data-opening="${opening}"`));
+  assert.match(index([{ ...chapter, title: 'Example <title>' }], {}), /Example &lt;title&gt;/);
   assert.throws(() => reader(chapter, null, null, {}, 'unknown'), TypeError);
 });

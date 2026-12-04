@@ -23,6 +23,29 @@ if (fileInput) {
   });
 }
 
+const chapterIndex = document.querySelector('[data-chapter-index]');
+if (chapterIndex) {
+  const search = document.querySelector('#chapter-search');
+  const status = document.querySelector('[data-index-status]');
+  const normalize = value => value.normalize('NFKC').toLowerCase().trim().replace(/\s+/g, ' ');
+  const entries = Array.from(chapterIndex.children, row => ({
+    row,
+    label: normalize(Array.from(row.querySelector('.index-entry').children, part => part.textContent).join(' '))
+  }));
+  search.addEventListener('input', () => {
+    const query = normalize(search.value);
+    const chapterNumber = /^\d+$/.test(query) ? String(Number(query)) : null;
+    let matches = 0;
+    for (const { row, label } of entries) {
+      row.hidden = chapterNumber === null ? !label.includes(query) : row.dataset.chapterNumber !== chapterNumber;
+      if (!row.hidden) matches++;
+    }
+    chapterIndex.hidden = matches === 0;
+    status.textContent = query ? (matches === 0 ? 'No matching chapters.' : `${matches} of ${entries.length} chapters shown.`) : '';
+  });
+  document.querySelector('[data-index-search]').hidden = false;
+}
+
 const prefs = {
     get(key) { try { return localStorage.getItem(key); } catch { return null; } },
     set(key, value) { try { localStorage.setItem(key, value); } catch {} }
