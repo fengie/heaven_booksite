@@ -1,0 +1,23 @@
+services:
+  booksite:
+    image: "${BOOKSITE_IMAGE:?Set the locally imported Booksite image tag}"
+    pull_policy: never
+    init: true
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    ports:
+      - "127.0.0.1:${BOOKSITE_PORT:-4173}:4173"
+    environment:
+      BOOKSITE_ORIGIN: "${BOOKSITE_ORIGIN:?Set the exact HTTPS origin}"
+      BOOKSITE_OWNER_TOKEN: "${BOOKSITE_OWNER_TOKEN:?Provide the studio credential from the host secret store}"
+      BOOKSITE_AUTHOR_URL: "${BOOKSITE_AUTHOR_URL:-}"
+      BOOKSITE_PATREON_URL: "${BOOKSITE_PATREON_URL:-}"
+    volumes:
+      - chapters:/data
+volumes:
+  chapters:
+    external: true
+    name: "${BOOKSITE_CHAPTER_VOLUME:?Set the existing private chapter volume name}"
