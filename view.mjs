@@ -1,4 +1,5 @@
 import { coverDesigns, publishedCover } from './cover-design.mjs';
+import { chapterOpenings, selectChapterOpening } from './chapter-design.mjs';
 
 export const title = 'Shattered Dao Heart';
 const author = 'YouHui WuGui';
@@ -54,21 +55,29 @@ function chapterProse(chapter) {
   }).join('');
 }
 
-export function reader(chapter, before, after, links) {
+function chapterHeading(chapter, opening) {
+  if (!Object.hasOwn(chapterOpenings, opening)) throw new TypeError('Unknown Booksite chapter opening.');
+  return `<header class="chapter-opening" data-opening="${opening}">
+<p class="edition">${chapterName(chapter)}</p><h1>${safe(chapter.title)}</h1></header>`;
+}
+
+const readingControls = `<div class="reading-controls" role="group" aria-label="Reading preferences">
+<button type="button" data-text-size>Text size</button><button type="button" data-theme>Reading theme</button></div>`;
+
+export function reader(chapter, before, after, links, opening = selectChapterOpening(chapter)) {
   const navigation = `<nav class="chapter-nav" aria-label="Chapter navigation">
 ${before ? `<a rel="prev" href="${chapterUrl(before)}">← Previous</a>` : '<span></span>'}
 <a href="/chapters">Chapter index</a>
 ${after ? `<a rel="next" href="${chapterUrl(after)}">Next →</a>` : '<span></span>'}</nav>`;
   return layout(chapter.title, `<article class="reader" data-reader data-chapter="${chapter.slug}">
-<header><p class="edition">${chapterName(chapter)}</p><h1>${safe(chapter.title)}</h1>
-<div class="reading-controls"><button type="button" data-text-size>Text size</button><button type="button" data-theme>Reading theme</button></div></header>
+${chapterHeading(chapter, opening)}${readingControls}
 ${navigation}<div class="prose">${chapterProse(chapter)}</div>${navigation}</article>`, links);
 }
 
 export function draftPreview(chapter, links) {
-  return layout('Draft preview', `<article class="reader">
+  return layout('Draft preview', `<article class="reader" data-reading-preview>
 <p class="notice">Private draft preview · <a href="/studio?chapter=${chapter.slug}">Return to editor</a></p>
-<header><p class="edition">${chapterName(chapter)}</p><h1>${safe(chapter.title)}</h1></header>
+${chapterHeading(chapter, selectChapterOpening(chapter))}${readingControls}
 <div class="prose">${chapterProse(chapter)}</div></article>`, links, true);
 }
 

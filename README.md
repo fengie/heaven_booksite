@@ -10,11 +10,15 @@ Run `npm test` to verify authenticated draft and publish, safe rendering, persis
 
 Run `npm ci`, `npx playwright install chromium --only-shell`, and `npm run test:browser` to exercise the browser file picker, draft preview, publication, and withdrawal with synthetic text. The verification workflow runs the same check with its pinned Playwright image. The serving image does not include Playwright or test data.
 
-## Cover design review
+## Book design review
 
 The ink and paper palette, restrained seal-red accent, and empty art well leave room for the author’s drawing. The three compositions use the same hierarchy, links, and synthetic chapter. Run `node review-cover.mjs` to produce a self-contained desktop and phone review sheet. CI attaches it to the exact checkout so the owner can review alternatives from a PR run.
 
 The current folio choice pairs a left-aligned opening page with a portrait illustration well. The landscape scroll gives artwork more horizontal space and moves it below the title. The colophon gives artwork the first visual position on desktop. The project seed only orders them for review. The published composition is an explicit choice in `cover-design.mjs`.
+
+Chapter openings use the same paper, ink, and seal-red palette. The prologue uses the centered inscription. Each other chapter receives a margin, inscription, or register opening from its public address and the edition seed. Editing manuscript text or renumbering a regular chapter leaves its opening stable. The draft preview and published reader share the same composition and reading controls. Only the published reader updates the continue-reading link.
+
+The review sheet compares all three chapter openings using an identical synthetic title and body. For another publication, reuse the stable variant selector and the comparison method with authored layouts appropriate to that publication. Local checks cover the distinct desktop compositions, narrow-screen reflow, reading controls, and draft-to-published consistency.
 
 ## Deployment configuration
 
