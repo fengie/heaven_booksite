@@ -85,10 +85,11 @@ function chapterProse(chapter, trackPosition = false) {
   return `${sceneIndex}<div class="prose">${paragraphs}</div>`;
 }
 
-function chapterHeading(chapter, opening) {
+function chapterHeading(chapter, opening, heading = 'h1') {
   if (!Object.hasOwn(chapterOpenings, opening)) throw new TypeError('Unknown Booksite chapter opening.');
   return `<header class="chapter-opening" data-opening="${opening}">
-<p class="edition">${chapterName(chapter)}</p><h1>${safe(chapter.title)}</h1></header>`;
+<p class="edition">${chapter.number === null ? 'Chapter' : chapterName(chapter)}</p>
+<${heading} class="opening-title">${safe(chapter.title)}</${heading}></header>`;
 }
 
 const readingControls = `<div class="reading-controls" role="group" aria-label="Reading preferences">
@@ -132,8 +133,12 @@ ${copy}<a href="/studio?chapter=${safe(slug)}">Open latest saved chapter</a></se
 
 export function studio(records, selected, links, message = '') {
   const chapter = selected?.draft;
+  const sample = chapter ?? { number: null, title: 'Chapter title' };
+  const openingLabel = opening => opening[0].toUpperCase() + opening.slice(1);
   const openingOptions = Object.keys(chapterOpenings).map(opening =>
-    `<option value="${opening}"${chapter?.opening === opening ? ' selected' : ''}>${opening[0].toUpperCase() + opening.slice(1)}</option>`).join('');
+    `<option value="${opening}"${chapter?.opening === opening ? ' selected' : ''}>${openingLabel(opening)}</option>`).join('');
+  const openingExamples = Object.keys(chapterOpenings).map(opening =>
+    `<div><h2>${openingLabel(opening)}</h2>${chapterHeading(sample, opening, 'h3')}</div>`).join('');
   return layout('Author studio', `<section class="studio"><a href="/chapters">← Chapter index</a><h1>Author studio</h1>
 ${message ? `<p role="status" class="notice">${safe(message)}</p>` : ''}
 <div class="studio-layout"><aside><h2>Chapters</h2><p><a href="/studio">New chapter</a></p>
@@ -144,6 +149,8 @@ ${records.length ? `<ul>${records.map(record => `<li><a href="/studio?chapter=${
 <label>Chapter URL slug<input name="slug" required maxlength="96" pattern="[a-z0-9]+(-[a-z0-9]+)*" ${chapter ? 'readonly' : ''} value="${safe(chapter?.slug)}"></label></div>
 <label>Title<input name="title" required maxlength="160" value="${safe(chapter?.title)}"></label>
 <label>Chapter opening<select name="opening"><option value="">Automatic</option>${openingOptions}</select></label>
+<details class="opening-comparison" data-opening-comparison>
+<summary>Compare chapter openings</summary>${openingExamples}</details>
 <label>Load manuscript file<input type="file" accept=".txt,.md,text/plain,text/markdown" data-import></label>
 <p data-file-status role="status"></p>
 <label>Chapter text<textarea name="body" rows="16" required maxlength="180000">${safe(chapter?.body)}</textarea></label>

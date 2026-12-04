@@ -23,6 +23,23 @@ if (fileInput) {
   });
 }
 
+const openingComparison = document.querySelector('[data-opening-comparison]');
+if (openingComparison) {
+  const { title, number } = openingComparison.closest('form').elements;
+  const headings = openingComparison.querySelectorAll('.opening-title');
+  const editions = openingComparison.querySelectorAll('.edition');
+  const updateOpenings = () => {
+    const chapterNumber = number.valueAsNumber;
+    const validNumber = number.validity.valid && Number.isInteger(chapterNumber);
+    const edition = validNumber ? (chapterNumber === 0 ? 'Prologue' : `Chapter ${chapterNumber}`) : 'Chapter';
+    for (const heading of headings) heading.textContent = title.value.trim() || 'Chapter title';
+    for (const label of editions) label.textContent = edition;
+  };
+  title.addEventListener('input', updateOpenings);
+  number.addEventListener('input', updateOpenings);
+  openingComparison.addEventListener('toggle', updateOpenings);
+}
+
 const chapterIndex = document.querySelector('[data-chapter-index]');
 if (chapterIndex) {
   const search = document.querySelector('#chapter-search');
