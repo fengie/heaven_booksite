@@ -27,9 +27,9 @@ test('drafts are private, explicit publication persists, and stale edits cannot 
     if (server?.listening) await new Promise(resolve => server.close(resolve));
     await rm(directory, { recursive: true, force: true, maxRetries: 3 });
   });
-  const origin = 'http://127.0.0.1:4173';
+  const origin = 'https://booksite.example.test';
   async function start() {
-    server = createBooksite({ directory, origin, ownerToken: token, allowLoopbackPreview: true,
+    server = createBooksite({ directory, origin, ownerToken: token,
       links: { patreon: 'https://www.patreon.com/example' } });
     await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
     return 'http://127.0.0.1:' + server.address().port;
@@ -48,10 +48,25 @@ test('drafts are private, explicit publication persists, and stale edits cannot 
   assert.equal((await post({ intent: 'draft' })).status, 303);
   assert.equal((await fetch(url + '/read/prologue')).status, 404);
   assert.doesNotMatch(await (await fetch(url + '/chapters')).text(), /Synthetic prologue/);
+  const sitemapUrl = () => url + '/sitemap.xml';
+  const readSitemap = () => fetch(sitemapUrl(), { headers: { 'x-forwarded-host': 'other.example.test' } });
+  const firstMap = await readSitemap();
+  assert.equal(firstMap.status, 200);
+  assert.equal(firstMap.headers.get('cache-control'), 'no-store');
+  assert.match(firstMap.headers.get('content-type'), /^application\/xml/);
+  const draftMap = await firstMap.text();
+  assert.match(draftMap, /<loc>https:\/\/booksite\.example\.test\/chapters<\/loc>/);
+  assert.doesNotMatch(draftMap, /prologue|studio|draft text|other\.example\.test/);
+  assert.equal(await (await fetch(url + '/robots.txt')).text(),
+    'User-agent: *\nDisallow: /studio\nSitemap: https://booksite.example.test/sitemap.xml\n');
   const editor = await (await fetch(url + '/studio?chapter=prologue', { headers: { authorization } })).text();
   const revision = /name="revision" value="([^"]+)"/.exec(editor)[1];
   assert.equal((await post({ revision, intent: 'publish' })).status, 303);
   assert.equal((await post({ revision, intent: 'publish', body: 'STALE EDIT' })).status, 409);
+  assert.match(await (await readSitemap()).text(), /<loc>https:\/\/booksite\.example\.test\/read\/prologue<\/loc>/);
+  const mapHead = await fetch(sitemapUrl(), { method: 'HEAD' });
+  assert.equal(mapHead.status, 200);
+  assert.equal(await mapHead.text(), '');
   const current = await (await fetch(url + '/studio?chapter=prologue', { headers: { authorization } })).text();
   const currentRevision = /name="revision" value="([^"]+)"/.exec(current)[1];
   assert.equal((await post({ revision: currentRevision, intent: 'draft', body: 'UNPUBLISHED EDIT' })).status, 303);
@@ -62,6 +77,7 @@ test('drafts are private, explicit publication persists, and stale edits cannot 
   assert.equal(response.status, 200);
   assert.match(text, /&lt;script&gt;draft text&lt;\/script&gt;/);
   assert.doesNotMatch(text, /UNPUBLISHED EDIT|STALE EDIT|<script>draft text/);
+  assert.doesNotMatch(await (await readSitemap()).text(), /UNPUBLISHED EDIT|draft text/);
   assert.match(await (await fetch(url + '/')).text(), /href="https:\/\/www\.patreon\.com\/example"/);
 
   const previewUrl = url + '/studio?chapter=prologue&view=preview';
@@ -83,6 +99,7 @@ test('drafts are private, explicit publication persists, and stale edits cannot 
   assert.equal((await unpublish(savedRevision)).status, 303);
   assert.equal((await fetch(url + '/read/prologue')).status, 404);
   assert.doesNotMatch(await (await fetch(url + '/chapters')).text(), /Synthetic prologue/);
+  assert.doesNotMatch(await (await readSitemap()).text(), /read\/prologue/);
   assert.equal((await post({ revision: savedRevision, intent: 'publish' })).status, 409);
   const withdrawnEditor = await (await fetch(url + '/studio?chapter=prologue', { headers: { authorization } })).text();
   assert.match(withdrawnEditor, /UNPUBLISHED EDIT/);
@@ -110,4 +127,6 @@ test('a reader-only deployment reports its exact revision and keeps the studio d
   assert.equal((await fetch(url + '/studio')).status, 503);
   assert.equal((await fetch(url + '/studio', { method: 'POST' })).status, 503);
   assert.equal((await fetch(url + '/chapters')).status, 200);
+  assert.equal((await fetch(url + '/sitemap.xml')).status, 404);
+  assert.equal(await (await fetch(url + '/robots.txt')).text(), 'User-agent: *\nDisallow: /\n');
 });
