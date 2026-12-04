@@ -172,3 +172,32 @@ test('public navigation reads the selected chapter without reopening an unrelate
   assert.doesNotMatch(page, /Private revision|Private manuscript/);
   assert.equal((await fetch(url + '/read/private')).status, 404);
 });
+
+test('health refuses a bad restored chapter index and can retry after repair', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'booksite-restored-chapter-health-'));
+  const server = createBooksite({ directory });
+  t.after(async () => {
+    if (server.listening) await new Promise(resolve => server.close(resolve));
+    await rm(directory, { recursive: true, force: true });
+  });
+  const path = join(directory, 'restored.json');
+  const chapter = { slug: 'restored', number: 1, title: 'Restored chapter', body: 'Synthetic manuscript.' };
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  const url = 'http://127.0.0.1:' + server.address().port;
+  for (const badRecord of [
+    '{truncated',
+    JSON.stringify({ draft: { ...chapter, body: null }, published: null }),
+    JSON.stringify({ draft: chapter, published: { ...chapter, slug: 'different-chapter' } })
+  ]) {
+    await writeFile(path, badRecord);
+    const health = await fetch(url + '/healthz');
+    assert.equal(health.status, 503);
+    assert.equal(health.headers.get('cache-control'), 'no-store');
+    assert.equal(await health.text(), 'unavailable\n');
+  }
+  await writeFile(path, JSON.stringify({ draft: chapter, published: chapter }));
+  const repaired = await fetch(url + '/healthz');
+  assert.equal(repaired.status, 200);
+  assert.equal(await repaired.text(), 'ok\n');
+  assert.match(await (await fetch(url + '/read/restored')).text(), /Synthetic manuscript/);
+});

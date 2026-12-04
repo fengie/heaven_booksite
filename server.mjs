@@ -108,8 +108,14 @@ export function createBooksite({ directory, origin, ownerToken, allowLoopbackPre
       const route = url.pathname;
       const reading = request.method === 'GET' || request.method === 'HEAD';
       if (route === '/healthz' && reading) {
-        await library.ready();
-        return send(200, 'ok\n', { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' });
+        const headers = { ...noStore, 'Content-Type': 'text/plain; charset=utf-8' };
+        try {
+          await library.ready();
+          await library.list();
+        } catch {
+          return send(503, 'unavailable\n', headers);
+        }
+        return send(200, 'ok\n', headers);
       }
       if (route === '/version.json' && reading && /^[a-f0-9]{40}$/.test(sourceSha || ''))
         return send(200, JSON.stringify({ repository: 'fengie/heaven_booksite', sha: sourceSha }) + '\n',
