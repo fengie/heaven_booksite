@@ -52,6 +52,22 @@ test('the owner can upload, preview, publish and withdraw a chapter from a real 
   };
 
   await page.goto('/studio');
+  const comparison = page.locator('[data-opening-comparison]');
+  await comparison.getByText('Compare chapter openings').click();
+  const examples = comparison.locator('.chapter-opening');
+  assert.deepEqual(await examples.evaluateAll(nodes => nodes.map(node => node.dataset.opening)),
+    ['margin', 'inscription', 'register']);
+  await page.getByLabel('Title').fill('<Untitled chapter>');
+  await page.getByLabel('Chapter number').fill('0');
+  assert.deepEqual(await comparison.locator('.opening-title').allTextContents(), Array(3).fill('<Untitled chapter>'));
+  assert.deepEqual(await comparison.locator('.edition').allTextContents(), Array(3).fill('Prologue'));
+  assert.equal(await page.getByLabel('Chapter opening').inputValue(), '');
+  await page.setViewportSize({ width: 320, height: 720 });
+  await page.getByLabel('Title').fill('A'.repeat(160));
+  assert.ok(await comparison.evaluate(section => section.scrollWidth <= section.clientWidth));
+  assert.ok(await examples.evaluateAll(nodes => nodes.every(node => node.scrollWidth <= node.clientWidth)));
+  await page.setViewportSize({ width: 1200, height: 900 });
+  await comparison.getByText('Compare chapter openings').click();
   await page.getByLabel('Chapter number').fill('1');
   await page.getByLabel('Chapter URL slug').fill('sample');
   await page.getByLabel('Title').fill('Synthetic Chapter');
