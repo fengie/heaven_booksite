@@ -67,6 +67,37 @@ test('rejects an ambiguous origin or revision before making any request', async 
 
 const privateDraft = { origin: origin + '/', slug: 'synthetic-private-draft', ownerToken: 'x'.repeat(40) };
 
+test('checks the exact published chapter anonymously without reading or reporting its content', async () => {
+  const publicChapter = 'synthetic-published-chapter';
+  const path = '/read/' + publicChapter;
+  const { requests, fetchResponse } = transport(responses({
+    [path]: new Response(null, { headers: { ...noStore, 'content-type': 'text/html; charset=utf-8' } })
+  }));
+  const result = await checkDeployedRevision(origin, sha, fetchResponse, undefined, publicChapter);
+  assert.deepEqual(result, { origin, repository, revision: sha, health: 'ok', anonymousStudio: 'denied', publicChapter: 'reachable' });
+  assert.deepEqual(requests.at(-1), [path, 'HEAD']);
+});
+
+test('rejects unverified public probes before authenticating to the private draft', async () => {
+  const path = '/read/synthetic-published-chapter';
+  const invalid = draftTransport({});
+  for (const slug of ['', '../elsewhere', privateDraft.slug]) {
+    await assert.rejects(checkDeployedRevision(origin, sha, invalid.fetchResponse, privateDraft, slug),
+      /valid published chapter slug distinct from the draft/);
+  }
+  assert.equal(invalid.requests.length, 0);
+
+  for (const [page, expected] of [
+    [new Response(null, { status: 404, headers: noStore }), /Published chapter did not return uncached HTTP 200/],
+    [new Response(null, { headers: { 'content-type': 'text/html' } }), /Published chapter did not return uncached HTTP 200/],
+    [new Response(null, { headers: { ...noStore, 'content-type': 'application/json' } }), /did not return HTML/]
+  ]) {
+    const { requests, fetchResponse } = draftTransport(responses({ [path]: page }));
+    await assert.rejects(checkDeployedRevision(origin, sha, fetchResponse, privateDraft, 'synthetic-published-chapter'), expected);
+    assert.ok(requests.every(([, , authenticated]) => !authenticated));
+  }
+});
+
 function draftTransport(entries, publicStatus = 404) {
   const requests = [];
   const fetchResponse = async (url, options) => {
