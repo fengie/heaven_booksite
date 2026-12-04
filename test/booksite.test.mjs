@@ -45,6 +45,7 @@ test('drafts are private, explicit publication persists, and stale edits cannot 
   assert.equal(studio.headers.get('referrer-policy'), 'same-origin');
   assert.equal((await post({ intent: 'publish' }, 'https://example.invalid')).status, 403);
   assert.equal((await post({ intent: 'publish' }, 'null')).status, 403);
+  assert.equal((await post({ intent: 'draft', opening: 'constructor' })).status, 400);
   assert.equal((await post({ intent: 'draft' })).status, 303);
   assert.equal((await fetch(url + '/read/prologue')).status, 404);
   assert.doesNotMatch(await (await fetch(url + '/chapters')).text(), /Synthetic prologue/);

@@ -8,6 +8,7 @@ export const chapterOpenings = Object.freeze({
 });
 
 export function selectChapterOpening(chapter) {
+  if (Object.hasOwn(chapterOpenings, chapter.opening)) return chapter.opening;
   if (chapter.number === 0) return 'inscription';
   // A public chapter address stays stable through title edits and chapter reordering.
   const address = createHash('sha256').update(chapter.slug, 'utf8').digest('hex');

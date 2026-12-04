@@ -122,6 +122,8 @@ ${chapterProse(chapter)}</article>`, links, true);
 
 export function studio(records, selected, links, message = '') {
   const chapter = selected?.draft;
+  const openingOptions = Object.keys(chapterOpenings).map(opening =>
+    `<option value="${opening}"${chapter?.opening === opening ? ' selected' : ''}>${opening[0].toUpperCase() + opening.slice(1)}</option>`).join('');
   return layout('Author studio', `<section class="studio"><a href="/chapters">← Chapter index</a><h1>Author studio</h1>
 ${message ? `<p role="status" class="notice">${safe(message)}</p>` : ''}
 <div class="studio-layout"><aside><h2>Chapters</h2><p><a href="/studio">New chapter</a></p>
@@ -131,6 +133,7 @@ ${records.length ? `<ul>${records.map(record => `<li><a href="/studio?chapter=${
 <div class="fields"><label>Chapter number<input name="number" type="number" min="0" max="10000" required value="${safe(chapter?.number)}"></label>
 <label>Chapter URL slug<input name="slug" required maxlength="96" pattern="[a-z0-9]+(-[a-z0-9]+)*" ${chapter ? 'readonly' : ''} value="${safe(chapter?.slug)}"></label></div>
 <label>Title<input name="title" required maxlength="160" value="${safe(chapter?.title)}"></label>
+<label>Chapter opening<select name="opening"><option value="">Automatic</option>${openingOptions}</select></label>
 <label>Load manuscript file<input type="file" accept=".txt,.md,text/plain,text/markdown" data-import></label>
 <p data-file-status role="status"></p>
 <label>Chapter text<textarea name="body" rows="16" required maxlength="180000">${safe(chapter?.body)}</textarea></label>

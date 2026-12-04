@@ -3,6 +3,7 @@ import { chmod, chown, readFile, realpath, stat } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { chapterOpenings } from './chapter-design.mjs';
 import { createLibrary, validSlug } from './store.mjs';
 import { draftPreview, home, index, layout, ordered, reader, sitemap, studio } from './view.mjs';
 
@@ -71,9 +72,11 @@ async function readForm(request) {
   const number = form.get('number');
   const title = form.get('title').trim();
   const body = form.get('body').replaceAll('\r\n', '\n').trim();
+  const opening = form.get('opening');
+  if (form.getAll('opening').length > 1 || (opening && !Object.hasOwn(chapterOpenings, opening))) return null;
   if (!/^\d{1,5}$/.test(number) || Number(number) > 10000 ||
       !title || title.length > 160 || !body || body.length > 180000) return null;
-  return { slug, chapter: { slug, number: Number(number), title, body }, intent, revision };
+  return { slug, chapter: { slug, number: Number(number), title, body, ...(opening ? { opening } : {}) }, intent, revision };
 }
 
 export function createBooksite({ directory, origin, ownerToken, allowLoopbackPreview = false, links = {}, sourceSha = null }) {
