@@ -1,4 +1,11 @@
-:root{color-scheme:light;--page:#f4eee2;--paper:#ebe3d4;--ink:#222c24;--muted:#4d5b4d;--accent:#873d33;--line:#aaa18d;--serif:Georgia,"Times New Roman",serif;--sans:system-ui,sans-serif}
+@font-face{
+  font-family:Newsreader;
+  src:url(/newsreader-16pt-regular.woff2) format("woff2");
+  font-style:normal;
+  font-weight:400;
+  font-display:swap;
+}
+:root{color-scheme:light;--page:#f4eee2;--paper:#ebe3d4;--ink:#222c24;--muted:#4d5b4d;--accent:#873d33;--line:#aaa18d;--serif:Newsreader,Georgia,"Times New Roman",serif;--sans:system-ui,sans-serif}
 :root[data-theme="ink"]{color-scheme:dark;--page:#18221c;--paper:#202b23;--ink:#f3ecdb;--muted:#c3cebf;--accent:#efaa99;--line:#626f62}
 @media(prefers-color-scheme:dark){
   :root:not([data-theme]){color-scheme:dark;--page:#18221c;--paper:#202b23;--ink:#f3ecdb;--muted:#c3cebf;--accent:#efaa99;--line:#626f62}

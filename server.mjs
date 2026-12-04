@@ -10,11 +10,12 @@ import { draftPreview, home, index, layout, ordered, reader, sitemap, studio, st
 const maxBodyBytes = 2 * 1024 * 1024;
 const assets = new Map([
   ['/site.css', [new URL('./site.css', import.meta.url), 'text/css; charset=utf-8']],
-  ['/site.js', [new URL('./site.js', import.meta.url), 'text/javascript; charset=utf-8']]
+  ['/site.js', [new URL('./site.js', import.meta.url), 'text/javascript; charset=utf-8']],
+  ['/newsreader-16pt-regular.woff2', [new URL('./newsreader-16pt-regular.woff2', import.meta.url), 'font/woff2']]
 ]);
 const digest = text => createHash('sha256').update(text).digest();
 const fixedHeaders = {
-  'Content-Security-Policy': "default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
+  'Content-Security-Policy': "default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self'; font-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
   'X-Content-Type-Options': 'nosniff',
   // Native same-site form navigation must send its Origin for the studio check.
   'Referrer-Policy': 'same-origin'

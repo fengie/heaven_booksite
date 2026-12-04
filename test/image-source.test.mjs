@@ -1,6 +1,18 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
+import { createHash } from 'node:crypto';
+
+test('the bundled Newsreader font and license match the pinned upstream bytes', () => {
+  for (const [file, expected] of [
+    ['newsreader-16pt-regular.woff2', 'dcc2fa3c04fb718b7dc57e750f3f417f5461ead5'],
+    ['Newsreader-OFL.txt', 'd2d4f407109e9c74b8ab502fc79b912408ab8e41']
+  ]) {
+    const bytes = readFileSync(new URL('../' + file, import.meta.url));
+    const blob = createHash('sha1').update(`blob ${bytes.length}\0`).update(bytes).digest('hex');
+    assert.equal(blob, expected, file);
+  }
+});
 
 test('every Booksite file copied into the image is present in the allowlisted build context', () => {
   const context = readFileSync(new URL('../.dockerignore', import.meta.url), 'utf8').trim().split(/\r?\n/);

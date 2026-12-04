@@ -55,6 +55,11 @@ test('the owner can upload, preview, publish and withdraw a chapter from a real 
   };
 
   await page.goto('/studio');
+  assert.equal(await page.locator('h1').evaluate(async heading => {
+    const faces = await document.fonts.load('400 24px Newsreader');
+    return getComputedStyle(heading).fontFamily.startsWith('Newsreader,') &&
+      faces.some(face => face.family === 'Newsreader' && face.status === 'loaded');
+  }), true);
   const comparison = page.locator('[data-opening-comparison]');
   await comparison.getByText('Compare chapter openings').click();
   const examples = comparison.locator('.chapter-opening');
@@ -412,8 +417,9 @@ test('design review pins each palette and preserves legibility across all varian
     await page.setContent(execFileSync(process.execPath, ['review-cover.mjs', palette], { encoding: 'utf8' }));
     const frames = await page.locator('iframe').all();
     assert.equal(frames.length, 14);
-    for (const frame of frames) {
-      const colors = await frame.contentFrame().locator('main').evaluate(main => {
+    await Promise.all(frames.map(async frame => {
+      const colors = await frame.contentFrame().locator('main').evaluate(async main => {
+        const faces = await document.fonts.load('400 24px Newsreader');
         const luminance = color => {
           const channels = color.match(/[0-9.]+/g).map(channel => Number(channel) / 255);
           const linear = channels.map(channel => channel <= 0.04045
@@ -433,13 +439,16 @@ test('design review pins each palette and preserves legibility across all varian
         });
         return {
           scheme: getComputedStyle(document.documentElement).colorScheme,
+          bundledFont: getComputedStyle(main.querySelector('h1')).fontFamily.startsWith('Newsreader,') &&
+            faces.some(face => face.family === 'Newsreader' && face.status === 'loaded'),
           minimum: Math.min(...contrasts),
           textCount: contrasts.length
         };
       });
       const title = await frame.getAttribute('title');
       assert.equal(colors.scheme, scheme, title);
+      assert.ok(colors.bundledFont, `${title} must load the bundled font offline`);
       assert.ok(colors.textCount > 0 && colors.minimum >= 4.5, `${title} in ${palette}: ${colors.minimum}`);
-    }
+    }));
   }
 });
