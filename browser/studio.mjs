@@ -28,11 +28,12 @@ test('the owner can upload, preview, publish and withdraw a chapter from a real 
   const site = createBooksite({ directory, origin, ownerToken, allowLoopbackPreview: true });
   listener.on('request', site.listeners('request')[0]);
   browser = await chromium.launch();
-  const page = await browser.newPage({
+  const authorContext = await browser.newContext({
     baseURL: origin,
     httpCredentials: { username: 'owner', password: ownerToken, origin },
     viewport: { width: 1200, height: 900 }
   });
+  const page = await authorContext.newPage();
   page.setDefaultTimeout(5000);
   page.setDefaultNavigationTimeout(8000);
 
@@ -184,9 +185,30 @@ test('the owner can upload, preview, publish and withdraw a chapter from a real 
     assert.ok(await marker.evaluate(node => Math.abs(node.getBoundingClientRect().top) <= 16));
   }
   await page.goto(studio);
+  const stalePage = await authorContext.newPage();
+  stalePage.setDefaultTimeout(5000);
+  await stalePage.goto(studio);
   await page.getByLabel('Chapter text').fill([prose, ...paragraphs, 'Revised ending.'].join('\n\n'));
   await openingPicker.selectOption('');
   await submit('Save draft', 'draft');
+  const unsaved = 'Synthetic unsaved edit from a second tab.\n\nKeep both paragraphs.';
+  await stalePage.getByLabel('Chapter text').fill(unsaved);
+  const [conflict] = await Promise.all([
+    stalePage.waitForResponse(response => response.request().method() === 'POST' && response.status() === 409),
+    stalePage.getByRole('button', { name: 'Save draft' }).click()
+  ]);
+  assert.equal(conflict.headers()['cache-control'], 'no-store');
+  const recovery = stalePage.getByLabel('Unsaved chapter text');
+  assert.equal(await recovery.inputValue(), unsaved);
+  assert.equal(await recovery.getAttribute('readonly'), '');
+  for (const width of [1200, 320]) {
+    await stalePage.setViewportSize({ width, height: 840 });
+    assert.ok(await stalePage.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  }
+  await stalePage.getByRole('link', { name: 'Open latest saved chapter' }).click();
+  assert.match(await stalePage.getByLabel('Chapter text').inputValue(), /Revised ending\.$/);
+  assert.equal(await stalePage.getByLabel('Chapter opening').inputValue(), '');
+  await stalePage.close();
   await page.goto(chapter);
   assert.equal(await page.locator('.chapter-opening').getAttribute('data-opening'), opening);
   await page.goto(studio);

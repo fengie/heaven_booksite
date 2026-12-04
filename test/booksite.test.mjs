@@ -63,7 +63,15 @@ test('drafts are private, explicit publication persists, and stale edits cannot 
   const editor = await (await fetch(url + '/studio?chapter=prologue', { headers: { authorization } })).text();
   const revision = /name="revision" value="([^"]+)"/.exec(editor)[1];
   assert.equal((await post({ revision, intent: 'publish' })).status, 303);
-  assert.equal((await post({ revision, intent: 'publish', body: 'STALE EDIT' })).status, 409);
+  const conflict = await post({ revision, intent: 'publish', title: 'Stale <title>', body: '</textarea><script>STALE EDIT</script>' });
+  assert.equal(conflict.status, 409);
+  assert.equal(conflict.headers.get('cache-control'), 'no-store');
+  const recovery = await conflict.text();
+  assert.match(recovery, /noindex,nofollow/);
+  assert.match(recovery, /Stale &lt;title&gt;/);
+  assert.match(recovery, /readonly>&lt;\/textarea&gt;&lt;script&gt;STALE EDIT&lt;\/script&gt;<\/textarea>/);
+  assert.match(recovery, /href="\/studio\?chapter=prologue"/);
+  assert.doesNotMatch(recovery, /<form|<script>/);
   assert.match(await (await readSitemap()).text(), /<loc>https:\/\/booksite\.example\.test\/read\/prologue<\/loc>/);
   const mapHead = await fetch(sitemapUrl(), { method: 'HEAD' });
   assert.equal(mapHead.status, 200);
@@ -95,7 +103,9 @@ test('drafts are private, explicit publication persists, and stale edits cannot 
     body: new URLSearchParams({ slug: 'prologue', revision, intent: 'unpublish' })
   });
   assert.equal((await unpublish(savedRevision, 'https://example.invalid')).status, 403);
-  assert.equal((await unpublish(currentRevision)).status, 409);
+  const staleWithdrawal = await unpublish(currentRevision);
+  assert.equal(staleWithdrawal.status, 409);
+  assert.doesNotMatch(await staleWithdrawal.text(), /<textarea|UNPUBLISHED EDIT/);
   assert.equal((await fetch(url + '/read/prologue')).status, 200);
   assert.equal((await unpublish(savedRevision)).status, 303);
   assert.equal((await fetch(url + '/read/prologue')).status, 404);
