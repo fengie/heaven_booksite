@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -140,4 +140,35 @@ test('a reader-only deployment reports its exact revision and keeps the studio d
   assert.equal((await fetch(url + '/chapters')).status, 200);
   assert.equal((await fetch(url + '/sitemap.xml')).status, 404);
   assert.equal(await (await fetch(url + '/robots.txt')).text(), 'User-agent: *\nDisallow: /\n');
+});
+
+test('public navigation reads the selected chapter without reopening an unrelated draft', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'booksite-chapter-index-'));
+  const server = createBooksite({ directory });
+  t.after(async () => {
+    if (server.listening) await new Promise(resolve => server.close(resolve));
+    await rm(directory, { recursive: true, force: true });
+  });
+  const published = { slug: 'published', number: 1, title: 'Published Chapter', body: 'Published passage.' };
+  const privatePath = join(directory, 'private.json');
+  await writeFile(join(directory, 'published.json'), JSON.stringify({
+    draft: { ...published, body: 'Private revision.' }, published
+  }));
+  await writeFile(privatePath, JSON.stringify({
+    draft: { slug: 'private', number: 2, title: 'Unpublished Chapter', body: 'Private manuscript.' }, published: null
+  }));
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  const url = 'http://127.0.0.1:' + server.address().port;
+  const firstIndex = await (await fetch(url + '/chapters')).text();
+  assert.match(firstIndex, /Published Chapter/);
+  assert.doesNotMatch(firstIndex, /Unpublished Chapter|Private manuscript/);
+
+  // Inject an unrelated storage failure after the chapter metadata is loaded.
+  await writeFile(privatePath, '{unreadable draft');
+  const response = await fetch(url + '/read/published');
+  assert.equal(response.status, 200);
+  const page = await response.text();
+  assert.match(page, /Published passage/);
+  assert.doesNotMatch(page, /Private revision|Private manuscript/);
+  assert.equal((await fetch(url + '/read/private')).status, 404);
 });
