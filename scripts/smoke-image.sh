@@ -69,6 +69,8 @@ expect_startup_refusal 'The studio requires an exact HTTPS origin outside a loop
   --volume "$chapterMount" --env "BOOKSITE_OWNER_TOKEN=$token" --env 'BOOKSITE_ORIGIN=http://127.0.0.1:4173'
 start --user 0:0 --env "BOOKSITE_OWNER_TOKEN=$token" --env "BOOKSITE_ORIGIN=$origin" \
   --env "BOOKSITE_SOURCE_SHA=0000000000000000000000000000000000000000"
+test "$(curl --fail --silent --show-error --max-time 5 --output /dev/null --write-out '%{content_type}' \
+  "$url/newsreader-16pt-regular.woff2")" = font/woff2
 test "$(curl --silent --show-error --max-time 5 --output /dev/null --write-out '%{http_code}' "$url/studio")" = 401
 test "$(curl --silent --show-error --max-time 5 --output /dev/null --write-out '%{http_code}' \
   --user "owner:$token" --header "Origin: $origin" \

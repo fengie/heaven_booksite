@@ -1,3 +1,4 @@
 /design-variants.mjs text eol=lf
+/Newsreader-OFL.txt -text whitespace=-blank-at-eol
 /scripts/smoke-image.sh text eol=lf
 /scripts/build-verified-image.sh text eol=lf
