@@ -24,7 +24,9 @@ volume=$(docker volume create)
 container=
 restored_volume=
 backup_directory=
+compose=()
 cleanup() {
+  if ((${#compose[@]})); then "${compose[@]}" down >/dev/null || true; fi
   if [[ -n "$container" ]]; then docker rm -f "$container" >/dev/null || true; fi
   if [[ -n "$restored_volume" ]]; then docker volume rm "$restored_volume" >/dev/null; fi
   if [[ -n "$backup_directory" ]]; then
@@ -59,10 +61,8 @@ docker run --rm --network none --user 0:0 --entrypoint sh --volume "$chapterMoun
   -c 'chown 0:0 /data && chmod 0700 /data'
 expect_startup_refusal 'Chapter storage is not readable and writable by Booksite.' --volume "$chapterMount"
 
-start() {
-  local tag=$1 sha=$2
-  shift 2
-  container=$(docker run --init --rm -d --read-only --volume "$chapterMount" -p 127.0.0.1::4173 "$@" "$tag")
+verify_running_image() {
+  local sha=$1
   address=$(docker port "$container" 4173/tcp)
   [[ "$address" =~ ^127[.]0[.]0[.]1:[0-9]+$ ]]
   url="http://$address"
@@ -77,6 +77,13 @@ start() {
 value = json.load(sys.stdin)
 if value != {"repository": "fengie/heaven_booksite", "sha": sys.argv[1]}:
     raise SystemExit("The served Booksite revision does not match the image revision.")' "$sha"
+}
+
+start() {
+  local tag=$1 sha=$2
+  shift 2
+  container=$(docker run --init --rm -d --read-only --volume "$chapterMount" -p 127.0.0.1::4173 "$@" "$tag")
+  verify_running_image "$sha"
 }
 
 origin=https://booksite-smoke.example.test
@@ -150,12 +157,18 @@ docker run --rm --network none --read-only --user 0:0 --entrypoint sh \
 docker run --rm -i --network none --read-only --entrypoint sh \
   --volume "$chapterMount" "$image" -ec 'umask 077; exec tar --no-same-owner --no-same-permissions -C /data -xf -' < "$backup"
 
-start "$image" "$revision" --env "BOOKSITE_OWNER_TOKEN=$token" --env "BOOKSITE_ORIGIN=$origin"
+export BOOKSITE_IMAGE="$image" BOOKSITE_CHAPTER_VOLUME="$restored_volume" BOOKSITE_PORT=0
+export BOOKSITE_OWNER_TOKEN="$token" BOOKSITE_ORIGIN="$origin"
+compose=(docker compose -f "$(dirname "$0")/../compose.yaml" -p "booksite-smoke-${restored_volume:0:16}")
+"${compose[@]}" up -d
+container=$("${compose[@]}" ps -q booksite)
+verify_running_image "$revision"
 verify_public_chapter
 verify_private_preview
 verify_chapter_permissions
 
-docker stop "$container" >/dev/null
+"${compose[@]}" down >/dev/null
+compose=()
 container=
 start "$image" "$revision"
 test "$(curl --silent --show-error --max-time 5 --output /dev/null --write-out '%{http_code}' "$url/studio")" = 503
