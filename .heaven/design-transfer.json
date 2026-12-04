@@ -1,0 +1,15 @@
+{
+  "schema": "heaven-booksite/design-transfer/v1",
+  "sourceRepository": "fengie/heaven-toolbox",
+  "sourceRevision": "c49166daa37e2040ca335664f0660417d6c8c27a",
+  "destinationRepository": "fengie/heaven_booksite",
+  "entries": [
+    {
+      "parentPath": "tools/app-platform/lib/design-variants.mjs",
+      "childPath": "design-variants.mjs",
+      "sourceGitBlob": "d9bf5fa6b59c689d0de94df48fb6456ef81cbf7a",
+      "status": "copied-unmodified",
+      "kind": "reviewed-source-copy"
+    }
+  ]
+}
