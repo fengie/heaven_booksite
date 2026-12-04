@@ -100,7 +100,11 @@ h2{font-size:2rem;margin:.3em 0}
 .studio textarea{resize:vertical;font-family:var(--serif)}
 .opening-comparison{margin-block:.75rem 1.25rem;container-type:inline-size}
 .opening-comparison summary{cursor:pointer;color:var(--accent)}
-.opening-comparison h2{margin:1rem 0 .35rem;font-size:1rem}
+.opening-example{margin-block-start:1rem}
+.opening-example-label{display:flex;align-items:center;justify-content:space-between;gap:.6rem;margin-block-end:.35rem;flex-wrap:wrap}
+.opening-example-label h2{margin:0;font-size:1rem}
+.opening-example-label button[hidden]{display:none}
+.opening-example-label button[aria-pressed="true"]{border-color:var(--accent);background:var(--accent);color:var(--page)}
 .opening-comparison .chapter-opening{margin-bottom:0}
 .opening-comparison .opening-title{font-size:clamp(1.55rem,7cqi,3.25rem)}
 @container (max-width:24rem){.opening-comparison .chapter-opening[data-opening="margin"]{grid-template-columns:minmax(0,1fr)}.opening-comparison .chapter-opening[data-opening="margin"] .edition{justify-self:start}}

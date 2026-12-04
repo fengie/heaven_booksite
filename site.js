@@ -25,9 +25,15 @@ if (fileInput) {
 
 const openingComparison = document.querySelector('[data-opening-comparison]');
 if (openingComparison) {
-  const { title, number } = openingComparison.closest('form').elements;
+  const { title, number, opening } = openingComparison.closest('form').elements;
   const headings = openingComparison.querySelectorAll('.opening-title');
   const editions = openingComparison.querySelectorAll('.edition');
+  const choices = openingComparison.querySelectorAll('[data-choose-opening]');
+  const updateChoice = () => {
+    for (const choice of choices) {
+      choice.setAttribute('aria-pressed', String(choice.dataset.chooseOpening === opening.value));
+    }
+  };
   const updateOpenings = () => {
     const chapterNumber = number.valueAsNumber;
     const validNumber = number.validity.valid && Number.isInteger(chapterNumber);
@@ -38,6 +44,15 @@ if (openingComparison) {
   title.addEventListener('input', updateOpenings);
   number.addEventListener('input', updateOpenings);
   openingComparison.addEventListener('toggle', updateOpenings);
+  opening.addEventListener('change', updateChoice);
+  updateChoice();
+  for (const choice of choices) {
+    choice.addEventListener('click', () => {
+      opening.value = choice.dataset.chooseOpening;
+      updateChoice();
+    });
+    choice.hidden = false;
+  }
 }
 
 const chapterIndex = document.querySelector('[data-chapter-index]');
