@@ -68,7 +68,13 @@ h2{font-size:2rem;margin:.3em 0}
 .reading-controls{justify-content:center;margin-block:0 1rem}
 .reading-controls button{border:1px solid var(--line);background:transparent;color:var(--ink);padding:.38rem .65rem;cursor:pointer}
 .reading-controls button[aria-pressed="true"]{border-color:var(--accent);color:var(--accent)}
+.scene-index{max-width:36rem;margin:1rem auto 0;border-block-end:1px solid var(--line)}
+.scene-index summary{cursor:pointer;padding:.55rem 0;color:var(--muted)}
+.scene-index summary::marker{color:var(--accent)}
+.scene-index ul{display:flex;flex-wrap:wrap;gap:.4rem 1rem;list-style:none;margin:0;padding:0 0 .55rem}
+.scene-index a{display:inline-block;padding:.35rem 0}
 .prose{max-width:66ch;margin:3rem auto;font:1.2rem/1.88 var(--serif);overflow-wrap:anywhere}
+.scene-index + .prose{margin-block-start:2rem}
 .prose p[id]{scroll-margin-block-start:.5rem}
 [data-size="large"] .prose{font-size:1.4rem}
 [data-size="largest"] .prose{font-size:1.6rem}

@@ -73,6 +73,10 @@ test('the owner can upload, preview, publish and withdraw a chapter from a real 
   assert.equal(await page.evaluate(() => localStorage.getItem('sdh-last-chapter')), null);
   await page.setViewportSize({ width: 390, height: 840 });
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  await page.getByText('Jump to a scene (2)', { exact: true }).click();
+  await page.getByRole('link', { name: 'Scene 2', exact: true }).click();
+  await page.waitForURL(preview + '#scene-2');
+  assert.equal(await page.locator(':target').textContent(), paragraphs[0]);
   await page.getByText(paragraphs[14], { exact: true }).evaluate(node => node.scrollIntoView());
   assert.equal(await page.evaluate(() => localStorage.getItem('sdh-reading-position')), null);
 
@@ -126,10 +130,21 @@ test('the owner can upload, preview, publish and withdraw a chapter from a real 
   assert.equal(await next.locator('.folio-mark').getAttribute('data-opening'), nextOpening);
   assert.equal(await turns.getByRole('link', {name:/Previous chapter/}).count(), 0);
   assert.ok(await plainPage.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  const sceneIndex = plainPage.locator('.scene-index');
+  assert.equal(await sceneIndex.getByRole('link').count(), 0);
+  await sceneIndex.locator('summary').focus();
+  await plainPage.keyboard.press('Enter');
+  const secondScene = sceneIndex.getByRole('link', { name: 'Scene 2', exact: true });
+  const sceneTarget = await secondScene.getAttribute('href');
+  await secondScene.click();
+  await plainPage.waitForURL(chapter + sceneTarget);
+  assert.equal(await plainPage.locator(':target').textContent(), paragraphs[0]);
+  assert.ok(await plainPage.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   await next.click();
   await plainPage.waitForURL('/read/second');
   assert.equal(await turns.getByRole('link', {name:'Previous chapter Synthetic Chapter'}).getAttribute('href'), chapter);
   assert.equal(await turns.getByRole('link', {name:/Next chapter/}).count(), 0);
+  assert.equal(await plainPage.locator('.scene-index').count(), 0);
   await plainPage.close();
 
   await page.goto('/');
