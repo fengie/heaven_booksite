@@ -82,6 +82,7 @@ test('the owner can upload, preview, publish and withdraw a chapter from a real 
   assert.equal(await page.locator('.chapter-opening').getAttribute('data-opening'), opening);
   assert.equal(await page.locator('html').getAttribute('data-theme'), 'ink');
   assert.equal(await page.locator('[data-reader]').getAttribute('data-size'), 'large');
+  assert.equal(await page.locator('[data-text-size]').textContent(), 'Text size · large');
   assert.equal(await page.evaluate(() => localStorage.getItem('sdh-last-chapter')), 'sample');
   await page.goto('/studio');
   await page.getByLabel('Chapter number').fill('2');
