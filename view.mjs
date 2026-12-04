@@ -94,7 +94,10 @@ function chapterHeading(chapter, opening, heading = 'h1') {
 }
 
 const readingControls = `<div class="reading-controls" role="group" aria-label="Reading preferences">
-<button type="button" data-text-size>Text size</button><button type="button" data-theme>Reading theme</button></div>`;
+<button type="button" data-text-size>Text size</button>
+<label class="theme-choice" hidden>Reading theme <select data-reading-theme>
+<option value="device">Follow device</option><option value="paper">Paper</option><option value="ink">Ink</option>
+</select></label></div>`;
 
 function chapterTurn(chapter, direction) {
   return `<a class="chapter-turn" rel="${direction}" href="${chapterUrl(chapter)}">

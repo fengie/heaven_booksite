@@ -82,6 +82,22 @@ const prefs = {
     get(key) { try { return localStorage.getItem(key); } catch { return null; } },
     set(key, value) { try { localStorage.setItem(key, value); } catch {} }
 };
+const themes = ['paper', 'ink'];
+const applyTheme = value => {
+  if (themes.includes(value)) document.documentElement.dataset.theme = value;
+  else delete document.documentElement.dataset.theme;
+};
+const preferredTheme = prefs.get('sdh-theme');
+applyTheme(preferredTheme);
+const theme = document.querySelector('[data-reading-theme]');
+if (theme) {
+  theme.value = themes.includes(preferredTheme) ? preferredTheme : 'device';
+  theme.addEventListener('change', () => {
+    applyTheme(theme.value);
+    prefs.set('sdh-theme', theme.value);
+  });
+  theme.closest('label').hidden = false;
+}
 const homeResume = document.querySelector('[data-resume]');
 const indexResume = document.querySelector('[data-index-resume]');
 const lastChapter = prefs.get('sdh-last-chapter');
@@ -142,7 +158,6 @@ if (publishedReader) {
 const reader = document.querySelector('[data-reader], [data-reading-preview]');
 if (reader) {
   const sizes = ['regular', 'large', 'largest'];
-  const theme = document.querySelector('[data-theme]');
   const size = document.querySelector('[data-text-size]');
   const applySize = value => {
     reader.dataset.size = value;
@@ -150,14 +165,6 @@ if (reader) {
   };
   const savedSize = prefs.get('sdh-size');
   applySize(sizes.includes(savedSize) ? savedSize : sizes[0]);
-  document.documentElement.dataset.theme = prefs.get('sdh-theme') === 'ink' ? 'ink' : 'paper';
-  theme.setAttribute('aria-pressed', String(document.documentElement.dataset.theme === 'ink'));
-  theme.addEventListener('click', () => {
-    const next = document.documentElement.dataset.theme === 'ink' ? 'paper' : 'ink';
-    document.documentElement.dataset.theme = next;
-    prefs.set('sdh-theme', next);
-    theme.setAttribute('aria-pressed', String(next === 'ink'));
-  });
   size.addEventListener('click', () => {
     const next = sizes[(sizes.indexOf(reader.dataset.size) + 1) % sizes.length];
     applySize(next);

@@ -85,9 +85,24 @@ test('the owner can upload, preview, publish and withdraw a chapter from a real 
   assert.equal(await page.locator('.prose hr').count(), 1);
   const automaticOpening = await page.locator('.chapter-opening').getAttribute('data-opening');
   const opening = automaticOpening === 'register' ? 'margin' : 'register';
-  await page.getByRole('button', { name: 'Reading theme' }).click();
+  const themePicker = page.getByLabel('Reading theme');
+  const colorScheme = () => page.locator('html').evaluate(node => getComputedStyle(node).colorScheme);
+  const pageColor = () => page.locator('body').evaluate(node => getComputedStyle(node).backgroundColor);
+  assert.equal(await themePicker.inputValue(), 'device');
+  await page.emulateMedia({ colorScheme: 'dark' });
+  assert.equal(await colorScheme(), 'dark');
+  assert.equal(await pageColor(), 'rgb(24, 34, 28)');
+  await themePicker.selectOption('paper');
+  assert.equal(await colorScheme(), 'light');
+  assert.equal(await pageColor(), 'rgb(244, 238, 226)');
+  await themePicker.selectOption('device');
+  assert.equal(await colorScheme(), 'dark');
+  await page.emulateMedia({ colorScheme: 'light' });
+  assert.equal(await colorScheme(), 'light');
+  await themePicker.selectOption('ink');
   await page.getByRole('button', { name: 'Text size' }).click();
   assert.equal(await page.locator('html').getAttribute('data-theme'), 'ink');
+  assert.equal(await colorScheme(), 'dark');
   assert.equal(await page.evaluate(() => localStorage.getItem('sdh-last-chapter')), null);
   await page.setViewportSize({ width: 390, height: 840 });
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
@@ -132,6 +147,7 @@ test('the owner can upload, preview, publish and withdraw a chapter from a real 
   await page.getByText(prose, { exact: true }).waitFor();
   assert.equal(await page.locator('.chapter-opening').getAttribute('data-opening'), opening);
   assert.equal(await page.locator('html').getAttribute('data-theme'), 'ink');
+  assert.equal(await themePicker.inputValue(), 'ink');
   assert.equal(await page.locator('[data-reader]').getAttribute('data-size'), 'large');
   assert.equal(await page.locator('[data-text-size]').textContent(), 'Text size · large');
   assert.equal(await page.evaluate(() => localStorage.getItem('sdh-last-chapter')), 'sample');
@@ -145,6 +161,8 @@ test('the owner can upload, preview, publish and withdraw a chapter from a real 
   for (const width of [1200, 320]) {
     await page.setViewportSize({ width, height: 840 });
     await page.goto('/chapters');
+    assert.equal(await colorScheme(), 'dark');
+    assert.equal(await pageColor(), 'rgb(24, 34, 28)');
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
     const list = page.locator('[data-chapter-index]');
     const search = page.getByRole('searchbox', { name: 'Find a chapter' });
@@ -162,7 +180,7 @@ test('the owner can upload, preview, publish and withdraw a chapter from a real 
     await search.fill('');
     assert.equal(await list.getByRole('link').count(), 2);
   }
-  const plainPage = await browser.newPage({ baseURL: origin, javaScriptEnabled: false });
+  const plainPage = await browser.newPage({ baseURL: origin, javaScriptEnabled: false, colorScheme: 'dark' });
   await plainPage.goto('/chapters');
   assert.equal(await plainPage.locator('[data-chapter-index]').getByRole('link').count(), 2);
   assert.equal(await plainPage.getByRole('searchbox').count(), 0);
@@ -170,6 +188,8 @@ test('the owner can upload, preview, publish and withdraw a chapter from a real 
   const nextOpening = await plainPage.locator('a[href="/read/second"] .folio-mark').getAttribute('data-opening');
   await plainPage.setViewportSize({width:320,height:840});
   await plainPage.goto(chapter);
+  assert.equal(await plainPage.locator('html').evaluate(node => getComputedStyle(node).colorScheme), 'dark');
+  assert.equal(await plainPage.getByLabel('Reading theme').isVisible(), false);
   const turns = plainPage.getByRole('navigation', {name:'Continue through the book'});
   const next = turns.getByRole('link', {name:'Next chapter Another published chapter'});
   assert.equal(await next.locator('.folio-mark').getAttribute('data-opening'), nextOpening);
