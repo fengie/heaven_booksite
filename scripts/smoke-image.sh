@@ -14,17 +14,20 @@ cleanup() {
 }
 trap cleanup EXIT
 
-expect_storage_refusal() {
-  container=$(docker run --init -d "$@" "$image")
+expect_startup_refusal() {
+  local message=$1
+  shift
+  container=$(docker run --init --network none -d "$@" "$image")
   test "$(timeout 10 docker wait "$container")" = 1
-  docker logs "$container" 2>&1 | grep -F 'Mount writable chapter storage outside the Booksite container.' >/dev/null
+  docker logs "$container" 2>&1 | grep -F "$message" >/dev/null
   docker rm "$container" >/dev/null
   container=
 }
 
-expect_storage_refusal
-expect_storage_refusal --tmpfs /data:rw,uid=1000,gid=1000,mode=0700
-expect_storage_refusal --volume "$volume:/data:ro"
+storage_message='Mount writable chapter storage outside the Booksite container.'
+expect_startup_refusal "$storage_message"
+expect_startup_refusal "$storage_message" --tmpfs /data:rw,uid=1000,gid=1000,mode=0700
+expect_startup_refusal "$storage_message" --volume "$volume:/data:ro"
 
 start() {
   container=$(docker run --init --rm -d --read-only --volume "$volume:/data" -p 127.0.0.1::4173 "$@" "$image")
@@ -41,6 +44,8 @@ if value != {"repository": "fengie/heaven_booksite", "sha": sys.argv[1]}:
 
 origin=https://booksite-smoke.example.test
 token=$(openssl rand -hex 24)
+expect_startup_refusal 'The studio requires an exact HTTPS origin outside a loopback preview.' \
+  --volume "$volume:/data" --env "BOOKSITE_OWNER_TOKEN=$token" --env 'BOOKSITE_ORIGIN=http://127.0.0.1:4173'
 start --env "BOOKSITE_OWNER_TOKEN=$token" --env "BOOKSITE_ORIGIN=$origin" \
   --env "BOOKSITE_SOURCE_SHA=0000000000000000000000000000000000000000"
 test "$(curl --silent --show-error --max-time 5 --output /dev/null --write-out '%{http_code}' "$url/studio")" = 401

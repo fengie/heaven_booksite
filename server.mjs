@@ -75,16 +75,21 @@ async function readForm(request) {
   return { slug, chapter: { slug, number: Number(number), title, body }, intent, revision };
 }
 
-export function createBooksite({ directory, origin, ownerToken, links = {}, sourceSha = null }) {
+export function createBooksite({ directory, origin, ownerToken, allowLoopbackPreview = false, links = {}, sourceSha = null }) {
   const library = createLibrary(directory);
   const navigation = { author: urlLink(links.author), patreon: urlLink(links.patreon) };
   if (ownerToken && !/^[a-zA-Z0-9_-]{32,128}$/.test(ownerToken))
     throw Error('The owner token must contain 32–128 URL-safe characters.');
   const expected = ownerToken ? digest('owner:' + ownerToken) : null;
-  const originUrl = origin ? new URL(origin) : null;
-  if (ownerToken && (!originUrl || (originUrl.protocol !== 'https:' &&
-      !(originUrl.protocol === 'http:' && ['127.0.0.1', 'localhost', '[::1]'].includes(originUrl.hostname)))))
-    throw Error('The studio requires an HTTPS origin or loopback preview.');
+  let originUrl;
+  if (expected) {
+    const badOrigin = () => Error('The studio requires an exact HTTPS origin outside a loopback preview.');
+    try { originUrl = new URL(origin); } catch { throw badOrigin(); }
+    const loopback = allowLoopbackPreview === true && originUrl.protocol === 'http:' &&
+      ['127.0.0.1', 'localhost', '[::1]'].includes(originUrl.hostname);
+    if (originUrl.href !== originUrl.origin + '/' || (originUrl.protocol !== 'https:' && !loopback))
+      throw badOrigin();
+  }
 
   return createServer(async (request, response) => {
     const send = (status, body, headers = {}) => {
@@ -171,6 +176,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
   createBooksite({
     directory,
     origin, ownerToken: process.env.BOOKSITE_OWNER_TOKEN, sourceSha,
+    allowLoopbackPreview: sourceSha === null && host === '127.0.0.1',
     links: { author: process.env.BOOKSITE_AUTHOR_URL || 'https://linktr.ee/YouHuiWuGui',
       patreon: process.env.BOOKSITE_PATREON_URL }
   }).listen(port, host, () => console.log(`Booksite listening on ${host}:${port}`));

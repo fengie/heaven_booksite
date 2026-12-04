@@ -22,6 +22,8 @@ Build the Docker image from the reviewed checkout with `docker build --build-arg
 
 Mount the persistent directory directly at `/data` and run the image with a read-only root filesystem. The image refuses to start with no chapter mount, a read-only chapter mount, or an in-memory chapter mount. Verify the host's storage retention and backups separately. Keep one serving instance on the chapter mount and stop parallel writers during a deployment or import. Restore the previous application image separately from the manuscript data when rolling back. Check the served revision, a public chapter route, and an owner-only draft flow after deployment.
 
+Expose the author studio only through the configured HTTPS origin. When using a reverse proxy, keep the backend HTTP listener private and terminate TLS at the proxy. The local HTTP exception is only for a source checkout bound to loopback.
+
 Run `bash scripts/smoke-image.sh heaven-booksite "$(git rev-parse HEAD)"` after building on Linux with Docker. It verifies the revision baked into the image, author access and a synthetic chapter surviving container replacement on a disposable private volume. The verification job runs the same command.
 
 The repository contains no manuscript data. The edition and chapter release schedule belong to the author. Illustration frames are reserved for the author’s art.

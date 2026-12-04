@@ -5,6 +5,19 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { createBooksite } from '../server.mjs';
 
+test('author studio HTTP is available only as an explicitly selected loopback preview', () => {
+  const ownerToken = 'synthetic-owner-token-for-test-only-1234';
+  const directory = tmpdir();
+  const origin = 'http://127.0.0.1:4173';
+  assert.throws(() => createBooksite({ directory, origin, ownerToken }), /HTTPS origin/);
+  assert.doesNotThrow(() => createBooksite({ directory, origin, ownerToken, allowLoopbackPreview: true }));
+  assert.doesNotThrow(() => createBooksite({ directory, origin: 'https://booksite.example.test', ownerToken }));
+  for (const invalid of ['https://booksite.example.test/studio', 'https://owner@booksite.example.test',
+    'https://booksite.example.test/?studio=1', 'https://booksite.example.test/#studio']) {
+    assert.throws(() => createBooksite({ directory, origin: invalid, ownerToken }), /HTTPS origin/);
+  }
+});
+
 test('drafts are private, explicit publication persists, and stale edits cannot replace it', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'heaven-booksite-test-'));
   const token = 'synthetic-owner-token-for-test-only-1234';
@@ -16,7 +29,8 @@ test('drafts are private, explicit publication persists, and stale edits cannot 
   });
   const origin = 'http://127.0.0.1:4173';
   async function start() {
-    server = createBooksite({ directory, origin, ownerToken: token, links: { patreon: 'https://www.patreon.com/example' } });
+    server = createBooksite({ directory, origin, ownerToken: token, allowLoopbackPreview: true,
+      links: { patreon: 'https://www.patreon.com/example' } });
     await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
     return 'http://127.0.0.1:' + server.address().port;
   }

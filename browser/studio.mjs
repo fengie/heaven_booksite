@@ -24,7 +24,7 @@ test('the owner can upload, preview, publish and withdraw a chapter from a real 
   });
   await once(listener.listen(0, '127.0.0.1'), 'listening');
   const origin = 'http://127.0.0.1:' + listener.address().port;
-  const site = createBooksite({ directory, origin, ownerToken });
+  const site = createBooksite({ directory, origin, ownerToken, allowLoopbackPreview: true });
   listener.on('request', site.listeners('request')[0]);
   browser = await chromium.launch();
   const page = await browser.newPage({
