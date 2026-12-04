@@ -147,10 +147,17 @@ export function studio(records, selected, links, message = '') {
     `<section class="opening-example"><div class="opening-example-label"><h2>${openingLabel(opening)}</h2>
 <button type="button" class="button" data-choose-opening="${opening}" aria-pressed="${chapter?.opening === opening}" hidden>Use ${openingLabel(opening)}</button></div>
 ${chapterHeading(sample, opening, 'h3')}</section>`).join('');
+  const chapterList = records.map(record => {
+    const current = record.draft.slug === chapter?.slug ? ' aria-current="page"' : '';
+    const state = record.hasUnpublishedChanges ? 'Published · unpublished changes' :
+      record.published ? 'Published' : 'Private draft';
+    return `<li><a href="/studio?chapter=${record.draft.slug}"${current}>${safe(record.draft.title)}</a>
+<small class="publication-state">${state}</small></li>`;
+  }).join('');
   return layout('Author studio', `<section class="studio"><a href="/chapters">← Chapter index</a><h1>Author studio</h1>
 ${message ? `<p role="status" class="notice">${safe(message)}</p>` : ''}
 <div class="studio-layout"><aside><h2>Chapters</h2><p><a href="/studio">New chapter</a></p>
-${records.length ? `<ul>${records.map(record => `<li><a href="/studio?chapter=${record.draft.slug}">${safe(record.draft.title)}</a> <small>${record.published ? 'Published' : 'Draft'}</small></li>`).join('')}</ul>` : '<p>No chapters yet.</p>'}</aside>
+${records.length ? `<ul>${chapterList}</ul>` : '<p>No chapters yet.</p>'}</aside>
 <div><form method="post" action="/studio">
 <input type="hidden" name="revision" value="${safe(selected?.revision)}">
 <div class="fields"><label>Chapter number<input name="number" type="number" min="0" max="10000" required value="${safe(chapter?.number)}"></label>
@@ -164,7 +171,8 @@ ${records.length ? `<ul>${records.map(record => `<li><a href="/studio?chapter=${
 <label>Chapter text<textarea name="body" rows="16" required maxlength="180000">${safe(chapter?.body)}</textarea></label>
 <p>Use blank lines between paragraphs. A line of three asterisks makes a scene break.</p>
 <div class="actions"><button class="button" name="intent" value="draft">Save draft</button><button class="button primary" name="intent" value="publish">Publish chapter</button>
-${chapter ? `<a href="/studio?chapter=${chapter.slug}&amp;view=preview">Preview saved draft</a>` : ''}</div>
+${chapter ? `<a href="/studio?chapter=${chapter.slug}&amp;view=preview">Preview saved draft</a>` : ''}
+${selected?.published ? `<a href="${chapterUrl(selected.published)}">View published chapter</a>` : ''}</div>
 </form>
 ${selected?.published ? `<details class="unpublish"><summary>Take the chapter offline</summary>
 <form method="post" action="/studio"><input type="hidden" name="slug" value="${chapter.slug}">

@@ -15,7 +15,12 @@ const chapterMetadata = chapter => chapter ? {
   slug: chapter.slug, number: chapter.number, title: chapter.title, opening: chapter.opening
 } : null;
 const recordMetadata = record => ({
-  draft: chapterMetadata(record.draft), published: chapterMetadata(record.published)
+  draft: chapterMetadata(record.draft), published: chapterMetadata(record.published),
+  hasUnpublishedChanges: Boolean(record.published &&
+    (record.draft.number !== record.published.number ||
+      record.draft.title !== record.published.title ||
+      record.draft.body !== record.published.body ||
+      (record.draft.opening ?? '') !== (record.published.opening ?? '')))
 });
 
 export function createLibrary(directory) {
