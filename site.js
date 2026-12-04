@@ -1,9 +1,11 @@
 const fileInput = document.querySelector('[data-import]');
 if (fileInput) {
+  const editor = document.querySelector('textarea[name="body"]');
+  const status = document.querySelector('[data-file-status]');
   fileInput.addEventListener('change', async () => {
     const file = fileInput.files[0];
-    const status = document.querySelector('[data-file-status]');
     if (!file) return;
+    const initialText = editor.value;
     if (file.size > 720000) {
       status.textContent = 'Choose a smaller text file.';
       return;
@@ -11,14 +13,19 @@ if (fileInput) {
     try {
       const text = await file.text();
       if (fileInput.files[0] !== file) return;
+      if (editor.value !== initialText) {
+        fileInput.value = '';
+        status.textContent = 'The editor changed while the file was loading. Choose the file again to import it.';
+        return;
+      }
       if (text.length > 180000 || text.includes('\0')) {
         status.textContent = 'Choose a plain text or Markdown chapter under 180,000 characters.';
         return;
       }
-      document.querySelector('textarea[name="body"]').value = text;
+      editor.value = text;
       status.textContent = 'File loaded into the editor. Review it before saving or publishing.';
     } catch {
-      status.textContent = 'The file could not be opened.';
+      if (fileInput.files[0] === file) status.textContent = 'The file could not be opened.';
     }
   });
 }
