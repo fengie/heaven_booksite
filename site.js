@@ -139,8 +139,9 @@ if (publishedReader) {
   // Old exact anchors still belong to their original revision. Only the
   // reader's own bookmark can move to a uniquely matching published passage.
   if (savedChapter === chapter && savedFragment && location.hash === savedFragment &&
-      !document.getElementById(savedPassage) && /^[a-f0-9]{32}$/.test(savedFingerprint)) {
-    const matches = Array.from(passages).filter(passage => passage.dataset.passage === savedFingerprint);
+      !document.getElementById(savedPassage)) {
+    const matches = /^[a-f0-9]{32}$/.test(savedFingerprint) ?
+      Array.from(passages).filter(passage => passage.dataset.passage === savedFingerprint) : [];
     if (matches.length === 1) {
       const passage = matches[0];
       history.replaceState(history.state, '', '#' + passage.id);
@@ -149,7 +150,7 @@ if (publishedReader) {
         passage.scrollIntoView({ block: 'start' });
         rememberJump();
       });
-    }
+    } else remember();
   }
   let scheduled = false;
   window.addEventListener('scroll', () => {

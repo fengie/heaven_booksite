@@ -6,7 +6,7 @@ The studio chapter list flags unpublished changes on chapters that are already l
 
 ## Local preview
 
-Continue reading saves your position in the current published chapter on this browser. If the author revises that chapter, the link opens the new text from the beginning.
+Continue Reading saves your position in the current published chapter in this browser. When the author revises the chapter, it can follow a saved paragraph that still appears exactly once. If the paragraph is gone or repeated, Continue Reading resets to the chapter’s beginning.
 
 Run `npm start` with Node 22 or newer. Open `http://127.0.0.1:4173`. To enable `/studio`, provide a unique random `BOOKSITE_OWNER_TOKEN` of at least 32 URL-safe characters. The username is `owner`. The preview uses a local ignored data directory by default.
 
@@ -34,7 +34,7 @@ The review sheet compares all three chapter openings using an identical syntheti
 
 Chapters with more than one scene have a collapsible scene index in the reader and draft preview. It uses the author’s scene breaks and works without JavaScript. Public links use the same revision-specific passage targets as Continue Reading.
 
-Continue Reading appears on the home page and chapter index when the reader has a saved position in a published chapter. The index uses the chapter’s own folio mark and title. After publication of a revision, a browser bookmark can follow its exact paragraph if the text still occurs once in the chapter.
+Continue Reading appears on the home page and chapter index when the reader has a saved position in a published chapter. The index uses the chapter’s own folio mark and title.
 
 ## Deployment configuration
 

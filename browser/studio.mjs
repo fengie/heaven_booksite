@@ -324,6 +324,11 @@ test('the owner can upload, preview, publish and withdraw a chapter from a real 
   await page.waitForURL(chapter + '#' + revisedPassage);
   assert.equal(await page.locator(`[data-passage="${fingerprint}"]`).count(), 2);
   assert.equal(await page.evaluate(() => window.scrollY), 0);
+  assert.equal(await page.evaluate(() => localStorage.getItem('sdh-reading-position')), 'sample##');
+  await page.goto('/');
+  assert.equal(await resume.getAttribute('href'), chapter);
+  await page.goto('/chapters');
+  assert.equal(await page.getByRole('link', { name: 'Continue reading Synthetic Chapter' }).getAttribute('href'), chapter);
   await page.goto(studio);
   await page.getByText('Take the chapter offline', { exact: true }).click();
   await submit('Unpublish chapter', 'unpublish');
