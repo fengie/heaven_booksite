@@ -40,6 +40,7 @@ test('the owner can upload, preview, publish and withdraw a chapter from a real 
   const preview = studio + '&view=preview';
   const chapter = '/read/sample';
   const prose = 'Synthetic text for the Booksite browser check.';
+  const paragraphs = Array.from({ length: 36 }, (_, index) => `Synthetic passage ${index + 1}. The river bent toward the old bridge.`);
   const submit = async (button, status) => {
     const [response] = await Promise.all([
       page.waitForResponse(response => response.url() === origin + '/studio' && response.request().method() === 'POST'),
@@ -54,7 +55,7 @@ test('the owner can upload, preview, publish and withdraw a chapter from a real 
   await page.getByLabel('Chapter URL slug').fill('sample');
   await page.getByLabel('Title').fill('Synthetic Chapter');
   await page.getByLabel('Load manuscript file').setInputFiles({
-    name: 'chapter.txt', mimeType: 'text/plain', buffer: Buffer.from(prose + '\n\n***\n\nEnd of sample.')
+    name: 'chapter.txt', mimeType: 'text/plain', buffer: Buffer.from([prose, '***', ...paragraphs].join('\n\n'))
   });
   await page.getByRole('status').filter({ hasText: 'File loaded' }).waitFor();
   await submit('Save draft', 'draft');
@@ -72,6 +73,8 @@ test('the owner can upload, preview, publish and withdraw a chapter from a real 
   assert.equal(await page.evaluate(() => localStorage.getItem('sdh-last-chapter')), null);
   await page.setViewportSize({ width: 390, height: 840 });
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  await page.getByText(paragraphs[14], { exact: true }).evaluate(node => node.scrollIntoView());
+  assert.equal(await page.evaluate(() => localStorage.getItem('sdh-reading-position')), null);
 
   await page.getByRole('link', { name: 'Return to editor' }).click();
   await page.waitForURL(studio);
@@ -93,6 +96,25 @@ test('the owner can upload, preview, publish and withdraw a chapter from a real 
   await page.goto('/');
   const resume = page.getByRole('link', { name: 'Continue reading' });
   assert.equal(await resume.getAttribute('href'), chapter);
+  await resume.click();
+  const marker = page.getByText(paragraphs[14], { exact: true });
+  const passage = await marker.getAttribute('id');
+  assert.match(passage, /^passage-[0-9a-f]{12}-[0-9]+$/);
+  await marker.evaluate(node => node.scrollIntoView({ block: 'start' }));
+  await page.waitForFunction(expected => localStorage.getItem('sdh-reading-position') === expected, 'sample#' + passage);
+  await page.goto('/');
+  assert.equal(await resume.getAttribute('href'), chapter + '#' + passage);
+  await resume.click();
+  await page.waitForURL(chapter + '#' + passage);
+  assert.ok(await marker.evaluate(node => Math.abs(node.getBoundingClientRect().top) <= 16));
+  await page.goto(studio);
+  await page.getByLabel('Chapter text').fill([prose, ...paragraphs, 'Revised ending.'].join('\n\n'));
+  await submit('Publish chapter', 'publish');
+  await page.goto('/');
+  await resume.click();
+  await page.waitForURL(chapter + '#' + passage);
+  assert.equal(await page.locator('#' + passage).count(), 0);
+  assert.equal(await page.evaluate(() => window.scrollY), 0);
   await page.goto(studio);
   await page.getByText('Take the chapter offline', { exact: true }).click();
   await submit('Unpublish chapter', 'unpublish');

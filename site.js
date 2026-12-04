@@ -30,13 +30,42 @@ const prefs = {
 const resume = document.querySelector('[data-resume]');
 const lastChapter = prefs.get('sdh-last-chapter');
 if (resume && resume.dataset.resume.split(' ').includes(lastChapter)) {
-  resume.href = '/read/' + lastChapter;
+  const savedPosition = prefs.get('sdh-reading-position') || '';
+  const [savedChapter, passage] = savedPosition.split('#');
+  const fragment = savedChapter === lastChapter && /^passage-[0-9a-f]{12}-[1-9][0-9]{0,5}$/.test(passage)
+    ? '#' + passage : '';
+  resume.href = '/read/' + lastChapter + fragment;
   resume.hidden = false;
+}
+const publishedReader = document.querySelector('[data-reader]');
+if (publishedReader) {
+  const chapter = publishedReader.dataset.chapter;
+  prefs.set('sdh-last-chapter', chapter);
+  const passages = publishedReader.querySelectorAll('.prose p[id]');
+  let previous;
+  let scheduled = false;
+  window.addEventListener('scroll', () => {
+    if (scheduled) return;
+    scheduled = true;
+    requestAnimationFrame(() => {
+      scheduled = false;
+      // Find the last passage to reach the top without measuring every paragraph.
+      let start = 0, end = passages.length;
+      while (start < end) {
+        const middle = Math.floor((start + end) / 2);
+        if (passages[middle].getBoundingClientRect().top <= 16) start = middle + 1;
+        else end = middle;
+      }
+      const passage = passages[start - 1]?.id || '';
+      if (passage === previous) return;
+      previous = passage;
+      prefs.set('sdh-reading-position', `${chapter}#${passage}`);
+    });
+  }, { passive: true });
 }
 const reader = document.querySelector('[data-reader], [data-reading-preview]');
 if (reader) {
   const sizes = ['regular', 'large', 'largest'];
-  if (reader.dataset.chapter) prefs.set('sdh-last-chapter', reader.dataset.chapter);
   const theme = document.querySelector('[data-theme]');
   const size = document.querySelector('[data-text-size]');
   const applySize = value => {
