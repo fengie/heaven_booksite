@@ -18,14 +18,15 @@ function comparison(variant, description, html, selected) {
     <p>${description}</p><div class="frames">${frame(1120, 'desktop')}${frame(390, 'phone')}</div></section>`;
 }
 const covers = reviewOrder.map(variant => comparison(variant, coverDesigns[variant], home(chapters, {}, variant), variant === publishedCover));
-const openings = Object.entries(chapterOpenings).map(([variant, description]) =>
-  comparison(variant, description, reader(sample, null, null, {}, variant), variant === selectChapterOpening(sample)));
 const indexSample = [
   { slug: 'first-light', number: 0, title: 'First Light' },
   { slug: 'stone-stair', number: 1, title: 'The Stone Stair' },
   { slug: 'still-water', number: 2, title: 'Still Water' },
-  sample
+  sample,
+  { slug: 'the-paper-lantern', number: 5, title: 'The Paper Lantern' }
 ];
+const openings = Object.entries(chapterOpenings).map(([variant, description]) =>
+  comparison(variant, description, reader(sample, indexSample[2], indexSample[4], {}, variant), variant === selectChapterOpening(sample)));
 const chapterIndex = comparison('Chapter index', 'The chapter marks echo their opening layouts.', index(indexSample, {}), false);
 
 process.stdout.write(`<!doctype html><html lang="en"><head><meta charset="utf-8">

@@ -102,7 +102,7 @@ test('the owner can upload, preview, publish and withdraw a chapter from a real 
     const search = page.getByRole('searchbox', { name: 'Find a chapter' });
     assert.equal(await list.getByRole('link').count(), 2);
     const entry = list.getByRole('link', { name: 'Chapter 1 Synthetic Chapter', exact: true });
-    assert.equal(await entry.locator('.index-mark').getAttribute('data-opening'), opening);
+    assert.equal(await entry.locator('.folio-mark').getAttribute('data-opening'), opening);
     await search.fill('０１');
     assert.equal(await list.getByRole('link').count(), 1);
     assert.equal(await list.getByRole('link').getAttribute('href'), chapter);
@@ -118,6 +118,18 @@ test('the owner can upload, preview, publish and withdraw a chapter from a real 
   await plainPage.goto('/chapters');
   assert.equal(await plainPage.locator('[data-chapter-index]').getByRole('link').count(), 2);
   assert.equal(await plainPage.getByRole('searchbox').count(), 0);
+  const nextOpening = await plainPage.locator('a[href="/read/second"] .folio-mark').getAttribute('data-opening');
+  await plainPage.setViewportSize({width:320,height:840});
+  await plainPage.goto(chapter);
+  const turns = plainPage.getByRole('navigation', {name:'Continue through the book'});
+  const next = turns.getByRole('link', {name:'Next chapter Another published chapter'});
+  assert.equal(await next.locator('.folio-mark').getAttribute('data-opening'), nextOpening);
+  assert.equal(await turns.getByRole('link', {name:/Previous chapter/}).count(), 0);
+  assert.ok(await plainPage.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  await next.click();
+  await plainPage.waitForURL('/read/second');
+  assert.equal(await turns.getByRole('link', {name:'Previous chapter Synthetic Chapter'}).getAttribute('href'), chapter);
+  assert.equal(await turns.getByRole('link', {name:/Next chapter/}).count(), 0);
   await plainPage.close();
 
   await page.goto('/');
@@ -178,7 +190,7 @@ test('authored openings have distinct layouts and fit narrow screens', { timeout
   assert.equal(desktop.size, 3);
   for (const width of ['desktop', 'phone']) {
     const frame = page.frameLocator(`iframe[title="Chapter index on ${width}"]`);
-    const marks = await frame.locator('.index-mark').evaluateAll(nodes =>
+    const marks = await frame.locator('.folio-mark').evaluateAll(nodes =>
       nodes.map(node => node.dataset.opening));
     assert.deepEqual(new Set(marks), new Set(['margin', 'inscription', 'register']));
   }

@@ -42,7 +42,7 @@ test('one edition has stable, distinct chapter openings and shares them across p
     selectChapterOpening({ ...chapter, slug: `chapter-${index}` }))), new Set(Object.keys(chapterOpenings)));
   assert.match(reader(chapter, null, null, {}), new RegExp(`data-opening="${opening}"`));
   assert.match(draftPreview(chapter, {}), new RegExp(`data-opening="${opening}"`));
-  assert.match(index([chapter], {}), new RegExp(`class="index-mark" data-opening="${opening}"`));
+  assert.match(index([chapter], {}), new RegExp(`class="folio-mark" data-opening="${opening}"`));
   assert.match(index([{ ...chapter, title: 'Example <title>' }], {}), /Example &lt;title&gt;/);
   assert.throws(() => reader(chapter, null, null, {}, 'unknown'), TypeError);
 });

@@ -28,6 +28,7 @@ export const ordered = chapters => chapters.sort((a, b) => a.number - b.number |
 const chapterName = chapter => chapter.number === 0 ? 'Prologue' : `Chapter ${chapter.number}`;
 const chapterUrl = chapter => '/read/' + chapter.slug;
 const chapterCard = chapter => `<li><a href="${chapterUrl(chapter)}"><span>${chapterName(chapter)}</span><strong>${safe(chapter.title)}</strong><span aria-hidden="true">↗</span></a></li>`;
+const folioMark = chapter => `<span class="folio-mark" data-opening="${selectChapterOpening(chapter)}" aria-hidden="true"></span>`;
 
 export function home(chapters, links, cover = publishedCover) {
   if (!Object.hasOwn(coverDesigns, cover)) throw new TypeError('Unknown Booksite cover composition.');
@@ -50,7 +51,7 @@ ${chapters.length ? `<div class="index-search" data-index-search hidden>
 <label for="chapter-search">Find a chapter</label><input type="search" id="chapter-search" placeholder="Title or chapter number" autocomplete="off">
 </div><p class="index-status" role="status" data-index-status></p>
 <ol class="chapter-list" data-chapter-index>${chapters.map(chapter => `<li data-chapter-number="${chapter.number}"><a href="${chapterUrl(chapter)}">
-<span class="index-mark" data-opening="${selectChapterOpening(chapter)}" aria-hidden="true"></span>
+${folioMark(chapter)}
 <span class="index-entry"><span>${chapterName(chapter)}</span><strong>${safe(chapter.title)}</strong></span>
 <span aria-hidden="true">→</span></a></li>`).join('')}</ol>` : '<p class="empty">Chapters will appear here as they’re published.</p>'}</section>`, links);
 }
@@ -73,14 +74,23 @@ function chapterHeading(chapter, opening) {
 const readingControls = `<div class="reading-controls" role="group" aria-label="Reading preferences">
 <button type="button" data-text-size>Text size</button><button type="button" data-theme>Reading theme</button></div>`;
 
+function chapterTurn(chapter, direction) {
+  return `<a class="chapter-turn" rel="${direction}" href="${chapterUrl(chapter)}">
+${folioMark(chapter)}<span class="chapter-turn-copy"><span class="edition">${direction === 'prev' ? 'Previous chapter' : 'Next chapter'}</span>
+<strong>${safe(chapter.title)}</strong></span></a>`;
+}
+
 export function reader(chapter, before, after, links, opening = selectChapterOpening(chapter)) {
   const navigation = `<nav class="chapter-nav" aria-label="Chapter navigation">
 ${before ? `<a rel="prev" href="${chapterUrl(before)}">← Previous</a>` : '<span></span>'}
 <a href="/chapters">Chapter index</a>
 ${after ? `<a rel="next" href="${chapterUrl(after)}">Next →</a>` : '<span></span>'}</nav>`;
+  const chapterTurns = `<nav class="chapter-turns" aria-label="Continue through the book">
+${before || after ? `<div class="chapter-turn-list">${before ? chapterTurn(before, 'prev') : ''}
+${after ? chapterTurn(after, 'next') : ''}</div>` : ''}<a href="/chapters">Chapter index</a></nav>`;
   return layout(chapter.title, `<article class="reader" data-reader data-chapter="${chapter.slug}">
 ${chapterHeading(chapter, opening)}${readingControls}
-${navigation}<div class="prose">${chapterProse(chapter, true)}</div>${navigation}</article>`, links);
+${navigation}<div class="prose">${chapterProse(chapter, true)}</div>${chapterTurns}</article>`, links);
 }
 
 export function draftPreview(chapter, links) {
