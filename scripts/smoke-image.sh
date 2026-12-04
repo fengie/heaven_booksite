@@ -1,10 +1,24 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+if [[ $# != 2 && $# != 4 ]]; then
+  printf 'Usage: %s IMAGE REVISION [PREVIOUS_IMAGE PREVIOUS_REVISION]\n' "$0" >&2
+  exit 2
+fi
 image=$1
 revision=$2
-[[ "$revision" =~ ^[0-9a-f]{40}$ ]]
-test "$(docker image inspect --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}' "$image")" = "$revision"
+previous_image=${3-}
+previous_revision=${4-}
+verify_image() {
+  local tag=$1 sha=$2
+  [[ "$sha" =~ ^[0-9a-f]{40}$ ]] &&
+    test "$(docker image inspect --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}' "$tag")" = "$sha"
+}
+verify_image "$image" "$revision"
+if [[ $# == 4 ]]; then
+  test "$previous_revision" != "$revision"
+  verify_image "$previous_image" "$previous_revision"
+fi
 
 volume=$(docker volume create)
 container=
@@ -46,7 +60,9 @@ docker run --rm --network none --user 0:0 --entrypoint sh --volume "$chapterMoun
 expect_startup_refusal 'Chapter storage is not readable and writable by Booksite.' --volume "$chapterMount"
 
 start() {
-  container=$(docker run --init --rm -d --read-only --volume "$chapterMount" -p 127.0.0.1::4173 "$@" "$image")
+  local tag=$1 sha=$2
+  shift 2
+  container=$(docker run --init --rm -d --read-only --volume "$chapterMount" -p 127.0.0.1::4173 "$@" "$tag")
   address=$(docker port "$container" 4173/tcp)
   [[ "$address" =~ ^127[.]0[.]0[.]1:[0-9]+$ ]]
   url="http://$address"
@@ -60,14 +76,14 @@ start() {
     python3 -c 'import json, sys
 value = json.load(sys.stdin)
 if value != {"repository": "fengie/heaven_booksite", "sha": sys.argv[1]}:
-    raise SystemExit("The served Booksite revision does not match the image revision.")' "$revision"
+    raise SystemExit("The served Booksite revision does not match the image revision.")' "$sha"
 }
 
 origin=https://booksite-smoke.example.test
 token=$(openssl rand -hex 24)
 expect_startup_refusal 'The studio requires an exact HTTPS origin outside a loopback preview.' \
   --volume "$chapterMount" --env "BOOKSITE_OWNER_TOKEN=$token" --env 'BOOKSITE_ORIGIN=http://127.0.0.1:4173'
-start --user 0:0 --env "BOOKSITE_OWNER_TOKEN=$token" --env "BOOKSITE_ORIGIN=$origin" \
+start "$image" "$revision" --user 0:0 --env "BOOKSITE_OWNER_TOKEN=$token" --env "BOOKSITE_ORIGIN=$origin" \
   --env "BOOKSITE_SOURCE_SHA=0000000000000000000000000000000000000000"
 test "$(curl --fail --silent --show-error --max-time 5 --output /dev/null --write-out '%{content_type}' \
   "$url/newsreader-16pt-regular.woff2")" = font/woff2
@@ -92,7 +108,7 @@ test "$(curl --silent --show-error --max-time 5 --output /dev/null --write-out '
 
 docker stop "$container" >/dev/null
 container=
-start --env "BOOKSITE_OWNER_TOKEN=$token" --env "BOOKSITE_ORIGIN=$origin"
+start "$image" "$revision" --env "BOOKSITE_OWNER_TOKEN=$token" --env "BOOKSITE_ORIGIN=$origin"
 verify_private_preview() {
   local preview_url="$url/studio?chapter=smoke-chapter&view=preview"
   local preview
@@ -101,6 +117,22 @@ verify_private_preview() {
   test "$(curl --silent --show-error --max-time 5 --output /dev/null --write-out '%{http_code}' "$preview_url")" = 401
 }
 verify_private_preview
+verify_public_chapter() {
+  local chapter
+  chapter=$(curl --fail --silent --show-error --max-time 5 "$url/read/smoke-chapter")
+  [[ "$chapter" == *"Synthetic publishing witness."* ]]
+  [[ "$chapter" != *"Synthetic private revision."* ]]
+}
+
+if [[ -n "$previous_image" ]]; then
+  docker stop "$container" >/dev/null
+  container=
+  start "$previous_image" "$previous_revision" --env "BOOKSITE_OWNER_TOKEN=$token" --env "BOOKSITE_ORIGIN=$origin"
+  verify_public_chapter
+  verify_private_preview
+  verify_chapter_permissions
+  printf 'Booksite rollback rehearsal verified %s with the unchanged synthetic chapter volume.\n' "$previous_revision"
+fi
 
 docker stop "$container" >/dev/null
 container=
@@ -118,15 +150,14 @@ docker run --rm --network none --read-only --user 0:0 --entrypoint sh \
 docker run --rm -i --network none --read-only --entrypoint sh \
   --volume "$chapterMount" "$image" -ec 'umask 077; exec tar --no-same-owner --no-same-permissions -C /data -xf -' < "$backup"
 
-start --env "BOOKSITE_OWNER_TOKEN=$token" --env "BOOKSITE_ORIGIN=$origin"
+start "$image" "$revision" --env "BOOKSITE_OWNER_TOKEN=$token" --env "BOOKSITE_ORIGIN=$origin"
+verify_public_chapter
 verify_private_preview
 verify_chapter_permissions
 
 docker stop "$container" >/dev/null
 container=
-start
+start "$image" "$revision"
 test "$(curl --silent --show-error --max-time 5 --output /dev/null --write-out '%{http_code}' "$url/studio")" = 503
-chapter=$(curl --fail --silent --show-error --max-time 5 "$url/read/smoke-chapter")
-[[ "$chapter" == *"Synthetic publishing witness."* ]]
-[[ "$chapter" != *"Synthetic private revision."* ]]
+verify_public_chapter
 printf '%s\n' 'Booksite revision, studio access, chapter persistence and backup restore verified.'
