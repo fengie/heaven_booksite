@@ -105,7 +105,19 @@ h2{font-size:2rem;margin:.3em 0}
 .prose p[id]{scroll-margin-block-start:.5rem}
 [data-size="large"] .prose{font-size:1.4rem}
 [data-size="largest"] .prose{font-size:1.6rem}
-.prose hr{inline-size:4rem;block-size:1rem;border:0;margin:2rem auto;background:radial-gradient(closest-side,var(--accent) 85%,transparent) center/.34rem .34rem no-repeat,linear-gradient(var(--line),var(--line)) left center/36% 1px no-repeat,linear-gradient(var(--line),var(--line)) right center/36% 1px no-repeat}
+.prose hr{
+  position:relative;inline-size:5rem;block-size:1rem;border:0;margin:2rem auto;color:var(--accent);
+}
+.prose hr::before,.prose hr::after{content:"";position:absolute}
+.prose hr::before{inset:50% 0 auto;border-block-start:1px solid currentColor}
+.prose hr::after{inset:50% auto auto 50%;inline-size:.5rem;aspect-ratio:1;border:1px solid currentColor;background:var(--page);transform:translate(-50%,-50%) rotate(45deg)}
+.chapter-opening[data-opening="margin"] ~ .prose hr::after{
+  inset-inline-start:0;inline-size:.25rem;block-size:.9rem;aspect-ratio:auto;
+  border:0;border-inline-start:2px solid currentColor;background:transparent;transform:translateY(-50%);
+}
+.chapter-opening[data-opening="register"] ~ .prose hr::after{
+  inline-size:.8rem;border:3px double currentColor;transform:translate(-50%,-50%);
+}
 .chapter-nav{display:grid;grid-template-columns:repeat(3,1fr);align-items:center;gap:.6rem;text-align:center;padding:.8rem 0;border-block:1px solid var(--line)}
 .chapter-turns{border-block-start:1px solid var(--line);padding-block-start:1rem;text-align:center}
 .chapter-turn-list{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,16rem),1fr));gap:.85rem;margin-block-end:1rem;text-align:start}

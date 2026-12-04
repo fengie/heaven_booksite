@@ -10,6 +10,12 @@ import test from 'node:test';
 import { chromium } from 'playwright';
 import { createBooksite } from '../server.mjs';
 
+const divider = scope => scope.locator('.prose').getByRole('separator');
+const dividerShape = locator => locator.evaluate(node => {
+  const mark = getComputedStyle(node, '::after');
+  return [mark.borderTopStyle, mark.borderLeftWidth, mark.transform];
+});
+
 test('the owner can upload, preview, publish and withdraw a chapter from a real browser', { timeout: 45000 }, async t => {
   const directory = await mkdtemp(join(tmpdir(), 'booksite-browser-'));
   const ownerToken = randomBytes(24).toString('base64url');
@@ -92,7 +98,7 @@ test('the owner can upload, preview, publish and withdraw a chapter from a real 
   await page.getByRole('link', { name: 'Preview saved draft' }).click();
   await page.waitForURL(preview);
   await page.getByText(prose, { exact: true }).waitFor();
-  assert.equal(await page.locator('.prose hr').count(), 1);
+  assert.equal(await divider(page).count(), 1);
   const automaticOpening = await page.locator('.chapter-opening').getAttribute('data-opening');
   const opening = automaticOpening === 'register' ? 'margin' : 'register';
   const themePicker = page.getByLabel('Reading theme');
@@ -150,6 +156,7 @@ test('the owner can upload, preview, publish and withdraw a chapter from a real 
   assert.equal(await choice(opening).getAttribute('aria-pressed'), 'true');
   await page.getByRole('link', { name: 'Preview saved draft' }).click();
   assert.equal(await page.locator('.chapter-opening').getAttribute('data-opening'), opening);
+  const previewDivider = await dividerShape(divider(page));
   assert.equal((await fetch(origin + chapter)).status, 404);
   await page.getByRole('link', { name: 'Return to editor' }).click();
   await submit('Publish chapter', 'publish');
@@ -160,6 +167,7 @@ test('the owner can upload, preview, publish and withdraw a chapter from a real 
   await page.waitForURL(chapter);
   await page.getByText(prose, { exact: true }).waitFor();
   assert.equal(await page.locator('.chapter-opening').getAttribute('data-opening'), opening);
+  assert.deepEqual(await dividerShape(divider(page)), previewDivider);
   assert.equal(await page.locator('html').getAttribute('data-theme'), 'ink');
   assert.equal(await themePicker.inputValue(), 'ink');
   assert.equal(await page.locator('[data-reader]').getAttribute('data-size'), 'large');
@@ -388,6 +396,7 @@ test('authored cover and chapter layouts stay distinct and usable on narrow scre
     }
   }
   const desktop = new Set();
+  const shapes = new Set();
   for (const opening of ['margin', 'inscription', 'register']) {
     for (const width of ['desktop', 'phone']) {
       const frame = page.frameLocator(`iframe[title="${opening} on ${width}"]`);
@@ -401,10 +410,19 @@ test('authored cover and chapter layouts stay distinct and usable on narrow scre
         };
       });
       assert.ok(layout.fits, `${opening} must fit on ${width}`);
+      const shape = await dividerShape(divider(frame));
+      assert.deepEqual(shape.slice(0, 2), {
+        margin: ['none', '2px'], inscription: ['solid', '1px'], register: ['double', '3px']
+      }[opening]);
+      await page.emulateMedia({ forcedColors: 'active' });
+      assert.deepEqual(await dividerShape(divider(frame)), shape);
+      await page.emulateMedia({ forcedColors: 'none' });
+      if (width === 'desktop') shapes.add(shape.join(','));
       if (width === 'desktop') desktop.add(layout.signature);
     }
   }
   assert.equal(desktop.size, 3);
+  assert.equal(shapes.size, 3);
   for (const width of ['desktop', 'phone']) {
     const frame = page.frameLocator(`iframe[title="Chapter index on ${width}"]`);
     const marks = await frame.locator('[data-chapter-index] .folio-mark').evaluateAll(nodes =>
