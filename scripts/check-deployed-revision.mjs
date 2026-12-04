@@ -15,15 +15,17 @@ async function readSmallResponse(response) {
   return body + decoder.decode();
 }
 
-export async function checkDeployedRevision(address, revision, fetchResponse = fetch, privateDraft) {
+export async function checkDeployedRevision(address, revision, fetchResponse = fetch, privateDraft, publicChapter) {
   const origin = new URL(address);
   if (origin.protocol !== 'https:' || origin.href !== origin.origin + '/')
     throw new Error('Enter the exact public HTTPS origin.');
   if (!/^[a-f0-9]{40}$/.test(revision))
     throw new Error('Enter the full verified Booksite source revision.');
+  if (process.env.NODE_TLS_REJECT_UNAUTHORIZED === '0') throw new Error('Enable TLS verification for the deployment check.');
+  if (publicChapter !== undefined && (!validSlug(publicChapter) || publicChapter === privateDraft?.slug))
+    throw new Error('The public check requires a valid published chapter slug distinct from the draft.');
   if (privateDraft && (![origin.origin, origin.href].includes(privateDraft.origin) || !validSlug(privateDraft.slug) ||
-      typeof privateDraft.ownerToken !== 'string' || !/^[a-zA-Z0-9_-]{32,128}$/.test(privateDraft.ownerToken) ||
-      process.env.NODE_TLS_REJECT_UNAUTHORIZED === '0'))
+      typeof privateDraft.ownerToken !== 'string' || !/^[a-zA-Z0-9_-]{32,128}$/.test(privateDraft.ownerToken)))
     throw new Error('The draft check requires the configured HTTPS origin, a draft slug, and an owner token with TLS verification enabled.');
 
   async function request(path, status, method = 'GET', { authorization, label = path } = {}) {
@@ -51,6 +53,12 @@ export async function checkDeployedRevision(address, revision, fetchResponse = f
     throw new Error('The deployed author studio did not return its owner challenge.');
 
   const report = { origin: origin.origin, repository, revision, health: 'ok', anonymousStudio: 'denied' };
+  if (publicChapter !== undefined) {
+    const page = await request('/read/' + publicChapter, 200, 'HEAD', { label: 'Published chapter' });
+    if (!/^text\/html(?:\s*;|$)/i.test(page.headers.get('content-type') ?? ''))
+      throw new Error('The published chapter did not return HTML.');
+    report.publicChapter = 'reachable';
+  }
   if (privateDraft) {
     const preview = `/studio?chapter=${privateDraft.slug}&view=preview`;
     await Promise.all([
@@ -66,14 +74,16 @@ export async function checkDeployedRevision(address, revision, fetchResponse = f
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   try {
-    const [address, revision, option, ...extra] = process.argv.slice(2);
-    if (!address || !revision || (option !== undefined && option !== '--check-draft') || extra.length)
-      throw new Error('Usage: node scripts/check-deployed-revision.mjs HTTPS_ORIGIN SOURCE_SHA [--check-draft]');
-    const privateDraft = option ? {
+    const [address, revision, ...options] = process.argv.slice(2);
+    if (!address || !revision || options.some(option => !['--check-draft', '--check-public'].includes(option)) ||
+        new Set(options).size !== options.length)
+      throw new Error('Usage: node scripts/check-deployed-revision.mjs HTTPS_ORIGIN SOURCE_SHA [--check-public] [--check-draft]');
+    const privateDraft = options.includes('--check-draft') ? {
       origin: process.env.BOOKSITE_ORIGIN, slug: process.env.BOOKSITE_PROBE_DRAFT,
       ownerToken: process.env.BOOKSITE_OWNER_TOKEN
     } : undefined;
-    process.stdout.write(JSON.stringify(await checkDeployedRevision(address, revision, fetch, privateDraft)) + '\n');
+    const publicChapter = options.includes('--check-public') ? process.env.BOOKSITE_PROBE_PUBLIC ?? '' : undefined;
+    process.stdout.write(JSON.stringify(await checkDeployedRevision(address, revision, fetch, privateDraft, publicChapter)) + '\n');
   } catch (error) {
     process.stderr.write(`Booksite deployment check failed: ${error.message}\n`);
     process.exitCode = 1;

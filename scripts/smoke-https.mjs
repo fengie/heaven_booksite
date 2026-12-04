@@ -42,15 +42,16 @@ try {
   const origin = 'https://127.0.0.1:' + proxy.address().port;
   const ownerToken = randomBytes(24).toString('base64url');
   const slug = 'https-smoke-draft';
+  const publicSlug = 'https-smoke-public';
   const chapters = join(directory, 'chapters');
   await mkdir(chapters, { mode: 0o700 });
   const site = createBooksite({ directory: chapters, origin, ownerToken, sourceSha: revision });
   backend.on('request', site.listeners('request')[0]);
-  const body = new URLSearchParams({
-    slug, number: '1', title: 'Synthetic HTTPS draft', body: 'Synthetic preview.',
-    revision: '', intent: 'draft'
-  }).toString();
-  const save = formOrigin => new Promise((resolve, reject) => {
+  const save = (formOrigin, chapter, intent) => new Promise((resolve, reject) => {
+    const body = new URLSearchParams({
+      slug: chapter, number: '1', title: 'Synthetic HTTPS chapter', body: 'Synthetic verification.',
+      revision: '', intent
+    }).toString();
     const request = httpsRequest(origin + '/studio', {
       ca: cert, method: 'POST', headers: {
         origin: formOrigin, authorization: 'Basic ' + Buffer.from('owner:' + ownerToken).toString('base64'),
@@ -64,19 +65,21 @@ try {
     request.on('error', reject);
     request.end(body);
   });
-  assert.equal(await save('https://wrong-origin.example.test'), 403);
-  assert.equal(await save(origin), 303);
+  assert.equal(await save('https://wrong-origin.example.test', slug, 'draft'), 403);
+  assert.equal(await save(origin, slug, 'draft'), 303);
+  assert.equal(await save(origin, publicSlug, 'publish'), 303);
 
   const checker = fileURLToPath(new URL('./check-deployed-revision.mjs', import.meta.url));
-  const { stdout } = await exec(process.execPath, [checker, origin, revision, '--check-draft'], {
+  const { stdout } = await exec(process.execPath, [checker, origin, revision, '--check-public', '--check-draft'], {
     timeout: 10000, windowsHide: true, env: {
       ...process.env, NODE_EXTRA_CA_CERTS: certPath, NODE_TLS_REJECT_UNAUTHORIZED: '1',
-      BOOKSITE_ORIGIN: origin, BOOKSITE_PROBE_DRAFT: slug, BOOKSITE_OWNER_TOKEN: ownerToken
+      BOOKSITE_ORIGIN: origin, BOOKSITE_PROBE_DRAFT: slug, BOOKSITE_PROBE_PUBLIC: publicSlug,
+      BOOKSITE_OWNER_TOKEN: ownerToken
     }
   });
   assert.deepEqual(JSON.parse(stdout), {
     origin, repository: 'fengie/heaven_booksite', revision,
-    health: 'ok', anonymousStudio: 'denied', privateDraft: 'verified'
+    health: 'ok', anonymousStudio: 'denied', publicChapter: 'reachable', privateDraft: 'verified'
   });
   console.log('Booksite HTTPS deployment check passed through a loopback reverse proxy.');
 } finally {
