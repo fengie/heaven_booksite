@@ -77,8 +77,9 @@ function chapterProse(chapter, trackPosition = false) {
     const id = trackPosition ? `passage-${revision}-${index + 1}` : startsScene ? `scene-${scenes.length + 1}` : '';
     if (startsScene) scenes.push(id);
     const anchor = id ? ` id="${id}"` : '';
+    const fingerprint = trackPosition ? ` data-passage="${createHash('sha256').update(block).digest('hex').slice(0, 32)}"` : '';
     startsScene = false;
-    return `<p${anchor}>${safe(block).replaceAll('\n', '<br>')}</p>`;
+    return `<p${anchor}${fingerprint}>${safe(block).replaceAll('\n', '<br>')}</p>`;
   }).join('');
   const sceneIndex = scenes.length > 1 ? `<details class="scene-index"><summary>Jump to a scene (${scenes.length})</summary>
 <ul>${scenes.map((id, index) => `<li><a href="#${id}">Scene ${index + 1}</a></li>`).join('')}</ul></details>` : '';

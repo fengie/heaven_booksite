@@ -70,16 +70,14 @@ const prefs = {
 const homeResume = document.querySelector('[data-resume]');
 const indexResume = document.querySelector('[data-index-resume]');
 const lastChapter = prefs.get('sdh-last-chapter');
+const [savedChapter, savedPassage, savedFingerprint] = (prefs.get('sdh-reading-position') || '').split('#');
+const savedFragment = /^passage-[0-9a-f]{12}-[1-9][0-9]{0,5}$/.test(savedPassage) ? '#' + savedPassage : '';
 const lastChapterUrl = '/read/' + lastChapter;
 const indexEntry = indexResume && lastChapter && Array.from(chapterIndex.children, row => row.firstElementChild)
   .find(link => link.getAttribute('href') === lastChapterUrl);
 const resume = indexEntry ? indexResume : homeResume;
 if (indexEntry || homeResume?.dataset.resume.split(' ').includes(lastChapter)) {
-  const savedPosition = prefs.get('sdh-reading-position') || '';
-  const [savedChapter, passage] = savedPosition.split('#');
-  const fragment = savedChapter === lastChapter && /^passage-[0-9a-f]{12}-[1-9][0-9]{0,5}$/.test(passage)
-    ? '#' + passage : '';
-  resume.href = lastChapterUrl + fragment;
+  resume.href = lastChapterUrl + (savedChapter === lastChapter ? savedFragment : '');
   if (indexEntry) {
     indexResume.querySelector('[data-resume-title]').textContent = indexEntry.querySelector('.index-entry strong').textContent;
     indexResume.querySelector('.folio-mark').dataset.opening = indexEntry.querySelector('.folio-mark').dataset.opening;
@@ -92,6 +90,22 @@ if (publishedReader) {
   prefs.set('sdh-last-chapter', chapter);
   const passages = publishedReader.querySelectorAll('.prose p[id]');
   let previous;
+  const remember = passage => {
+    previous = passage?.id || '';
+    prefs.set('sdh-reading-position', `${chapter}#${previous}#${passage?.dataset.passage || ''}`);
+  };
+  // Old exact anchors still belong to their original revision. Only the
+  // reader's own bookmark can move to a uniquely matching published passage.
+  if (savedChapter === chapter && savedFragment && location.hash === savedFragment &&
+      !document.getElementById(savedPassage) && /^[a-f0-9]{32}$/.test(savedFingerprint)) {
+    const matches = Array.from(passages).filter(passage => passage.dataset.passage === savedFingerprint);
+    if (matches.length === 1) {
+      const passage = matches[0];
+      history.replaceState(history.state, '', '#' + passage.id);
+      remember(passage);
+      requestAnimationFrame(() => passage.scrollIntoView({ block: 'start' }));
+    }
+  }
   let scheduled = false;
   window.addEventListener('scroll', () => {
     if (scheduled) return;
@@ -105,10 +119,8 @@ if (publishedReader) {
         if (passages[middle].getBoundingClientRect().top <= 16) start = middle + 1;
         else end = middle;
       }
-      const passage = passages[start - 1]?.id || '';
-      if (passage === previous) return;
-      previous = passage;
-      prefs.set('sdh-reading-position', `${chapter}#${passage}`);
+      const passage = passages[start - 1];
+      if ((passage?.id || '') !== previous) remember(passage);
     });
   }, { passive: true });
 }

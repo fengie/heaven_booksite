@@ -30,7 +30,7 @@ The review sheet compares all three chapter openings using an identical syntheti
 
 Chapters with more than one scene have a collapsible scene index in the reader and draft preview. It uses the author’s scene breaks and works without JavaScript. Public links use the same revision-specific passage targets as Continue Reading.
 
-Continue Reading appears on the home page and chapter index when the reader has a saved position in a published chapter. The index uses the chapter’s own folio mark and title.
+Continue Reading appears on the home page and chapter index when the reader has a saved position in a published chapter. The index uses the chapter’s own folio mark and title. After publication of a revision, a browser bookmark can follow its exact paragraph if the text still occurs once in the chapter.
 
 ## Deployment configuration
 

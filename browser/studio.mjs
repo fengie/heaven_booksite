@@ -181,9 +181,11 @@ test('the owner can upload, preview, publish and withdraw a chapter from a real 
   await resume.click();
   const marker = page.getByText(paragraphs[14], { exact: true });
   const passage = await marker.getAttribute('id');
+  const fingerprint = await marker.getAttribute('data-passage');
   assert.match(passage, /^passage-[0-9a-f]{12}-[0-9]+$/);
+  assert.match(fingerprint, /^[0-9a-f]{32}$/);
   await marker.evaluate(node => node.scrollIntoView({ block: 'start' }));
-  await page.waitForFunction(expected => localStorage.getItem('sdh-reading-position') === expected, 'sample#' + passage);
+  await page.waitForFunction(expected => localStorage.getItem('sdh-reading-position') === expected, `sample#${passage}#${fingerprint}`);
   await page.goto('/');
   assert.equal(await resume.getAttribute('href'), chapter + '#' + passage);
   await resume.click();
@@ -204,7 +206,7 @@ test('the owner can upload, preview, publish and withdraw a chapter from a real 
   const stalePage = await authorContext.newPage();
   stalePage.setDefaultTimeout(5000);
   await stalePage.goto(studio);
-  await page.getByLabel('Chapter text').fill([prose, ...paragraphs, 'Revised ending.'].join('\n\n'));
+  await page.getByLabel('Chapter text').fill([prose, 'New opening passage.', ...paragraphs, 'Revised ending.'].join('\n\n'));
   await openingPicker.selectOption('');
   await submit('Save draft', 'draft');
   const unsaved = 'Synthetic unsaved edit from a second tab.\n\nKeep both paragraphs.';
@@ -230,10 +232,23 @@ test('the owner can upload, preview, publish and withdraw a chapter from a real 
   await page.goto(studio);
   await submit('Publish chapter', 'publish');
   await page.goto('/');
+  assert.equal(await resume.getAttribute('href'), chapter + '#' + passage);
   await resume.click();
-  await page.waitForURL(chapter + '#' + passage);
+  await page.waitForURL(url => url.pathname === chapter && /^#passage-/.test(url.hash) && url.hash !== '#' + passage);
+  const revisedPassage = await marker.getAttribute('id');
+  await page.waitForFunction(id => Math.abs(document.getElementById(id).getBoundingClientRect().top) <= 16, revisedPassage);
+  assert.equal(await marker.getAttribute('data-passage'), fingerprint);
+  assert.equal(await page.evaluate(() => localStorage.getItem('sdh-reading-position')), `sample#${revisedPassage}#${fingerprint}`);
   assert.equal(await page.locator('.chapter-opening').getAttribute('data-opening'), automaticOpening);
   assert.equal(await page.locator('#' + passage).count(), 0);
+
+  await page.goto(studio);
+  await page.getByLabel('Chapter text').fill([prose, paragraphs[14], ...paragraphs].join('\n\n'));
+  await submit('Publish chapter', 'publish');
+  await page.goto('/');
+  await resume.click();
+  await page.waitForURL(chapter + '#' + revisedPassage);
+  assert.equal(await page.locator(`[data-passage="${fingerprint}"]`).count(), 2);
   assert.equal(await page.evaluate(() => window.scrollY), 0);
   await page.goto(studio);
   await page.getByText('Take the chapter offline', { exact: true }).click();
