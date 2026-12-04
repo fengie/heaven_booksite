@@ -34,7 +34,12 @@ start() {
   address=$(docker port "$container" 4173/tcp)
   [[ "$address" =~ ^127[.]0[.]0[.]1:[0-9]+$ ]]
   url="http://$address"
-  curl --fail --silent --show-error --retry 10 --retry-connrefused --max-time 5 "$url/healthz" >/dev/null
+  # Docker can publish the port before Node listens, which resets the first connection.
+  if ! curl --fail --silent --show-error --retry 10 --retry-delay 1 --retry-max-time 15 \
+    --retry-all-errors --max-time 2 "$url/healthz" >/dev/null; then
+    docker logs "$container" >&2 || true
+    return 1
+  fi
   curl --fail --silent --show-error --max-time 5 "$url/version.json" |
     python3 -c 'import json, sys
 value = json.load(sys.stdin)
