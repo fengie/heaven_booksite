@@ -46,3 +46,20 @@ test('one edition has stable, distinct chapter openings and shares them across p
   assert.match(index([{ ...chapter, title: 'Example <title>' }], {}), /Example &lt;title&gt;/);
   assert.throws(() => reader(chapter, null, null, {}, 'unknown'), TypeError);
 });
+
+test('scene navigation targets real paragraphs and keeps published links stable for a revision', () => {
+  const chapter = { slug: 'scene-sample', number: 1, title: 'Scenes',
+    body: ['***', 'First', '***', '***', 'Second <scene>', '***'].join('\n\n') };
+  const publicPage = reader(chapter, null, null, {});
+  const scenes = page => Array.from(page.matchAll(/href="#([^"]+)">Scene (\d+)<\/a>/g), match => match.slice(1));
+  assert.deepEqual(scenes(publicPage).map(([, number]) => number), ['1', '2']);
+  const [secondId] = scenes(publicPage)[1];
+  assert.match(secondId, /^passage-[0-9a-f]{12}-5$/);
+  assert.ok(publicPage.includes(`<p id="${secondId}">Second &lt;scene&gt;</p>`));
+  assert.deepEqual(scenes(reader({ ...chapter, title: 'Edited title' }, null, null, {})), scenes(publicPage));
+  assert.notEqual(scenes(reader({ ...chapter, body: chapter.body + '\n\nLast' }, null, null, {}))[1][0], secondId);
+  const preview = draftPreview(chapter, {});
+  assert.match(preview, /href="#scene-2">Scene 2<\/a>/);
+  assert.match(preview, /<p id="scene-2">Second &lt;scene&gt;<\/p>/);
+  assert.doesNotMatch(reader({ ...chapter, body: 'Single scene.' }, null, null, {}), /class="scene-index"/);
+});

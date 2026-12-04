@@ -22,6 +22,8 @@ Chapter openings use the same paper, ink, and seal-red palette. The prologue use
 
 The review sheet compares all three chapter openings using an identical synthetic title and body. It also shows how the chapter index repeats each opening as a small printer’s mark. Readers can filter the index by title or chapter number, and the full list is available with JavaScript disabled. For another publication, reuse the stable variant selector and the comparison method with authored layouts appropriate to that publication. Local checks cover the distinct desktop compositions, narrow-screen reflow, reading controls, and draft-to-published consistency.
 
+Chapters with more than one scene have a collapsible scene index in the reader and draft preview. It uses the author’s scene breaks and works without JavaScript. Public links use the same revision-specific passage targets as Continue Reading.
+
 ## Deployment configuration
 
 The Toolbox source policy covers fast-forward updates to managed checkouts. The web application has a separate deployment contract in `.heaven/app-update-policy.json`. The signed archive is ready for import on a suitable host. Serving it requires a host with HTTPS and persistent private chapter storage.

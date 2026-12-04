@@ -69,7 +69,7 @@ test('drafts are private, explicit publication persists, and stale edits cannot 
   const preview = await fetch(previewUrl, { headers: { authorization } });
   assert.equal(preview.headers.get('cache-control'), 'no-store');
   const privatePage = await preview.text();
-  assert.match(privatePage, /<p>UNPUBLISHED EDIT<\/p>/);
+  assert.match(privatePage, /<p(?: id="scene-1")?>UNPUBLISHED EDIT<\/p>/);
   assert.doesNotMatch(privatePage, /<textarea|data-reader/);
   const savedEditor = await (await fetch(url + '/studio?chapter=prologue', { headers: { authorization } })).text();
   const savedRevision = /name="revision" value="([^"]+)"/.exec(savedEditor)[1];

@@ -58,11 +58,22 @@ ${folioMark(chapter)}
 
 function chapterProse(chapter, trackPosition = false) {
   const revision = trackPosition ? createHash('sha256').update(chapter.body).digest('hex').slice(0, 12) : '';
-  return chapter.body.split(/\n\s*\n/).filter(Boolean).map((block, index) => {
-    if (/^(?:\*\s*){3}$/.test(block)) return '<hr>';
-    const anchor = trackPosition ? ` id="passage-${revision}-${index + 1}"` : '';
+  const scenes = [];
+  let startsScene = true;
+  const paragraphs = chapter.body.split(/\n\s*\n/).filter(block => block.trim()).map((block, index) => {
+    if (/^(?:\*\s*){3}$/.test(block)) {
+      startsScene = true;
+      return '<hr>';
+    }
+    const id = trackPosition ? `passage-${revision}-${index + 1}` : startsScene ? `scene-${scenes.length + 1}` : '';
+    if (startsScene) scenes.push(id);
+    const anchor = id ? ` id="${id}"` : '';
+    startsScene = false;
     return `<p${anchor}>${safe(block).replaceAll('\n', '<br>')}</p>`;
   }).join('');
+  const sceneIndex = scenes.length > 1 ? `<details class="scene-index"><summary>Jump to a scene (${scenes.length})</summary>
+<ul>${scenes.map((id, index) => `<li><a href="#${id}">Scene ${index + 1}</a></li>`).join('')}</ul></details>` : '';
+  return `${sceneIndex}<div class="prose">${paragraphs}</div>`;
 }
 
 function chapterHeading(chapter, opening) {
@@ -90,14 +101,14 @@ ${before || after ? `<div class="chapter-turn-list">${before ? chapterTurn(befor
 ${after ? chapterTurn(after, 'next') : ''}</div>` : ''}<a href="/chapters">Chapter index</a></nav>`;
   return layout(chapter.title, `<article class="reader" data-reader data-chapter="${chapter.slug}">
 ${chapterHeading(chapter, opening)}${readingControls}
-${navigation}<div class="prose">${chapterProse(chapter, true)}</div>${chapterTurns}</article>`, links);
+${navigation}${chapterProse(chapter, true)}${chapterTurns}</article>`, links);
 }
 
 export function draftPreview(chapter, links) {
   return layout('Draft preview', `<article class="reader" data-reading-preview>
 <p class="notice">Private draft preview · <a href="/studio?chapter=${chapter.slug}">Return to editor</a></p>
 ${chapterHeading(chapter, selectChapterOpening(chapter))}${readingControls}
-<div class="prose">${chapterProse(chapter)}</div></article>`, links, true);
+${chapterProse(chapter)}</article>`, links, true);
 }
 
 export function studio(records, selected, links, message = '') {
