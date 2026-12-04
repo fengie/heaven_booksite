@@ -1,0 +1,99 @@
+import { coverDesigns, publishedCover } from './cover-design.mjs';
+
+export const title = 'Shattered Dao Heart';
+const author = 'YouHui WuGui';
+const safe = value => String(value ?? '').replace(/[&<>"']/g, character =>
+  ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[character]);
+
+export function layout(page, content, links, studio = false) {
+  const link = (label, url) => url ? `<a href="${safe(url)}" rel="noopener noreferrer">${label}</a>` : '';
+  return `<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="description" content="Read Shattered Dao Heart by YouHui WuGui.">
+${studio ? '<meta name="robots" content="noindex,nofollow">' : ''}
+<title>${safe(page)} · ${title}</title><link rel="stylesheet" href="/site.css">
+<script src="/site.js" defer></script></head>
+<body><a class="skip" href="#main">Skip to content</a>
+<header class="mast"><a class="brand" href="/" aria-label="Shattered Dao Heart home"><span lang="zh">心</span> Shattered Dao Heart</a>
+<nav aria-label="Main"><a href="/chapters">Chapters</a>${link('Patreon', links.patreon)}${link('Author links', links.author)}</nav></header>
+<main id="main">${content}</main>
+<footer class="foot"><a href="/">Shattered Dao Heart</a><span>Written and illustrated by ${author}</span><a href="/studio">Author studio</a></footer>
+</body></html>`;
+}
+
+export const ordered = chapters => chapters.sort((a, b) => a.number - b.number || a.slug.localeCompare(b.slug));
+const chapterName = chapter => chapter.number === 0 ? 'Prologue' : `Chapter ${chapter.number}`;
+const chapterUrl = chapter => '/read/' + chapter.slug;
+const chapterCard = chapter => `<li><a href="${chapterUrl(chapter)}"><span>${chapterName(chapter)}</span><strong>${safe(chapter.title)}</strong><span aria-hidden="true">↗</span></a></li>`;
+
+export function home(chapters, links, cover = publishedCover) {
+  if (!Object.hasOwn(coverDesigns, cover)) throw new TypeError('Unknown Booksite cover composition.');
+  const first = chapters[0];
+  const latest = chapters.at(-1);
+  return layout('Home', `<section class="hero" data-cover="${cover}">
+<div class="hero-text"><p class="edition">A cultivation novel</p><h1>Shattered<br>Dao Heart</h1>
+<p class="byline">By ${author} <span lang="zh">有悔无归</span></p>
+<div class="actions"><a class="button primary" href="${first ? chapterUrl(first) : '/chapters'}">${first ? 'Start reading' : 'Browse chapters'} <span aria-hidden="true">→</span></a>
+${first ? '<a class="button quiet" data-resume hidden>Continue reading</a>' : ''}
+${latest && latest !== first ? `<a class="button quiet" href="${chapterUrl(latest)}">Latest chapter</a>` : ''}</div>
+</div><figure class="art"><div class="paper" aria-hidden="true"></div><figcaption>Space for the author’s cover illustration</figcaption></figure>
+</section><section class="catalog recent"><div class="section-head"><h2>Chapters</h2><a href="/chapters">Chapter index →</a></div>
+${chapters.length ? `<ol class="chapter-list">${chapters.slice(-3).reverse().map(chapterCard).join('')}</ol>` : '<p class="empty">Chapters will appear here as they’re published.</p>'}</section>`, links);
+}
+
+export function index(chapters, links) {
+  return layout('Chapters', `<section class="catalog"><h1>Chapters</h1>
+${chapters.length ? `<ol class="chapter-list">${chapters.map(chapterCard).join('')}</ol>` : '<p class="empty">Chapters will appear here as they’re published.</p>'}</section>`, links);
+}
+
+function chapterProse(chapter) {
+  return chapter.body.split(/\n\s*\n/).filter(Boolean).map(block => {
+    if (/^(?:\*\s*){3}$/.test(block)) return '<hr>';
+    return '<p>' + safe(block).replaceAll('\n', '<br>') + '</p>';
+  }).join('');
+}
+
+export function reader(chapter, before, after, links) {
+  const navigation = `<nav class="chapter-nav" aria-label="Chapter navigation">
+${before ? `<a rel="prev" href="${chapterUrl(before)}">← Previous</a>` : '<span></span>'}
+<a href="/chapters">Chapter index</a>
+${after ? `<a rel="next" href="${chapterUrl(after)}">Next →</a>` : '<span></span>'}</nav>`;
+  return layout(chapter.title, `<article class="reader" data-reader data-chapter="${chapter.slug}">
+<header><p class="edition">${chapterName(chapter)}</p><h1>${safe(chapter.title)}</h1>
+<div class="reading-controls"><button type="button" data-text-size>Text size</button><button type="button" data-theme>Reading theme</button></div></header>
+${navigation}<div class="prose">${chapterProse(chapter)}</div>${navigation}</article>`, links);
+}
+
+export function draftPreview(chapter, links) {
+  return layout('Draft preview', `<article class="reader">
+<p class="notice">Private draft preview · <a href="/studio?chapter=${chapter.slug}">Return to editor</a></p>
+<header><p class="edition">${chapterName(chapter)}</p><h1>${safe(chapter.title)}</h1></header>
+<div class="prose">${chapterProse(chapter)}</div></article>`, links, true);
+}
+
+export function studio(records, selected, links, message = '') {
+  const chapter = selected?.draft;
+  return layout('Author studio', `<section class="studio"><a href="/chapters">← Chapter index</a><h1>Author studio</h1>
+${message ? `<p role="status" class="notice">${safe(message)}</p>` : ''}
+<div class="studio-layout"><aside><h2>Chapters</h2><p><a href="/studio">New chapter</a></p>
+${records.length ? `<ul>${records.map(record => `<li><a href="/studio?chapter=${record.draft.slug}">${safe(record.draft.title)}</a> <small>${record.published ? 'Published' : 'Draft'}</small></li>`).join('')}</ul>` : '<p>No chapters yet.</p>'}</aside>
+<div><form method="post" action="/studio">
+<input type="hidden" name="revision" value="${safe(selected?.revision)}">
+<div class="fields"><label>Chapter number<input name="number" type="number" min="0" max="10000" required value="${safe(chapter?.number)}"></label>
+<label>Chapter URL slug<input name="slug" required maxlength="96" pattern="[a-z0-9]+(-[a-z0-9]+)*" ${chapter ? 'readonly' : ''} value="${safe(chapter?.slug)}"></label></div>
+<label>Title<input name="title" required maxlength="160" value="${safe(chapter?.title)}"></label>
+<label>Load manuscript file<input type="file" accept=".txt,.md,text/plain,text/markdown" data-import></label>
+<p data-file-status role="status"></p>
+<label>Chapter text<textarea name="body" rows="16" required maxlength="180000">${safe(chapter?.body)}</textarea></label>
+<p>Use blank lines between paragraphs. A line of three asterisks makes a scene break.</p>
+<div class="actions"><button class="button" name="intent" value="draft">Save draft</button><button class="button primary" name="intent" value="publish">Publish chapter</button>
+${chapter ? `<a href="/studio?chapter=${chapter.slug}&amp;view=preview">Preview saved draft</a>` : ''}</div>
+</form>
+${selected?.published ? `<details class="unpublish"><summary>Take the chapter offline</summary>
+<form method="post" action="/studio"><input type="hidden" name="slug" value="${chapter.slug}">
+<input type="hidden" name="revision" value="${safe(selected.revision)}">
+<p>The public chapter will be removed. Your saved draft will remain in the studio.</p>
+<button class="button" name="intent" value="unpublish">Unpublish chapter</button></form></details>` : ''}
+</div></div></section>`, links, true);
+}

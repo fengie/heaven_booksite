@@ -1,0 +1,183 @@
+import { createHash, timingSafeEqual } from 'node:crypto';
+import { readFile, realpath } from 'node:fs/promises';
+import { createServer } from 'node:http';
+import { resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { createLibrary, validSlug } from './store.mjs';
+import { draftPreview, home, index, layout, ordered, reader, studio } from './view.mjs';
+
+const maxBodyBytes = 2 * 1024 * 1024;
+const assets = new Map([
+  ['/site.css', [new URL('./site.css', import.meta.url), 'text/css; charset=utf-8']],
+  ['/site.js', [new URL('./site.js', import.meta.url), 'text/javascript; charset=utf-8']]
+]);
+const digest = text => createHash('sha256').update(text).digest();
+const fixedHeaders = {
+  'Content-Security-Policy': "default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
+  'X-Content-Type-Options': 'nosniff',
+  // Native same-site form navigation must send its Origin for the studio check.
+  'Referrer-Policy': 'same-origin'
+};
+const noStore = { 'Cache-Control': 'no-store' };
+const studioMessages = new Map([['draft', 'Draft saved.'], ['publish', 'Chapter published.'],
+  ['unpublish', 'Chapter unpublished. The draft is still available.']]);
+
+async function requireChapterMount(directory) {
+  const root = await realpath(directory).catch(() => null);
+  const mounts = await readFile('/proc/self/mountinfo', 'utf8').catch(() => '');
+  // Linux mountinfo represents these path characters using octal escapes.
+  const mountPoint = root?.replace(/[\t\n \\]/g, character =>
+    '\\' + character.charCodeAt(0).toString(8).padStart(3, '0'));
+  const matches = mounts.split('\n').flatMap(line => {
+    const [mount, backing] = line.split(' - ');
+    const fields = mount.split(' ');
+    return backing && fields[4] === mountPoint ? [{ options: fields[5], filesystem: backing.split(' ')[0] }] : [];
+  });
+  if (!root || root === '/' || matches.length !== 1 || !matches[0].options.split(',').includes('rw') ||
+      ['tmpfs', 'ramfs', 'overlay'].includes(matches[0].filesystem))
+    throw Error('Mount writable chapter storage outside the Booksite container.');
+}
+
+function urlLink(value) {
+  if (!value) return null;
+  const url = new URL(value);
+  if (url.protocol !== 'https:' || url.username || url.password) throw Error('Links must use HTTPS.');
+  return url.href;
+}
+
+async function readForm(request) {
+  if (request.headers['content-type']?.split(';')[0] !== 'application/x-www-form-urlencoded') return null;
+  if (Number(request.headers['content-length']) > maxBodyBytes) return null;
+  const chunks = [];
+  let count = 0;
+  for await (const chunk of request) {
+    count += chunk.length;
+    if (count > maxBodyBytes) return null;
+    chunks.push(chunk);
+  }
+  const form = new URLSearchParams(Buffer.concat(chunks).toString('utf8'));
+  for (const key of ['slug', 'revision', 'intent']) {
+    if (form.getAll(key).length !== 1) return null;
+  }
+  const slug = form.get('slug');
+  const intent = form.get('intent');
+  const revision = form.get('revision');
+  if (!validSlug(slug) || !studioMessages.has(intent) || (revision && !/^[a-f0-9-]{36}$/.test(revision))) return null;
+  if (intent === 'unpublish') return revision ? { slug, chapter: null, intent, revision } : null;
+  for (const key of ['number', 'title', 'body']) {
+    if (form.getAll(key).length !== 1) return null;
+  }
+  const number = form.get('number');
+  const title = form.get('title').trim();
+  const body = form.get('body').replaceAll('\r\n', '\n').trim();
+  if (!/^\d{1,5}$/.test(number) || Number(number) > 10000 ||
+      !title || title.length > 160 || !body || body.length > 180000) return null;
+  return { slug, chapter: { slug, number: Number(number), title, body }, intent, revision };
+}
+
+export function createBooksite({ directory, origin, ownerToken, allowLoopbackPreview = false, links = {}, sourceSha = null }) {
+  const library = createLibrary(directory);
+  const navigation = { author: urlLink(links.author), patreon: urlLink(links.patreon) };
+  if (ownerToken && !/^[a-zA-Z0-9_-]{32,128}$/.test(ownerToken))
+    throw Error('The owner token must contain 32–128 URL-safe characters.');
+  const expected = ownerToken ? digest('owner:' + ownerToken) : null;
+  let originUrl;
+  if (expected) {
+    const badOrigin = () => Error('The studio requires an exact HTTPS origin outside a loopback preview.');
+    try { originUrl = new URL(origin); } catch { throw badOrigin(); }
+    const loopback = allowLoopbackPreview === true && originUrl.protocol === 'http:' &&
+      ['127.0.0.1', 'localhost', '[::1]'].includes(originUrl.hostname);
+    if (originUrl.href !== originUrl.origin + '/' || (originUrl.protocol !== 'https:' && !loopback))
+      throw badOrigin();
+  }
+
+  return createServer(async (request, response) => {
+    const send = (status, body, headers = {}) => {
+      response.writeHead(status, { ...fixedHeaders, 'Content-Type': 'text/html; charset=utf-8', ...headers });
+      response.end(request.method === 'HEAD' ? undefined : body);
+    };
+    const failure = (status, title, message, headers = {}) => send(status, layout(title,
+      `<section class="catalog"><h1>${title}</h1><p>${message}</p><a href="/chapters">Chapter index →</a></section>`,
+      navigation, true), { 'Cache-Control': 'no-store', ...headers });
+    try {
+      const url = new URL(request.url, 'http://localhost');
+      const route = url.pathname;
+      const reading = request.method === 'GET' || request.method === 'HEAD';
+      if (route === '/healthz' && reading) {
+        await library.ready();
+        return send(200, 'ok\n', { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' });
+      }
+      if (route === '/version.json' && reading && /^[a-f0-9]{40}$/.test(sourceSha || ''))
+        return send(200, JSON.stringify({ repository: 'fengie/heaven_booksite', sha: sourceSha }) + '\n',
+          { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+      if (assets.has(route) && reading) {
+        const [file, type] = assets.get(route);
+        return send(200, await readFile(file), { 'Content-Type': type, 'Cache-Control': 'public, max-age=600' });
+      }
+
+      if (route === '/studio') {
+        if (!expected) return failure(503, 'Author studio', 'Chapter publishing is unavailable on this instance.');
+        const authorization = request.headers.authorization;
+        const credential = authorization?.startsWith('Basic ') && authorization.length < 512
+          ? Buffer.from(authorization.slice(6), 'base64').toString('utf8') : '';
+        if (!timingSafeEqual(digest(credential), expected))
+          return failure(401, 'Author studio', 'Sign in with the owner credentials.',
+            { 'WWW-Authenticate': 'Basic realm="Shattered Dao Heart studio", charset="UTF-8"' });
+        if (request.method === 'POST') {
+          if (request.headers.origin !== originUrl.origin)
+            return failure(403, 'Request refused', 'Open the chapter editor from the main site before submitting.');
+          const input = await readForm(request);
+          if (!input) return failure(400, 'Check the chapter fields', 'Use a unique chapter slug, a title, and a text file within the upload limit.');
+          const saved = await library.save(input.slug, input.chapter, input.intent, input.revision);
+          if (!saved) return failure(409, 'Chapter changed', 'Open the latest saved chapter before applying these edits.');
+          return send(303, '', { ...noStore, Location: '/studio?chapter=' + input.slug + '&status=' + input.intent });
+        }
+        if (!reading) return failure(405, 'Method unavailable', 'Use the chapter editor to submit changes.', { Allow: 'GET, HEAD, POST' });
+        const slug = url.searchParams.get('chapter');
+        const selected = slug ? await library.read(slug) : null;
+        if (slug && !selected) return failure(404, 'Chapter not found', 'Choose a saved chapter in the studio.');
+        if (selected && url.searchParams.get('view') === 'preview')
+          return send(200, draftPreview(selected.draft, navigation), noStore);
+        const message = studioMessages.get(url.searchParams.get('status'));
+        const records = (await library.list()).sort((a, b) => a.draft.number - b.draft.number);
+        return send(200, studio(records, selected, navigation, message), noStore);
+      }
+
+      if (!reading) return failure(405, 'Method unavailable', 'Open the chapter index to read.', { Allow: 'GET, HEAD' });
+      if (route !== '/' && route !== '/chapters' && !route.startsWith('/read/'))
+        return failure(404, 'Page not found', 'The chapter index lists all published chapters.');
+      const chapters = ordered((await library.list()).map(record => record.published).filter(Boolean));
+      if (route === '/') return send(200, home(chapters, navigation), noStore);
+      if (route === '/chapters') return send(200, index(chapters, navigation), noStore);
+      const slug = route.slice(6);
+      const position = chapters.findIndex(chapter => chapter.slug === slug);
+      if (position === -1) return failure(404, 'Chapter not found', 'The chapter index lists all published chapters.');
+      return send(200, reader(chapters[position], chapters[position - 1], chapters[position + 1], navigation), noStore);
+    } catch {
+      if (!response.headersSent && !response.destroyed)
+        failure(500, 'The page could not be loaded', 'Try again in a moment.');
+    }
+  });
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+  const port = Number(process.env.PORT || 4173);
+  const host = process.env.BOOKSITE_HOST || '127.0.0.1';
+  if (host !== '127.0.0.1' && !process.env.BOOKSITE_DATA_DIR) throw Error('Configure persistent chapter storage.');
+  const origin = process.env.BOOKSITE_ORIGIN || (host === '127.0.0.1' ? `http://127.0.0.1:${port}` : undefined);
+  const sourceSha = await readFile(new URL('./.booksite-image-revision', import.meta.url), 'utf8')
+    .then(contents => contents.trim())
+    .catch(error => {
+      if (error.code === 'ENOENT') return null;
+      throw error;
+    });
+  const directory = resolve(process.env.BOOKSITE_DATA_DIR || '.book-data');
+  if (sourceSha !== null) await requireChapterMount(directory);
+  createBooksite({
+    directory,
+    origin, ownerToken: process.env.BOOKSITE_OWNER_TOKEN, sourceSha,
+    allowLoopbackPreview: sourceSha === null && host === '127.0.0.1',
+    links: { author: process.env.BOOKSITE_AUTHOR_URL || 'https://linktr.ee/YouHuiWuGui',
+      patreon: process.env.BOOKSITE_PATREON_URL }
+  }).listen(port, host, () => console.log(`Booksite listening on ${host}:${port}`));
+}

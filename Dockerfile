@@ -1,0 +1,13 @@
+FROM node:22-bookworm-slim@sha256:be979e5523c76fa4d5ca4ebd3099078f220aa47ec39c48ad5b5df9314debd6eb
+WORKDIR /app
+COPY --chown=node:node package.json server.mjs store.mjs view.mjs cover-design.mjs design-variants.mjs site.css site.js ./
+RUN install -d -m 0700 -o node -g node /data
+ARG BOOKSITE_SOURCE_SHA
+RUN printf '%s' "$BOOKSITE_SOURCE_SHA" | grep -Eq '^[a-f0-9]{40}$' \
+    && printf '%s\n' "$BOOKSITE_SOURCE_SHA" > .booksite-image-revision \
+    && chmod 0444 .booksite-image-revision
+LABEL org.opencontainers.image.revision=$BOOKSITE_SOURCE_SHA
+ENV BOOKSITE_HOST=0.0.0.0 BOOKSITE_DATA_DIR=/data PORT=4173
+EXPOSE 4173
+USER node
+CMD ["node", "server.mjs"]

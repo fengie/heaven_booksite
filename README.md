@@ -1,1 +1,33 @@
-# fengiebookiewebsite
+# Shattered Dao Heart
+
+The author’s chapter site. Readers can browse chapters, read with adjustable text size and color, and find the author’s links. The owner studio accepts pasted text or a local `.txt` or `.md` file. Save a draft privately and use **Preview saved draft** to check its reader layout. Choose **Publish chapter** to put it online. To withdraw it, open **Take the chapter offline** and choose **Unpublish chapter**. The saved draft remains editable and can be published again. Files are read as plain text, with blank lines between paragraphs and a line of three asterisks for scene breaks.
+
+## Local preview
+
+Run `npm start` with Node 22 or newer. Open `http://127.0.0.1:4173`. To enable `/studio`, provide a unique random `BOOKSITE_OWNER_TOKEN` of at least 32 URL-safe characters. The username is `owner`. The preview uses a local ignored data directory by default.
+
+Run `npm test` to verify authenticated draft and publish, safe rendering, persistence, and the stale-edit guard.
+
+Run `npm ci`, `npx playwright install chromium --only-shell`, and `npm run test:browser` to exercise the browser file picker, draft preview, publication, and withdrawal with synthetic text. The verification workflow runs the same check with its pinned Playwright image. The serving image does not include Playwright or test data.
+
+## Cover design review
+
+The ink and paper palette, restrained seal-red accent, and empty art well leave room for the author’s drawing. The three compositions use the same hierarchy, links, and synthetic chapter. Run `node review-cover.mjs` to produce a self-contained desktop and phone review sheet. CI attaches it to the exact checkout so the owner can review alternatives from a PR run.
+
+The current folio choice pairs a left-aligned opening page with a portrait illustration well. The landscape scroll gives artwork more horizontal space and moves it below the title. The colophon gives artwork the first visual position on desktop. The project seed only orders them for review. The published composition is an explicit choice in `cover-design.mjs`.
+
+## Deployment configuration
+
+Build the Docker image from the reviewed checkout with `docker build --build-arg "BOOKSITE_SOURCE_SHA=$(git rev-parse HEAD)" -t heaven-booksite .`. The image runs as the unprivileged Node user and carries the built revision in its OCI label and `/version.json`. Set `PORT` to the service port and set `BOOKSITE_ORIGIN` to its exact HTTPS origin. Mount a persistent private directory writable by the app user at `/data`. Provide `BOOKSITE_OWNER_TOKEN` through the host’s secret store. Set `BOOKSITE_AUTHOR_URL` and `BOOKSITE_PATREON_URL` to approved HTTPS links. The Patreon link appears when configured. The `/healthz` endpoint supports the host’s HTTP check.
+
+Mount the persistent directory directly at `/data` and run the image with a read-only root filesystem. The image refuses to start with no chapter mount, a read-only chapter mount, or an in-memory chapter mount. Verify the host's storage retention and backups separately. Keep one serving instance on the chapter mount and stop parallel writers during a deployment or import. Restore the previous application image separately from the manuscript data when rolling back. Check the served revision, a public chapter route, and an owner-only draft flow after deployment.
+
+Expose the author studio only through the configured HTTPS origin. When using a reverse proxy, keep the backend HTTP listener private and terminate TLS at the proxy. The local HTTP exception is only for a source checkout bound to loopback.
+
+Run `bash scripts/smoke-image.sh heaven-booksite "$(git rev-parse HEAD)"` after building on Linux with Docker. It verifies the revision baked into the image, author access and a synthetic chapter surviving container replacement on a disposable private volume. The verification job runs the same command.
+
+The repository contains no manuscript data. The edition and chapter release schedule belong to the author. Illustration frames are reserved for the author’s art.
+
+## Toolbox inheritance
+
+The child declares its exact Toolbox subscription in `.heaven/toolbox-subscriptions.json`. The inherited `release.autoupdate` capability generates the web application contract in `.heaven/app-update-policy.json`. Use the pinned parent App Platform to validate and plan `booksite.app.json`. The public child owns its read-only workflow. It tests the application, builds the exact checkout, and verifies the running image and revision. Toolbox registration and provider rollout require their own evidence. Public feedback may describe the publishing workflow and verification method without disclosing manuscript content or private references.

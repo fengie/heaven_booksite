@@ -1,0 +1,25 @@
+{
+  "apiVersion": "heaven.app/v1",
+  "kind": "Application",
+  "metadata": {
+    "name": "heaven-booksite",
+    "displayName": "Shattered Dao Heart",
+    "description": "An author-owned chapter reader and publishing studio."
+  },
+  "targets": ["web"],
+  "capabilities": ["network.http", "data.local-store"],
+  "experience": {
+    "pages": [
+      { "id": "home", "title": "Home", "route": "/" },
+      { "id": "chapters", "title": "Chapters", "route": "/chapters" },
+      { "id": "studio", "title": "Author studio", "route": "/studio" }
+    ]
+  },
+  "quality": {
+    "accessibility": true,
+    "offline": false,
+    "visualRegression": true,
+    "performanceBudget": true,
+    "security": true
+  }
+}
