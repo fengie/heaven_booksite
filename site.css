@@ -24,7 +24,7 @@ h1{font-size:clamp(2.65rem,7vw,5.4rem);letter-spacing:-.045em;line-height:1;marg
 .hero[data-cover="scroll"]{display:block;max-width:74rem;text-align:center}
 .hero[data-cover="scroll"] :is(.byline,.actions){justify-content:center}
 .hero[data-cover="scroll"] .art{margin-top:2.8rem}
-.hero[data-cover="scroll"] .paper{aspect-ratio:5/2;min-height:9rem;max-height:27rem}
+.hero[data-cover="scroll"] .paper{width:100%;aspect-ratio:5/2;max-height:27rem}
 @media(min-width:701px){.hero[data-cover="colophon"]{grid-template-columns:minmax(18rem,.75fr) 1fr}.hero[data-cover="colophon"] .art{grid-column:1;grid-row:1}.hero[data-cover="colophon"] .hero-text{grid-column:2;grid-row:1}}
 figcaption{font-size:.82rem;margin-top:.7rem}
 .button{padding:.7rem 1rem;border:1px solid var(--ink);background:transparent;color:var(--ink);text-decoration:none;font-weight:600;cursor:pointer}
@@ -102,4 +102,10 @@ h2{font-size:2rem;margin:.3em 0}
 .unpublish summary{cursor:pointer;width:fit-content}
 .foot{font-size:.85rem;border-top:1px solid var(--line);border-bottom:0;color:var(--muted);flex-wrap:wrap}
 @media(max-width:700px){.hero,.studio-layout{grid-template-columns:1fr}.hero{gap:2rem}.paper{min-height:0;max-height:24rem}.mast{align-items:flex-start;flex-direction:column}.chapter-list a{grid-template-columns:5rem 1fr auto}.fields{grid-template-columns:1fr}}
+@media(max-width:700px){
+  .hero[data-cover="colophon"]{grid-template-columns:minmax(0,1fr) minmax(4.5rem,.48fr);gap:clamp(.75rem,4vw,1.5rem);align-items:start}
+  .hero[data-cover="colophon"] h1{font-size:clamp(2.4rem,8vw,4rem)}
+  .hero[data-cover="colophon"] .art{margin-block-start:.75rem}
+  .hero[data-cover="colophon"] figcaption{font-size:.75rem}
+}
 @media(max-width:520px){.chapter-opening[data-opening="margin"]{grid-template-columns:minmax(0,1fr)}.chapter-opening[data-opening="margin"] .edition{justify-self:start}}

@@ -15,7 +15,7 @@ function comparison(variant, description, html, selected) {
     .replace('<script src="/site.js" defer></script>', '');
   const frame = (width, label) => `<iframe sandbox title="${variant} on ${label}" width="${width}" height="790" srcdoc="${escapeAttribute(page)}"></iframe>`;
   return `<section><h3>${variant}${selected ? ' · current choice' : ''}</h3>
-    <p>${description}</p><div class="frames">${frame(1120, 'desktop')}${frame(390, 'phone')}</div></section>`;
+    <p>${description}</p><div class="frames">${frame(1120, 'desktop')}${frame(320, 'phone')}</div></section>`;
 }
 const covers = reviewOrder.map(variant => comparison(variant, coverDesigns[variant], home(chapters, {}, variant), variant === publishedCover));
 const indexSample = [

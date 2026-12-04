@@ -22,12 +22,12 @@ test('the published reader uses the pinned choice and the review shows every cov
   assert.match(home([], {}), new RegExp(`data-cover="${publishedCover}"`));
   assert.throws(() => home([], {}, 'unknown'), TypeError);
   assert.match(review, /title="Chapter index on desktop" width="1120"/);
-  assert.match(review, /title="Chapter index on phone" width="390"/);
+  assert.match(review, /title="Chapter index on phone" width="320"/);
   let previous = -1;
   for (const variant of reviewOrder) {
     const desktop = review.indexOf(`title="${variant} on desktop" width="1120"`);
     assert.ok(desktop > previous);
-    previous = review.indexOf(`title="${variant} on phone" width="390"`);
+    previous = review.indexOf(`title="${variant} on phone" width="320"`);
     assert.ok(previous > desktop);
   }
 });

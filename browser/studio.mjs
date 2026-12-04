@@ -193,12 +193,38 @@ test('the owner can upload, preview, publish and withdraw a chapter from a real 
   assert.equal(await page.getByRole('link', { name: /Continue reading/ }).count(), 0);
 });
 
-test('authored openings have distinct layouts and fit narrow screens', { timeout: 15000 }, async t => {
+test('authored cover and chapter layouts stay distinct and usable on narrow screens', { timeout: 15000 }, async t => {
   const browser = await chromium.launch();
   t.after(() => browser.close());
   const page = await browser.newPage();
   const sheet = execFileSync(process.execPath, ['review-cover.mjs'], { encoding: 'utf8' });
   await page.setContent(sheet);
+  for (const width of ['desktop', 'phone']) {
+    for (const cover of ['folio', 'scroll', 'colophon']) {
+      const frame = page.frameLocator(`iframe[title="${cover} on ${width}"]`);
+      const link = frame.getByRole('link', { name: 'Start reading' });
+      assert.equal(await link.getAttribute('href'), '/read/preview');
+      const layout = await frame.locator('.hero').evaluate(hero => {
+        const copy = hero.querySelector('.hero-text').getBoundingClientRect();
+        const art = hero.querySelector('.art').getBoundingClientRect();
+        const paper = hero.querySelector('.paper').getBoundingClientRect();
+        const start = hero.querySelector('.primary').getBoundingClientRect();
+        return {
+          fits: document.documentElement.scrollWidth <= innerWidth && start.right <= copy.right + 1 &&
+            start.bottom <= innerHeight && copy.height > 0 && paper.height > 0 && paper.right <= art.right + 1,
+          arrangement: art.top >= copy.bottom ? 'below' : art.left >= copy.right ? 'right' : 'left',
+          landscape: paper.width > paper.height
+        };
+      });
+      assert.ok(layout.fits, `${cover} must fit and show its start link on ${width}`);
+      assert.equal(layout.arrangement, {
+        folio: width === 'phone' ? 'below' : 'right',
+        scroll: 'below',
+        colophon: width === 'phone' ? 'right' : 'left'
+      }[cover]);
+      if (cover === 'scroll' || width === 'phone') assert.equal(layout.landscape, cover === 'scroll');
+    }
+  }
   const desktop = new Set();
   for (const opening of ['margin', 'inscription', 'register']) {
     for (const width of ['desktop', 'phone']) {
