@@ -139,7 +139,9 @@ export function studio(records, selected, links, message = '') {
   const openingOptions = Object.keys(chapterOpenings).map(opening =>
     `<option value="${opening}"${chapter?.opening === opening ? ' selected' : ''}>${openingLabel(opening)}</option>`).join('');
   const openingExamples = Object.keys(chapterOpenings).map(opening =>
-    `<div><h2>${openingLabel(opening)}</h2>${chapterHeading(sample, opening, 'h3')}</div>`).join('');
+    `<section class="opening-example"><div class="opening-example-label"><h2>${openingLabel(opening)}</h2>
+<button type="button" class="button" data-choose-opening="${opening}" aria-pressed="${chapter?.opening === opening}" hidden>Use ${openingLabel(opening)}</button></div>
+${chapterHeading(sample, opening, 'h3')}</section>`).join('');
   return layout('Author studio', `<section class="studio"><a href="/chapters">← Chapter index</a><h1>Author studio</h1>
 ${message ? `<p role="status" class="notice">${safe(message)}</p>` : ''}
 <div class="studio-layout"><aside><h2>Chapters</h2><p><a href="/studio">New chapter</a></p>
