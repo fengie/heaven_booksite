@@ -146,6 +146,8 @@ test('the owner can upload, preview, publish and withdraw a chapter from a real 
   await page.getByRole('link', { name: 'Scene 2', exact: true }).click();
   await page.waitForURL(preview + '#scene-2');
   assert.equal(await page.locator(':target').textContent(), paragraphs[0]);
+  assert.equal(await page.locator(':focus').getAttribute('id'), 'scene-2');
+  assert.equal(await page.locator('.scene-index .folio-mark').first().getAttribute('data-opening'), automaticOpening);
   await page.getByText(paragraphs[14], { exact: true }).evaluate(node => node.scrollIntoView());
   assert.equal(await page.evaluate(() => localStorage.getItem('sdh-reading-position')), null);
 
@@ -243,9 +245,12 @@ test('the owner can upload, preview, publish and withdraw a chapter from a real 
   await plainPage.keyboard.press('Enter');
   const secondScene = sceneIndex.getByRole('link', { name: 'Scene 2', exact: true });
   const sceneTarget = await secondScene.getAttribute('href');
-  await secondScene.click();
+  assert.equal(await secondScene.locator('.folio-mark').getAttribute('data-opening'), opening);
+  assert.ok((await secondScene.boundingBox()).height >= 44);
+  await secondScene.press('Enter');
   await plainPage.waitForURL(chapter + sceneTarget);
   assert.equal(await plainPage.locator(':target').textContent(), paragraphs[0]);
+  assert.equal(await plainPage.locator(':focus').getAttribute('id'), sceneTarget.slice(1));
   assert.ok(await plainPage.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   await next.click();
   await plainPage.waitForURL('/read/second');
@@ -436,6 +441,10 @@ test('authored cover and chapter layouts stay distinct and usable on narrow scre
       }[opening]);
       await page.emulateMedia({ forcedColors: 'active' });
       assert.deepEqual(await dividerShape(divider(frame)), shape);
+      const scenes = frame.locator('.scene-index');
+      await scenes.locator('summary').click();
+      assert.equal(await scenes.getByRole('link', {name: 'Scene 2'}).locator('.folio-mark').getAttribute('data-opening'), opening);
+      assert.ok(await scenes.evaluate(node => document.documentElement.scrollWidth <= innerWidth));
       await page.emulateMedia({ forcedColors: 'none' });
       if (width === 'desktop') shapes.add(shape.join(','));
       if (width === 'desktop') desktop.add(layout.signature);

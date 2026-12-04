@@ -27,9 +27,9 @@ ${studio ? '<meta name="robots" content="noindex,nofollow">' : ''}
 export const ordered = chapters => chapters.sort((a, b) => a.number - b.number || a.slug.localeCompare(b.slug));
 const chapterName = chapter => chapter.number === 0 ? 'Prologue' : `Chapter ${chapter.number}`;
 const chapterUrl = chapter => '/read/' + chapter.slug;
-const folioMark = chapter => `<span class="folio-mark" data-opening="${selectChapterOpening(chapter)}" aria-hidden="true"></span>`;
+const folioMark = opening => `<span class="folio-mark" data-opening="${opening}" aria-hidden="true"></span>`;
 const chapterCard = chapter => `<li data-chapter-number="${chapter.number}"><a href="${chapterUrl(chapter)}">
-${folioMark(chapter)}
+${folioMark(selectChapterOpening(chapter))}
 <span class="index-entry"><span>${chapterName(chapter)}</span><strong>${safe(chapter.title)}</strong></span>
 <span aria-hidden="true">→</span></a></li>`;
 
@@ -67,7 +67,7 @@ ${chapters.length ? `<a class="chapter-turn index-resume" data-index-resume hidd
 <ol class="chapter-list" data-chapter-index>${chapters.map(chapterCard).join('')}</ol>` : '<p class="empty">Chapters will appear here as they’re published.</p>'}</section>`, links);
 }
 
-function chapterProse(chapter, trackPosition = false) {
+function chapterProse(chapter, opening, trackPosition = false) {
   const revision = trackPosition ? createHash('sha256').update(chapter.body).digest('hex').slice(0, 12) : '';
   const scenes = [];
   let startsScene = true;
@@ -78,13 +78,14 @@ function chapterProse(chapter, trackPosition = false) {
     }
     const id = trackPosition ? `passage-${revision}-${index + 1}` : startsScene ? `scene-${scenes.length + 1}` : '';
     if (startsScene) scenes.push(id);
-    const anchor = id ? ` id="${id}"` : '';
+    const anchor = id ? ` id="${id}"${startsScene ? ' tabindex="-1"' : ''}` : '';
     const fingerprint = trackPosition ? ` data-passage="${createHash('sha256').update(block).digest('hex').slice(0, 32)}"` : '';
     startsScene = false;
     return `<p${anchor}${fingerprint}>${safe(block).replaceAll('\n', '<br>')}</p>`;
   }).join('');
   const sceneIndex = scenes.length > 1 ? `<details class="scene-index"><summary>Jump to a scene (${scenes.length})</summary>
-<ul>${scenes.map((id, index) => `<li><a href="#${id}">Scene ${index + 1}</a></li>`).join('')}</ul></details>` : '';
+<ol role="list">${scenes.map((id, index) =>
+    `<li><a href="#${id}">${folioMark(opening)}<span>Scene ${index + 1}</span></a></li>`).join('')}</ol></details>` : '';
   return `${sceneIndex}<div class="prose">${paragraphs}</div>`;
 }
 
@@ -103,7 +104,7 @@ const readingControls = `<div class="reading-controls" role="group" aria-label="
 
 function chapterTurn(chapter, direction) {
   return `<a class="chapter-turn" rel="${direction}" href="${chapterUrl(chapter)}">
-${folioMark(chapter)}<span class="chapter-turn-copy"><span class="edition">${direction === 'prev' ? 'Previous chapter' : 'Next chapter'}</span>
+${folioMark(selectChapterOpening(chapter))}<span class="chapter-turn-copy"><span class="edition">${direction === 'prev' ? 'Previous chapter' : 'Next chapter'}</span>
 <strong>${safe(chapter.title)}</strong></span></a>`;
 }
 
@@ -117,16 +118,17 @@ ${before || after ? `<div class="chapter-turn-list">${before ? chapterTurn(befor
 ${after ? chapterTurn(after, 'next') : ''}</div>` : ''}<a href="/chapters">Chapter index</a></nav>`;
   return layout(chapter.title, `<article class="reader" data-reader data-chapter="${chapter.slug}">
 ${chapterHeading(chapter, opening)}${readingControls}
-${navigation}${chapterProse(chapter, true)}${chapterTurns}</article>`, links);
+${navigation}${chapterProse(chapter, opening, true)}${chapterTurns}</article>`, links);
 }
 
 export function draftPreview(chapter, links, { unsaved = false } = {}) {
+  const opening = selectChapterOpening(chapter);
   const notice = unsaved ? 'Unsaved preview. Your changes are still in the editor tab.' :
     `Private draft preview · <a href="/studio?chapter=${chapter.slug}">Return to editor</a>`;
   return layout('Draft preview', `<article class="reader" data-reading-preview>
 <p class="notice">${notice}</p>
-${chapterHeading(chapter, selectChapterOpening(chapter))}${readingControls}
-${chapterProse(chapter)}</article>`, links, true);
+${chapterHeading(chapter, opening)}${readingControls}
+${chapterProse(chapter, opening)}</article>`, links, true);
 }
 
 export function studioConflict(slug, submitted, links) {

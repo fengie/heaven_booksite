@@ -69,19 +69,20 @@ test('scene navigation targets real paragraphs and keeps published links stable 
   const chapter = { slug: 'scene-sample', number: 1, title: 'Scenes',
     body: ['***', 'First', '***', '***', 'Second <scene>', '***'].join('\n\n') };
   const publicPage = reader(chapter, null, null, {});
-  const scenes = page => Array.from(page.matchAll(/href="#([^"]+)">Scene (\d+)<\/a>/g), match => match.slice(1));
+  const scenes = page => Array.from(page.matchAll(/href="#([^"]+)"><span class="folio-mark" data-opening="([^"]+)" aria-hidden="true"><\/span><span>Scene (\d+)<\/span><\/a>/g),
+    ([, id, opening, number]) => [id, number, opening]);
   assert.deepEqual(scenes(publicPage).map(([, number]) => number), ['1', '2']);
   const [secondId] = scenes(publicPage)[1];
   assert.match(secondId, /^passage-[0-9a-f]{12}-5$/);
-  const secondPassage = publicPage.match(new RegExp(`<p id="${secondId}" data-passage="([0-9a-f]{32})">Second &lt;scene&gt;</p>`));
+  const secondPassage = publicPage.match(new RegExp(`<p id="${secondId}" tabindex="-1" data-passage="([0-9a-f]{32})">Second &lt;scene&gt;</p>`));
   assert.ok(secondPassage);
   assert.deepEqual(scenes(reader({ ...chapter, title: 'Edited title' }, null, null, {})), scenes(publicPage));
   const revised = reader({ ...chapter, body: 'New paragraph.\n\n' + chapter.body }, null, null, {});
   assert.notEqual(scenes(revised)[1][0], secondId);
   assert.ok(revised.includes(`data-passage="${secondPassage[1]}">Second &lt;scene&gt;</p>`));
   const preview = draftPreview(chapter, {});
-  assert.match(preview, /href="#scene-2">Scene 2<\/a>/);
-  assert.match(preview, /<p id="scene-2">Second &lt;scene&gt;<\/p>/);
+  assert.deepEqual(scenes(preview)[1], ['scene-2', '2', selectChapterOpening(chapter)]);
+  assert.match(preview, /<p id="scene-2" tabindex="-1">Second &lt;scene&gt;<\/p>/);
   assert.doesNotMatch(preview, /data-passage/);
   assert.doesNotMatch(reader({ ...chapter, body: 'Single scene.' }, null, null, {}), /class="scene-index"/);
 });
