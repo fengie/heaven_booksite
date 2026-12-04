@@ -47,6 +47,8 @@ Mount the persistent directory directly at `/data` and run the image with a read
 
 Expose the author studio only through the configured HTTPS origin. When using a reverse proxy, keep the backend HTTP listener private and terminate TLS at the proxy. The local HTTP exception is only for a source checkout bound to loopback.
 
+From outside the host, run `node scripts/check-deployed-revision.mjs "$BOOKSITE_ORIGIN" "$BOOKSITE_SHA"` to confirm HTTPS health, the exact served revision, and the anonymous studio refusal. This probe only makes read requests and needs no studio token. For acceptance, still exercise an owner-only synthetic draft and verify storage retention, backup restoration, and rollback through the host.
+
 Run `bash scripts/smoke-image.sh heaven-booksite "$(git rev-parse HEAD)"` after building on Linux with Docker. The verification job uses the same smoke test to exercise the reported source revision, studio access, volume retention, and backup restore. It restores a synthetic chapter and its private draft to a fresh volume and checks both public and authenticated access.
 
 Production backups contain unpublished drafts. Stop the serving instance before taking a file-level backup of the whole chapter volume, and store the backup privately with your host's encryption and retention controls. Rehearse restoring your trusted backup to a fresh private volume with directory permissions `0700` and chapter file permissions `0600` for the application user (UID 1000 in the Docker image). Preserve the original volume while validating the restored reader and studio. If only an application rollout fails, roll back the image and retain the current chapter volume.
