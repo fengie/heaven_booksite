@@ -1,5 +1,5 @@
 import { createHash, timingSafeEqual } from 'node:crypto';
-import { readFile, realpath } from 'node:fs/promises';
+import { chmod, chown, readFile, realpath, stat } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -36,6 +36,7 @@ async function requireChapterMount(directory) {
   if (!root || root === '/' || matches.length !== 1 || !matches[0].options.split(',').includes('rw') ||
       ['tmpfs', 'ramfs', 'overlay'].includes(matches[0].filesystem))
     throw Error('Mount writable chapter storage outside the Booksite container.');
+  return root;
 }
 
 function urlLink(value) {
@@ -172,7 +173,26 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
       throw error;
     });
   const directory = resolve(process.env.BOOKSITE_DATA_DIR || '.book-data');
-  if (sourceSha !== null) await requireChapterMount(directory);
+  if (sourceSha !== null) {
+    const mount = await requireChapterMount(directory);
+    if (process.getuid?.() === 0) {
+      // Hosted volumes can start root-owned. Limit initialization to the image's dedicated mount.
+      if (mount !== '/data') throw Error('Root startup requires the dedicated /data chapter mount.');
+      const { uid, gid } = await stat(mount);
+      if (uid === 0 && gid === 0) {
+        await chmod(mount, 0o700);
+        await chown(mount, 1000, 1000);
+      } else if (uid !== 1000 || gid !== 1000) {
+        throw Error('Chapter storage has an unexpected owner.');
+      }
+      process.setgroups([]);
+      process.setgid(1000);
+      process.setuid(1000);
+    }
+    await createLibrary(directory).ready().catch(error => {
+      throw Error('Chapter storage is not readable and writable by Booksite.', { cause: error });
+    });
+  }
   createBooksite({
     directory,
     origin, ownerToken: process.env.BOOKSITE_OWNER_TOKEN, sourceSha,
