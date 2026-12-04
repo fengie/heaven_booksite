@@ -88,11 +88,38 @@ test('the owner can upload, preview, publish and withdraw a chapter from a real 
   assert.equal(await page.locator('[data-text-size]').textContent(), 'Text size · large');
   assert.equal(await page.evaluate(() => localStorage.getItem('sdh-last-chapter')), 'sample');
   await page.goto('/studio');
-  await page.getByLabel('Chapter number').fill('2');
+  await page.getByLabel('Chapter number').fill('10');
   await page.getByLabel('Chapter URL slug').fill('second');
   await page.getByLabel('Title').fill('Another published chapter');
   await page.getByLabel('Chapter text').fill('Another synthetic chapter.');
   await submit('Publish chapter', 'publish');
+
+  for (const width of [1200, 320]) {
+    await page.setViewportSize({ width, height: 840 });
+    await page.goto('/chapters');
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    const list = page.locator('[data-chapter-index]');
+    const search = page.getByRole('searchbox', { name: 'Find a chapter' });
+    assert.equal(await list.getByRole('link').count(), 2);
+    const entry = list.getByRole('link', { name: 'Chapter 1 Synthetic Chapter', exact: true });
+    assert.equal(await entry.locator('.index-mark').getAttribute('data-opening'), opening);
+    await search.fill('０１');
+    assert.equal(await list.getByRole('link').count(), 1);
+    assert.equal(await list.getByRole('link').getAttribute('href'), chapter);
+    await search.fill('ANOTHER   PUBLISHED');
+    assert.equal(await list.getByRole('link').getAttribute('href'), '/read/second');
+    await search.fill('absent');
+    assert.equal(await list.getByRole('link').count(), 0);
+    assert.equal(await page.getByRole('status').textContent(), 'No matching chapters.');
+    await search.fill('');
+    assert.equal(await list.getByRole('link').count(), 2);
+  }
+  const plainPage = await browser.newPage({ baseURL: origin, javaScriptEnabled: false });
+  await plainPage.goto('/chapters');
+  assert.equal(await plainPage.locator('[data-chapter-index]').getByRole('link').count(), 2);
+  assert.equal(await plainPage.getByRole('searchbox').count(), 0);
+  await plainPage.close();
+
   await page.goto('/');
   const resume = page.getByRole('link', { name: 'Continue reading' });
   assert.equal(await resume.getAttribute('href'), chapter);

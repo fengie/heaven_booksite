@@ -45,8 +45,14 @@ ${chapters.length ? `<ol class="chapter-list">${chapters.slice(-3).reverse().map
 }
 
 export function index(chapters, links) {
-  return layout('Chapters', `<section class="catalog"><h1>Chapters</h1>
-${chapters.length ? `<ol class="chapter-list">${chapters.map(chapterCard).join('')}</ol>` : '<p class="empty">Chapters will appear here as they’re published.</p>'}</section>`, links);
+  return layout('Chapters', `<section class="catalog chapter-index"><h1>Chapters</h1>
+${chapters.length ? `<div class="index-search" data-index-search hidden>
+<label for="chapter-search">Find a chapter</label><input type="search" id="chapter-search" placeholder="Title or chapter number" autocomplete="off">
+</div><p class="index-status" role="status" data-index-status></p>
+<ol class="chapter-list" data-chapter-index>${chapters.map(chapter => `<li data-chapter-number="${chapter.number}"><a href="${chapterUrl(chapter)}">
+<span class="index-mark" data-opening="${selectChapterOpening(chapter)}" aria-hidden="true"></span>
+<span class="index-entry"><span>${chapterName(chapter)}</span><strong>${safe(chapter.title)}</strong></span>
+<span aria-hidden="true">→</span></a></li>`).join('')}</ol>` : '<p class="empty">Chapters will appear here as they’re published.</p>'}</section>`, links);
 }
 
 function chapterProse(chapter, trackPosition = false) {
