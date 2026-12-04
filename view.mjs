@@ -47,7 +47,10 @@ ${chapters.length ? `<ol class="chapter-list">${chapters.slice(-3).reverse().map
 
 export function index(chapters, links) {
   return layout('Chapters', `<section class="catalog chapter-index"><h1>Chapters</h1>
-${chapters.length ? `<div class="index-search" data-index-search hidden>
+${chapters.length ? `<a class="chapter-turn index-resume" data-index-resume hidden>
+<span class="folio-mark" aria-hidden="true"></span><span class="chapter-turn-copy">
+<span class="edition">Continue reading</span><strong data-resume-title></strong></span></a>
+<div class="index-search" data-index-search hidden>
 <label for="chapter-search">Find a chapter</label><input type="search" id="chapter-search" placeholder="Title or chapter number" autocomplete="off">
 </div><p class="index-status" role="status" data-index-status></p>
 <ol class="chapter-list" data-chapter-index>${chapters.map(chapter => `<li data-chapter-number="${chapter.number}"><a href="${chapterUrl(chapter)}">

@@ -87,6 +87,8 @@ h2{font-size:2rem;margin:.3em 0}
 .chapter-turn-copy{display:grid;gap:.2rem;overflow-wrap:anywhere}
 .chapter-turn-copy strong{font:1.3rem/1.2 var(--serif)}
 .chapter-turn:hover strong,.chapter-turn:focus-visible strong{text-decoration:underline}
+.index-resume{margin-block:1.25rem 0;border-block-start-color:var(--accent);background:var(--paper)}
+.index-resume[hidden]{display:none}
 .studio-layout,.fields{display:grid;gap:1.2rem}
 .studio-layout{grid-template-columns:minmax(10rem, .35fr) 1fr}
 .studio aside ul{list-style:none;padding:0}
