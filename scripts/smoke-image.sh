@@ -71,10 +71,25 @@ test "$(curl --silent --show-error --max-time 5 --output /dev/null --write-out '
 docker exec --user 1000:1000 "$container" node -e \
   'const file = require("node:fs").statSync("/data/smoke-chapter.json"); if (file.uid !== 1000 || file.gid !== 1000 || (file.mode & 0o777) !== 0o600) process.exit(1);'
 
+draft_revision=$(docker exec --user 1000:1000 "$container" node -p 'require("/data/smoke-chapter.json").revision')
+test "$(curl --silent --show-error --max-time 5 --output /dev/null --write-out '%{http_code}' \
+  --user "owner:$token" --header "Origin: $origin" \
+  --data-urlencode "slug=smoke-chapter" --data-urlencode "number=1" \
+  --data-urlencode "title=Smoke chapter" --data-urlencode "body=Synthetic private revision." \
+  --data-urlencode "revision=$draft_revision" --data-urlencode "intent=draft" "$url/studio")" = 303
+
+docker stop "$container" >/dev/null
+container=
+start --env "BOOKSITE_OWNER_TOKEN=$token" --env "BOOKSITE_ORIGIN=$origin"
+preview=$(curl --fail --silent --show-error --max-time 5 --user "owner:$token" "$url/studio?chapter=smoke-chapter&view=preview")
+[[ "$preview" == *"Synthetic private revision."* ]]
+test "$(curl --silent --show-error --max-time 5 --output /dev/null --write-out '%{http_code}' "$url/studio?chapter=smoke-chapter&view=preview")" = 401
+
 docker stop "$container" >/dev/null
 container=
 start
 test "$(curl --silent --show-error --max-time 5 --output /dev/null --write-out '%{http_code}' "$url/studio")" = 503
 chapter=$(curl --fail --silent --show-error --max-time 5 "$url/read/smoke-chapter")
 [[ "$chapter" == *"Synthetic publishing witness."* ]]
+[[ "$chapter" != *"Synthetic private revision."* ]]
 printf '%s\n' 'Booksite image revision, studio access and chapter persistence verified.'
