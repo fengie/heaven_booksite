@@ -356,3 +356,44 @@ test('authored cover and chapter layouts stay distinct and usable on narrow scre
     assert.deepEqual(new Set(marks), new Set(['margin', 'inscription', 'register']));
   }
 });
+
+test('design review pins each palette and preserves legibility across all variants', { timeout: 15000 }, async t => {
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  for (const [palette, scheme, device] of [['paper', 'light', 'dark'], ['ink', 'dark', 'light']]) {
+    await page.emulateMedia({ colorScheme: device });
+    await page.setContent(execFileSync(process.execPath, ['review-cover.mjs', palette], { encoding: 'utf8' }));
+    const frames = await page.locator('iframe').all();
+    assert.equal(frames.length, 14);
+    for (const frame of frames) {
+      const colors = await frame.contentFrame().locator('main').evaluate(main => {
+        const luminance = color => {
+          const channels = color.match(/[0-9.]+/g).map(channel => Number(channel) / 255);
+          const linear = channels.map(channel => channel <= 0.04045
+            ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4);
+          return linear[0] * 0.2126 + linear[1] * 0.7152 + linear[2] * 0.0722;
+        };
+        const background = node => {
+          for (let element = node; element; element = element.parentElement) {
+            const color = getComputedStyle(element).backgroundColor;
+            if (color !== 'rgba(0, 0, 0, 0)') return color;
+          }
+        };
+        const contrasts = Array.from(main.querySelectorAll('h1, .edition, .prose p'), node => {
+          const text = luminance(getComputedStyle(node).color);
+          const surface = luminance(background(node));
+          return (Math.max(text, surface) + 0.05) / (Math.min(text, surface) + 0.05);
+        });
+        return {
+          scheme: getComputedStyle(document.documentElement).colorScheme,
+          minimum: Math.min(...contrasts),
+          textCount: contrasts.length
+        };
+      });
+      const title = await frame.getAttribute('title');
+      assert.equal(colors.scheme, scheme, title);
+      assert.ok(colors.textCount > 0 && colors.minimum >= 4.5, `${title} in ${palette}: ${colors.minimum}`);
+    }
+  }
+});

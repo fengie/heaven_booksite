@@ -36,6 +36,7 @@ test('the published reader uses the pinned choice and the review shows every cov
   const sheet = () => execFileSync(process.execPath, ['review-cover.mjs'], { encoding: 'utf8' });
   const review = sheet();
   assert.equal(review, sheet());
+  assert.equal(review, execFileSync(process.execPath, ['review-cover.mjs', 'paper'], { encoding: 'utf8' }));
   assert.match(home([], {}), new RegExp(`data-cover="${publishedCover}"`));
   assert.throws(() => home([], {}, 'unknown'), TypeError);
   assert.match(review, /title="Chapter index on desktop" width="1120"/);
