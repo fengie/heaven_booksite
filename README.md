@@ -16,6 +16,8 @@ Run `npm ci`, `npx playwright install chromium --only-shell`, and `npm run test:
 
 ## Book design review
 
+The reader and private preview can follow the device’s light or dark setting, or use a saved Paper or Ink choice. The palette carries across chapter navigation. The device setting also works when JavaScript is disabled.
+
 The ink and paper palette, restrained seal-red accent, and empty art well leave room for the author’s drawing. The three compositions use the same hierarchy, links, and synthetic chapter. Run `node review-cover.mjs` to produce a self-contained desktop and phone review sheet. CI attaches it to the exact checkout so the owner can review alternatives from a PR run.
 
 The current folio choice pairs a left-aligned opening page with a portrait illustration well. The landscape scroll gives artwork more horizontal space and moves it below the title. The colophon gives artwork the first visual position on desktop. The project seed only orders them for review. The published composition is an explicit choice in `cover-design.mjs`.
