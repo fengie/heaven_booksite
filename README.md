@@ -26,6 +26,8 @@ Expose the author studio only through the configured HTTPS origin. When using a 
 
 Run `bash scripts/smoke-image.sh heaven-booksite "$(git rev-parse HEAD)"` after building on Linux with Docker. It verifies the revision baked into the image, author access and a synthetic chapter surviving container replacement on a disposable private volume. The verification job runs the same command.
 
+On Railway, attach a private volume at `/data`, set `RAILWAY_RUN_UID=0` for volume initialization, and use `/healthz` as the deployment health check. Booksite grants its application user access to the dedicated mount when it starts root-owned, then drops root before serving. A GitHub-triggered Railway build uses its commit SHA for the image revision. Keep `BOOKSITE_ORIGIN` set to the service's exact HTTPS origin and store the owner token as a secret.
+
 The repository contains no manuscript data. The edition and chapter release schedule belong to the author. Illustration frames are reserved for the author’s art.
 
 ## Toolbox inheritance

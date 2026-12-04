@@ -2,8 +2,10 @@ FROM node:22-bookworm-slim@sha256:be979e5523c76fa4d5ca4ebd3099078f220aa47ec39c48
 WORKDIR /app
 COPY --chown=node:node package.json server.mjs store.mjs view.mjs cover-design.mjs design-variants.mjs site.css site.js ./
 RUN install -d -m 0700 -o node -g node /data
-ARG BOOKSITE_SOURCE_SHA
+ARG RAILWAY_GIT_COMMIT_SHA
+ARG BOOKSITE_SOURCE_SHA=${RAILWAY_GIT_COMMIT_SHA}
 RUN printf '%s' "$BOOKSITE_SOURCE_SHA" | grep -Eq '^[a-f0-9]{40}$' \
+    && { test -z "$RAILWAY_GIT_COMMIT_SHA" || test "$BOOKSITE_SOURCE_SHA" = "$RAILWAY_GIT_COMMIT_SHA"; } \
     && printf '%s\n' "$BOOKSITE_SOURCE_SHA" > .booksite-image-revision \
     && chmod 0444 .booksite-image-revision
 LABEL org.opencontainers.image.revision=$BOOKSITE_SOURCE_SHA

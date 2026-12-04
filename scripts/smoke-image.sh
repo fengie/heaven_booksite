@@ -18,8 +18,12 @@ expect_startup_refusal() {
   local message=$1
   shift
   container=$(docker run --init --network none -d "$@" "$image")
-  test "$(timeout 10 docker wait "$container")" = 1
-  docker logs "$container" 2>&1 | grep -F "$message" >/dev/null
+  if [[ "$(timeout 10 docker wait "$container")" != 1 ]] ||
+    ! docker logs "$container" 2>&1 | grep -F "$message" >/dev/null; then
+    printf 'Expected startup refusal: %s\n' "$message" >&2
+    docker logs "$container" >&2 || true
+    return 1
+  fi
   docker rm "$container" >/dev/null
   container=
 }
@@ -27,10 +31,15 @@ expect_startup_refusal() {
 storage_message='Mount writable chapter storage outside the Booksite container.'
 expect_startup_refusal "$storage_message"
 expect_startup_refusal "$storage_message" --tmpfs /data:rw,uid=1000,gid=1000,mode=0700
-expect_startup_refusal "$storage_message" --volume "$volume:/data:ro"
+expect_startup_refusal "$storage_message" --volume "$volume:/data:ro,nocopy"
+
+chapterMount="$volume:/data:nocopy"
+docker run --rm --network none --user 0:0 --entrypoint sh --volume "$chapterMount" "$image" \
+  -c 'chown 0:0 /data && chmod 0700 /data'
+expect_startup_refusal 'Chapter storage is not readable and writable by Booksite.' --volume "$chapterMount"
 
 start() {
-  container=$(docker run --init --rm -d --read-only --volume "$volume:/data" -p 127.0.0.1::4173 "$@" "$image")
+  container=$(docker run --init --rm -d --read-only --volume "$chapterMount" -p 127.0.0.1::4173 "$@" "$image")
   address=$(docker port "$container" 4173/tcp)
   [[ "$address" =~ ^127[.]0[.]0[.]1:[0-9]+$ ]]
   url="http://$address"
@@ -50,8 +59,8 @@ if value != {"repository": "fengie/heaven_booksite", "sha": sys.argv[1]}:
 origin=https://booksite-smoke.example.test
 token=$(openssl rand -hex 24)
 expect_startup_refusal 'The studio requires an exact HTTPS origin outside a loopback preview.' \
-  --volume "$volume:/data" --env "BOOKSITE_OWNER_TOKEN=$token" --env 'BOOKSITE_ORIGIN=http://127.0.0.1:4173'
-start --env "BOOKSITE_OWNER_TOKEN=$token" --env "BOOKSITE_ORIGIN=$origin" \
+  --volume "$chapterMount" --env "BOOKSITE_OWNER_TOKEN=$token" --env 'BOOKSITE_ORIGIN=http://127.0.0.1:4173'
+start --user 0:0 --env "BOOKSITE_OWNER_TOKEN=$token" --env "BOOKSITE_ORIGIN=$origin" \
   --env "BOOKSITE_SOURCE_SHA=0000000000000000000000000000000000000000"
 test "$(curl --silent --show-error --max-time 5 --output /dev/null --write-out '%{http_code}' "$url/studio")" = 401
 test "$(curl --silent --show-error --max-time 5 --output /dev/null --write-out '%{http_code}' \
@@ -59,6 +68,8 @@ test "$(curl --silent --show-error --max-time 5 --output /dev/null --write-out '
   --data-urlencode "slug=smoke-chapter" --data-urlencode "number=1" \
   --data-urlencode "title=Smoke chapter" --data-urlencode "body=Synthetic publishing witness." \
   --data-urlencode "revision=" --data-urlencode "intent=publish" "$url/studio")" = 303
+docker exec --user 1000:1000 "$container" node -e \
+  'const file = require("node:fs").statSync("/data/smoke-chapter.json"); if (file.uid !== 1000 || file.gid !== 1000 || (file.mode & 0o777) !== 0o600) process.exit(1);'
 
 docker stop "$container" >/dev/null
 container=
