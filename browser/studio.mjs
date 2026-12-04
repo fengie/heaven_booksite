@@ -176,4 +176,10 @@ test('authored openings have distinct layouts and fit narrow screens', { timeout
     }
   }
   assert.equal(desktop.size, 3);
+  for (const width of ['desktop', 'phone']) {
+    const frame = page.frameLocator(`iframe[title="Chapter index on ${width}"]`);
+    const marks = await frame.locator('.index-mark').evaluateAll(nodes =>
+      nodes.map(node => node.dataset.opening));
+    assert.deepEqual(new Set(marks), new Set(['margin', 'inscription', 'register']));
+  }
 });

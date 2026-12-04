@@ -23,7 +23,7 @@ const openings = Object.entries(chapterOpenings).map(([variant, description]) =>
 const indexSample = [
   { slug: 'first-light', number: 0, title: 'First Light' },
   { slug: 'stone-stair', number: 1, title: 'The Stone Stair' },
-  { slug: 'river-road', number: 2, title: 'Along the River Road' },
+  { slug: 'still-water', number: 2, title: 'Still Water' },
   sample
 ];
 const chapterIndex = comparison('Chapter index', 'The chapter marks echo their opening layouts.', index(indexSample, {}), false);
