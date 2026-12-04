@@ -1,6 +1,6 @@
 {
   "schema": "heaven-toolbox/child-subscription/v1",
   "repository": "fengie/heaven_booksite",
-  "toolboxRevision": "a32e8cd4e41e8182477e03e17f485777e8c208a6",
+  "toolboxRevision": "7bd1d8d3cb5038be65403a59997b113b93185b47",
   "capabilities": ["release.autoupdate"]
 }

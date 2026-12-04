@@ -22,6 +22,8 @@ The review sheet compares all three chapter openings using an identical syntheti
 
 ## Deployment configuration
 
+The Toolbox source policy covers fast-forward updates to managed checkouts. The web application has a separate deployment contract in `.heaven/app-update-policy.json`. The signed archive is ready for import on a suitable host. Serving it requires a host with HTTPS and persistent private chapter storage.
+
 The main-branch workflow tests the reloaded image archive, attests the archive, and links to the download in its run summary. Set `BOOKSITE_SHA` to that run's full source revision and verify the downloaded file before importing it on a Linux amd64 Docker host:
 
 ```bash
