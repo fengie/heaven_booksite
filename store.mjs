@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { constants } from 'node:fs';
-import { access, mkdir, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises';
+import { access, mkdir, open, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 export const slugPattern = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
@@ -47,6 +47,16 @@ export function createLibrary(directory) {
       try {
         await writeFile(temp, JSON.stringify(next) + '\n', { flag: 'wx', mode: 0o600, flush: true });
         await rename(temp, join(directory, slug + '.json'));
+        // The Linux serving image must persist the renamed directory entry
+        // as well as the file contents before acknowledging a save.
+        if (process.platform === 'linux') {
+          const parent = await open(directory, 'r');
+          try {
+            await parent.sync();
+          } finally {
+            await parent.close();
+          }
+        }
       } finally {
         await rm(temp, { force: true });
       }
