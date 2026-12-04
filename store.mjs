@@ -6,6 +6,11 @@ import { join } from 'node:path';
 export const slugPattern = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 export const validSlug = slug => typeof slug === 'string' && slug.length <= 96 && slugPattern.test(slug);
 
+const validStoredChapter = (chapter, slug) => chapter?.slug === slug &&
+  Number.isInteger(chapter.number) && chapter.number >= 0 && chapter.number <= 10000 &&
+  typeof chapter.title === 'string' && chapter.title.length > 0 &&
+  typeof chapter.body === 'string' && chapter.body.length > 0;
+
 const chapterMetadata = chapter => chapter ? {
   slug: chapter.slug, number: chapter.number, title: chapter.title, opening: chapter.opening
 } : null;
@@ -25,7 +30,10 @@ export function createLibrary(directory) {
   async function read(slug) {
     if (!validSlug(slug)) return null;
     try {
-      return JSON.parse(await readFile(join(directory, slug + '.json'), 'utf8'));
+      const record = JSON.parse(await readFile(join(directory, slug + '.json'), 'utf8'));
+      if (!validStoredChapter(record?.draft, slug) || (record.published != null && !validStoredChapter(record.published, slug)))
+        throw new Error('Invalid saved chapter record.');
+      return record;
     } catch (error) {
       if (error.code === 'ENOENT') return null;
       throw error;
