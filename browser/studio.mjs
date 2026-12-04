@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { once } from 'node:events';
 import { mkdtemp, rm } from 'node:fs/promises';
@@ -64,6 +65,10 @@ test('the owner can upload, preview, publish and withdraw a chapter from a real 
   await page.waitForURL(preview);
   await page.getByText(prose, { exact: true }).waitFor();
   assert.equal(await page.locator('.prose hr').count(), 1);
+  const opening = await page.locator('.chapter-opening').getAttribute('data-opening');
+  await page.getByRole('button', { name: 'Reading theme' }).click();
+  await page.getByRole('button', { name: 'Text size' }).click();
+  assert.equal(await page.locator('html').getAttribute('data-theme'), 'ink');
   assert.equal(await page.evaluate(() => localStorage.getItem('sdh-last-chapter')), null);
   await page.setViewportSize({ width: 390, height: 840 });
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
@@ -74,9 +79,39 @@ test('the owner can upload, preview, publish and withdraw a chapter from a real 
   await submit('Publish chapter', 'publish');
   await page.goto(chapter);
   await page.getByText(prose, { exact: true }).waitFor();
+  assert.equal(await page.locator('.chapter-opening').getAttribute('data-opening'), opening);
+  assert.equal(await page.locator('html').getAttribute('data-theme'), 'ink');
+  assert.equal(await page.locator('[data-reader]').getAttribute('data-size'), 'large');
+  assert.equal(await page.evaluate(() => localStorage.getItem('sdh-last-chapter')), 'sample');
   await page.goto(studio);
   await page.getByText('Take the chapter offline', { exact: true }).click();
   await submit('Unpublish chapter', 'unpublish');
   assert.equal((await fetch(origin + chapter)).status, 404);
   assert.match(await page.getByLabel('Chapter text').inputValue(), /^Synthetic text/);
+});
+
+test('authored openings have distinct layouts and fit narrow screens', { timeout: 15000 }, async t => {
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  const sheet = execFileSync(process.execPath, ['review-cover.mjs'], { encoding: 'utf8' });
+  await page.setContent(sheet);
+  const desktop = new Set();
+  for (const opening of ['margin', 'inscription', 'register']) {
+    for (const width of ['desktop', 'phone']) {
+      const frame = page.frameLocator(`iframe[title="${opening} on ${width}"]`);
+      const layout = await frame.locator('.chapter-opening').evaluate(header => {
+        const box = header.getBoundingClientRect();
+        const title = header.querySelector('h1').getBoundingClientRect();
+        const label = header.querySelector('.edition').getBoundingClientRect();
+        return {
+          fits: document.documentElement.scrollWidth <= innerWidth && title.right <= box.right + 1,
+          signature: [title.x - box.x, title.y - box.y, label.x - box.x].map(Math.round).join(',')
+        };
+      });
+      assert.ok(layout.fits, `${opening} must fit on ${width}`);
+      if (width === 'desktop') desktop.add(layout.signature);
+    }
+  }
+  assert.equal(desktop.size, 3);
 });

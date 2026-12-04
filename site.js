@@ -33,10 +33,10 @@ if (resume && /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(lastChapter || '') && lastChapte
   resume.href = '/read/' + lastChapter;
   resume.hidden = false;
 }
-const reader = document.querySelector('[data-reader]');
+const reader = document.querySelector('[data-reader], [data-reading-preview]');
 if (reader) {
   const sizes = ['regular', 'large', 'largest'];
-  prefs.set('sdh-last-chapter', reader.dataset.chapter);
+  if (reader.dataset.chapter) prefs.set('sdh-last-chapter', reader.dataset.chapter);
   const theme = document.querySelector('[data-theme]');
   const size = document.querySelector('[data-text-size]');
   reader.dataset.size = sizes.includes(prefs.get('sdh-size')) ? prefs.get('sdh-size') : sizes[0];

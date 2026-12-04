@@ -1,23 +1,30 @@
 import { readFile } from 'node:fs/promises';
 import { coverDesigns, publishedCover, reviewOrder } from './cover-design.mjs';
-import { home } from './view.mjs';
+import { chapterOpenings, selectChapterOpening } from './chapter-design.mjs';
+import { home, reader } from './view.mjs';
 
 const css = await readFile(new URL('./site.css', import.meta.url), 'utf8');
 const escapeAttribute = html => html.replaceAll('&', '&amp;').replaceAll('"', '&quot;')
   .replaceAll('<', '&lt;').replaceAll('>', '&gt;');
 const chapters = [{ slug: 'preview', number: 0, title: 'Synthetic chapter for layout review' }];
-const alternatives = reviewOrder.map(variant => {
-  const page = home(chapters, {}, variant)
+const sample = { slug: 'courtyard-at-dusk', number: 4, title: 'The Courtyard at Dusk',
+  body: 'The last light rested on the stone steps. Beyond the courtyard wall, the wind moved through the trees.\n\n***\n\nWhen the lamp was lit, the stones held a little of the day’s warmth.' };
+function comparison(variant, description, html, selected) {
+  const page = html
     .replace('<link rel="stylesheet" href="/site.css">', () => `<style>${css}</style>`)
     .replace('<script src="/site.js" defer></script>', '');
   const frame = (width, label) => `<iframe sandbox title="${variant} on ${label}" width="${width}" height="790" srcdoc="${escapeAttribute(page)}"></iframe>`;
-  return `<section><h2>${variant}${variant === publishedCover ? ' · current choice' : ''}</h2>
-    <p>${coverDesigns[variant]}</p><div class="frames">${frame(1120, 'desktop')}${frame(390, 'phone')}</div></section>`;
-});
+  return `<section><h3>${variant}${selected ? ' · current choice' : ''}</h3>
+    <p>${description}</p><div class="frames">${frame(1120, 'desktop')}${frame(390, 'phone')}</div></section>`;
+}
+const covers = reviewOrder.map(variant => comparison(variant, coverDesigns[variant], home(chapters, {}, variant), variant === publishedCover));
+const openings = Object.entries(chapterOpenings).map(([variant, description]) =>
+  comparison(variant, description, reader(sample, null, null, {}, variant), variant === selectChapterOpening(sample)));
 
 process.stdout.write(`<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Shattered Dao Heart cover review</title>
+<title>Shattered Dao Heart design review</title>
 <style>body{font:1rem system-ui,sans-serif;background:#f1ede5;color:#222c24;margin:2rem}section{margin-block:2.5rem}.frames{display:flex;gap:1rem;overflow:auto}iframe{flex:none;border:1px solid #aaa18d;background:white}</style>
-</head><body><h1>Shattered Dao Heart cover review</h1><p>Desktop and phone previews with the same synthetic chapter.</p>
-${alternatives.join('\n')}</body></html>\n`);
+</head><body><h1>Shattered Dao Heart design review</h1><p>Desktop and phone previews with synthetic text.</p>
+<h2>Covers</h2>${covers.join('\n')}
+<h2>Chapter openings</h2>${openings.join('\n')}</body></html>\n`);
