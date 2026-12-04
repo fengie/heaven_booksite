@@ -3,7 +3,7 @@ import { execFile } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { once } from 'node:events';
 import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
-import { createServer as createHttpServer, request as httpRequest } from 'node:http';
+import { request as httpRequest } from 'node:http';
 import { createServer as createHttpsServer, request as httpsRequest } from 'node:https';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -11,12 +11,19 @@ import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { createBooksite } from '../server.mjs';
 
-const revision = process.argv[2];
+const [revision, mode, ...rest] = process.argv.slice(2);
 assert.match(revision ?? '', /^[a-f0-9]{40}$/);
+assert.ok((mode === undefined || mode === '--image') && rest.length === 0,
+  'Usage: node scripts/smoke-https.mjs REVISION [--image]');
 const exec = promisify(execFile);
+const docker = async (args, env = process.env) =>
+  (await exec('docker', args, { env, windowsHide: true, timeout: 30000 })).stdout.trim();
 const directory = await mkdtemp(join(tmpdir(), 'booksite-https-smoke-'));
-const backend = createHttpServer();
+let backend;
 let proxy;
+let upstreamPort;
+let volume;
+let container;
 try {
   const keyPath = join(directory, 'key.pem');
   const certPath = join(directory, 'cert.pem');
@@ -26,10 +33,9 @@ try {
     '-keyout', keyPath, '-out', certPath
   ], { timeout: 10000, windowsHide: true });
   const [key, cert] = await Promise.all([readFile(keyPath), readFile(certPath)]);
-  await once(backend.listen(0, '127.0.0.1'), 'listening');
   proxy = createHttpsServer({ key, cert }, (request, response) => {
     const upstream = httpRequest({
-      hostname: '127.0.0.1', port: backend.address().port, method: request.method,
+      hostname: '127.0.0.1', port: upstreamPort, method: request.method,
       path: request.url, headers: request.headers
     }, result => {
       response.writeHead(result.statusCode, result.headers);
@@ -43,10 +49,26 @@ try {
   const ownerToken = randomBytes(24).toString('base64url');
   const slug = 'https-smoke-draft';
   const publicSlug = 'https-smoke-public';
-  const chapters = join(directory, 'chapters');
-  await mkdir(chapters, { mode: 0o700 });
-  const site = createBooksite({ directory: chapters, origin, ownerToken, sourceSha: revision });
-  backend.on('request', site.listeners('request')[0]);
+  if (mode === '--image') {
+    volume = await docker(['volume', 'create']);
+    container = await docker(['run', '--detach', '--init', '--read-only', '--user', '0:0',
+      '--volume', `${volume}:/data:nocopy`, '--publish', '127.0.0.1::4173',
+      '--env', 'BOOKSITE_ORIGIN', '--env', 'BOOKSITE_OWNER_TOKEN', `heaven-booksite:sha-${revision}`], {
+      ...process.env, BOOKSITE_ORIGIN: origin, BOOKSITE_OWNER_TOKEN: ownerToken
+    });
+    const address = await docker(['port', container, '4173/tcp']);
+    assert.match(address, /^127\.0\.0\.1:[0-9]+$/);
+    upstreamPort = Number(address.split(':')[1]);
+    await exec('curl', ['--fail', '--silent', '--show-error', '--retry', '10', '--retry-delay', '1',
+      '--retry-max-time', '15', '--retry-all-errors', '--max-time', '2', `http://${address}/healthz`],
+    { timeout: 20000, windowsHide: true });
+  } else {
+    const chapters = join(directory, 'chapters');
+    await mkdir(chapters, { mode: 0o700 });
+    backend = createBooksite({ directory: chapters, origin, ownerToken, sourceSha: revision });
+    await once(backend.listen(0, '127.0.0.1'), 'listening');
+    upstreamPort = backend.address().port;
+  }
   const save = (formOrigin, chapter, intent) => new Promise((resolve, reject) => {
     const body = new URLSearchParams({
       slug: chapter, number: '1', title: 'Synthetic HTTPS chapter', body: 'Synthetic verification.',
@@ -66,6 +88,7 @@ try {
     request.end(body);
   });
   assert.equal(await save('https://wrong-origin.example.test', slug, 'draft'), 403);
+  assert.equal(await save(origin, slug, 'preview'), 200);
   assert.equal(await save(origin, slug, 'draft'), 303);
   assert.equal(await save(origin, publicSlug, 'publish'), 303);
 
@@ -81,10 +104,15 @@ try {
     origin, repository: 'fengie/heaven_booksite', revision,
     health: 'ok', anonymousStudio: 'denied', publicChapter: 'reachable', privateDraft: 'verified'
   });
-  console.log('Booksite HTTPS deployment check passed through a loopback reverse proxy.');
+  console.log(`Booksite HTTPS deployment check passed for the ${mode === '--image' ? 'reloaded image' : 'source server'}.`);
 } finally {
   for (const server of [proxy, backend]) {
     if (server?.listening) await new Promise(resolve => server.close(resolve));
   }
-  await rm(directory, { recursive: true, force: true, maxRetries: 3 });
+  try {
+    if (container) await docker(['rm', '--force', container]);
+    if (volume) await docker(['volume', 'rm', volume]);
+  } finally {
+    await rm(directory, { recursive: true, force: true, maxRetries: 3 });
+  }
 }

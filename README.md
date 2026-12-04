@@ -73,7 +73,7 @@ bash scripts/smoke-image.sh "heaven-booksite:sha-$BOOKSITE_SHA" "$BOOKSITE_SHA" 
 
 The rehearsal writes a synthetic published chapter and private draft with the candidate, then verifies both with the previous image on the same volume. It restores the volume backup and verifies the candidate again. Use the result as compatibility evidence alongside the actual host rollback checks.
 
-The image workflow also rehearses the deployment check through a loopback HTTPS reverse proxy. It uses a disposable certificate and chapter directory to verify the reported revision, studio origin enforcement, and owner-only preview before the image build.
+The image workflow runs the deployment check against the reloaded Docker image through a loopback HTTPS reverse proxy. A disposable certificate and chapter volume let the check verify the served revision, studio origin enforcement, and owner-only preview before the archive is attested.
 
 Production backups contain unpublished drafts. Stop the serving instance before taking a file-level backup of the whole chapter volume, and store the backup privately with your host's encryption and retention controls. Rehearse restoring your trusted backup to a fresh private volume with directory permissions `0700` and chapter file permissions `0600` for the application user (UID 1000 in the Docker image). Preserve the original volume while validating the restored reader and studio. If only an application rollout fails, roll back the image and retain the current chapter volume.
 
