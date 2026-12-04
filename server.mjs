@@ -1,5 +1,5 @@
 import { createHash, timingSafeEqual } from 'node:crypto';
-import { readFile } from 'node:fs/promises';
+import { readFile, realpath } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -21,6 +21,22 @@ const fixedHeaders = {
 const noStore = { 'Cache-Control': 'no-store' };
 const studioMessages = new Map([['draft', 'Draft saved.'], ['publish', 'Chapter published.'],
   ['unpublish', 'Chapter unpublished. The draft is still available.']]);
+
+async function requireChapterMount(directory) {
+  const root = await realpath(directory).catch(() => null);
+  const mounts = await readFile('/proc/self/mountinfo', 'utf8').catch(() => '');
+  // Linux mountinfo represents these path characters using octal escapes.
+  const mountPoint = root?.replace(/[\t\n \\]/g, character =>
+    '\\' + character.charCodeAt(0).toString(8).padStart(3, '0'));
+  const matches = mounts.split('\n').flatMap(line => {
+    const [mount, backing] = line.split(' - ');
+    const fields = mount.split(' ');
+    return backing && fields[4] === mountPoint ? [{ options: fields[5], filesystem: backing.split(' ')[0] }] : [];
+  });
+  if (!root || root === '/' || matches.length !== 1 || !matches[0].options.split(',').includes('rw') ||
+      ['tmpfs', 'ramfs', 'overlay'].includes(matches[0].filesystem))
+    throw Error('Mount writable chapter storage outside the Booksite container.');
+}
 
 function urlLink(value) {
   if (!value) return null;
@@ -150,8 +166,10 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
       if (error.code === 'ENOENT') return null;
       throw error;
     });
+  const directory = resolve(process.env.BOOKSITE_DATA_DIR || '.book-data');
+  if (sourceSha !== null) await requireChapterMount(directory);
   createBooksite({
-    directory: resolve(process.env.BOOKSITE_DATA_DIR || '.book-data'),
+    directory,
     origin, ownerToken: process.env.BOOKSITE_OWNER_TOKEN, sourceSha,
     links: { author: process.env.BOOKSITE_AUTHOR_URL || 'https://linktr.ee/YouHuiWuGui',
       patreon: process.env.BOOKSITE_PATREON_URL }

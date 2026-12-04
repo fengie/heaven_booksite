@@ -9,13 +9,25 @@ test "$(docker image inspect --format '{{ index .Config.Labels "org.opencontaine
 volume=$(docker volume create)
 container=
 cleanup() {
-  if [[ -n "$container" ]]; then docker stop "$container" >/dev/null || true; fi
+  if [[ -n "$container" ]]; then docker rm -f "$container" >/dev/null || true; fi
   docker volume rm "$volume" >/dev/null
 }
 trap cleanup EXIT
 
+expect_storage_refusal() {
+  container=$(docker run --init -d "$@" "$image")
+  test "$(timeout 10 docker wait "$container")" = 1
+  docker logs "$container" 2>&1 | grep -F 'Mount writable chapter storage outside the Booksite container.' >/dev/null
+  docker rm "$container" >/dev/null
+  container=
+}
+
+expect_storage_refusal
+expect_storage_refusal --tmpfs /data:rw,uid=1000,gid=1000,mode=0700
+expect_storage_refusal --volume "$volume:/data:ro"
+
 start() {
-  container=$(docker run --init --rm -d --volume "$volume:/data" -p 127.0.0.1::4173 "$@" "$image")
+  container=$(docker run --init --rm -d --read-only --volume "$volume:/data" -p 127.0.0.1::4173 "$@" "$image")
   address=$(docker port "$container" 4173/tcp)
   [[ "$address" =~ ^127[.]0[.]0[.]1:[0-9]+$ ]]
   url="http://$address"
