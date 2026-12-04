@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { coverDesigns, publishedCover } from './cover-design.mjs';
 import { chapterOpenings, selectChapterOpening } from './chapter-design.mjs';
 
@@ -48,10 +49,12 @@ export function index(chapters, links) {
 ${chapters.length ? `<ol class="chapter-list">${chapters.map(chapterCard).join('')}</ol>` : '<p class="empty">Chapters will appear here as they’re published.</p>'}</section>`, links);
 }
 
-function chapterProse(chapter) {
-  return chapter.body.split(/\n\s*\n/).filter(Boolean).map(block => {
+function chapterProse(chapter, trackPosition = false) {
+  const revision = trackPosition ? createHash('sha256').update(chapter.body).digest('hex').slice(0, 12) : '';
+  return chapter.body.split(/\n\s*\n/).filter(Boolean).map((block, index) => {
     if (/^(?:\*\s*){3}$/.test(block)) return '<hr>';
-    return '<p>' + safe(block).replaceAll('\n', '<br>') + '</p>';
+    const anchor = trackPosition ? ` id="passage-${revision}-${index + 1}"` : '';
+    return `<p${anchor}>${safe(block).replaceAll('\n', '<br>')}</p>`;
   }).join('');
 }
 
@@ -71,7 +74,7 @@ ${before ? `<a rel="prev" href="${chapterUrl(before)}">← Previous</a>` : '<spa
 ${after ? `<a rel="next" href="${chapterUrl(after)}">Next →</a>` : '<span></span>'}</nav>`;
   return layout(chapter.title, `<article class="reader" data-reader data-chapter="${chapter.slug}">
 ${chapterHeading(chapter, opening)}${readingControls}
-${navigation}<div class="prose">${chapterProse(chapter)}</div>${navigation}</article>`, links);
+${navigation}<div class="prose">${chapterProse(chapter, true)}</div>${navigation}</article>`, links);
 }
 
 export function draftPreview(chapter, links) {

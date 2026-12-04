@@ -4,6 +4,8 @@ The author’s chapter site. Readers can browse chapters, read with adjustable t
 
 ## Local preview
 
+Continue reading saves your position in the current published chapter on this browser. If the author revises that chapter, the link opens the new text from the beginning.
+
 Run `npm start` with Node 22 or newer. Open `http://127.0.0.1:4173`. To enable `/studio`, provide a unique random `BOOKSITE_OWNER_TOKEN` of at least 32 URL-safe characters. The username is `owner`. The preview uses a local ignored data directory by default.
 
 Run `npm test` to verify authenticated draft and publish, safe rendering, persistence, and the stale-edit guard.

@@ -55,6 +55,7 @@ h2{font-size:2rem;margin:.3em 0}
 .reading-controls button{border:1px solid var(--line);background:transparent;color:var(--ink);padding:.38rem .65rem;cursor:pointer}
 .reading-controls button[aria-pressed="true"]{border-color:var(--accent);color:var(--accent)}
 .prose{max-width:66ch;margin:3rem auto;font:1.2rem/1.88 var(--serif);overflow-wrap:anywhere}
+.prose p[id]{scroll-margin-block-start:.5rem}
 [data-size="large"] .prose{font-size:1.4rem}
 [data-size="largest"] .prose{font-size:1.6rem}
 .prose hr{inline-size:4rem;block-size:1rem;border:0;margin:2rem auto;background:radial-gradient(closest-side,var(--accent) 85%,transparent) center/.34rem .34rem no-repeat,linear-gradient(var(--line),var(--line)) left center/36% 1px no-repeat,linear-gradient(var(--line),var(--line)) right center/36% 1px no-repeat}
