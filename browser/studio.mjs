@@ -60,6 +60,13 @@ test('the owner can upload, preview, publish and withdraw a chapter from a real 
     await page.waitForURL(url => url.pathname === '/studio' && url.searchParams.get('status') === status);
   };
 
+  await page.addInitScript(() => {
+    const read = File.prototype.text;
+    File.prototype.text = function () {
+      if (this.name !== 'delayed.txt') return read.call(this);
+      return new Promise(resolve => { window.finishDelayedImport = resolve; });
+    };
+  });
   await page.goto('/studio');
   assert.equal(await page.locator('h1').evaluate(async heading => {
     const faces = await document.fonts.load('400 24px Newsreader');
@@ -85,6 +92,16 @@ test('the owner can upload, preview, publish and withdraw a chapter from a real 
   await page.getByLabel('Chapter number').fill('1');
   await page.getByLabel('Chapter URL slug').fill('sample');
   await page.getByLabel('Title').fill('Synthetic Chapter');
+  const editor = page.getByLabel('Chapter text');
+  const delayedFile = { name: 'delayed.txt', mimeType: 'text/plain', buffer: Buffer.from('First file') };
+  await editor.fill('Existing draft');
+  await page.getByLabel('Load manuscript file').setInputFiles(delayedFile);
+  await page.waitForFunction(() => typeof window.finishDelayedImport === 'function');
+  await editor.fill('Edits made during import');
+  await page.evaluate(() => window.finishDelayedImport('Late file contents'));
+  assert.equal(await editor.inputValue(), 'Edits made during import');
+  await page.getByText('The editor changed while the file was loading. Choose the file again to import it.', { exact: true }).waitFor();
+  assert.equal(await page.getByLabel('Load manuscript file').inputValue(), '');
   await page.getByLabel('Load manuscript file').setInputFiles({
     name: 'chapter.txt', mimeType: 'text/plain', buffer: Buffer.from([prose, '***', ...paragraphs].join('\n\n'))
   });
