@@ -27,8 +27,11 @@ ${studio ? '<meta name="robots" content="noindex,nofollow">' : ''}
 export const ordered = chapters => chapters.sort((a, b) => a.number - b.number || a.slug.localeCompare(b.slug));
 const chapterName = chapter => chapter.number === 0 ? 'Prologue' : `Chapter ${chapter.number}`;
 const chapterUrl = chapter => '/read/' + chapter.slug;
-const chapterCard = chapter => `<li><a href="${chapterUrl(chapter)}"><span>${chapterName(chapter)}</span><strong>${safe(chapter.title)}</strong><span aria-hidden="true">↗</span></a></li>`;
 const folioMark = chapter => `<span class="folio-mark" data-opening="${selectChapterOpening(chapter)}" aria-hidden="true"></span>`;
+const chapterCard = chapter => `<li data-chapter-number="${chapter.number}"><a href="${chapterUrl(chapter)}">
+${folioMark(chapter)}
+<span class="index-entry"><span>${chapterName(chapter)}</span><strong>${safe(chapter.title)}</strong></span>
+<span aria-hidden="true">→</span></a></li>`;
 
 export function sitemap(chapters, origin) {
   const paths = ['/', '/chapters', ...chapters.map(chapterUrl)];
@@ -46,7 +49,9 @@ export function home(chapters, links, cover = publishedCover) {
 <div class="actions"><a class="button primary" href="${first ? chapterUrl(first) : '/chapters'}">${first ? 'Start reading' : 'Browse chapters'} <span aria-hidden="true">→</span></a>
 ${first ? `<a class="button quiet" data-resume="${safe(chapters.map(chapter => chapter.slug).join(' '))}" hidden>Continue reading</a>` : ''}
 ${latest && latest !== first ? `<a class="button quiet" href="${chapterUrl(latest)}">Latest chapter</a>` : ''}</div>
-</div><figure class="art"><div class="paper" aria-hidden="true"></div><figcaption>Space for the author’s cover illustration</figcaption></figure>
+</div><figure class="art">
+<div class="paper" aria-hidden="true"><div class="art-well"></div><span class="cover-seal" lang="zh">心</span></div>
+<figcaption>Space for the author’s cover illustration</figcaption></figure>
 </section><section class="catalog recent"><div class="section-head"><h2>Chapters</h2><a href="/chapters">Chapter index →</a></div>
 ${chapters.length ? `<ol class="chapter-list">${chapters.slice(-3).reverse().map(chapterCard).join('')}</ol>` : '<p class="empty">Chapters will appear here as they’re published.</p>'}</section>`, links);
 }
@@ -59,10 +64,7 @@ ${chapters.length ? `<a class="chapter-turn index-resume" data-index-resume hidd
 <div class="index-search" data-index-search hidden>
 <label for="chapter-search">Find a chapter</label><input type="search" id="chapter-search" placeholder="Title or chapter number" autocomplete="off">
 </div><p class="index-status" role="status" data-index-status></p>
-<ol class="chapter-list" data-chapter-index>${chapters.map(chapter => `<li data-chapter-number="${chapter.number}"><a href="${chapterUrl(chapter)}">
-${folioMark(chapter)}
-<span class="index-entry"><span>${chapterName(chapter)}</span><strong>${safe(chapter.title)}</strong></span>
-<span aria-hidden="true">→</span></a></li>`).join('')}</ol>` : '<p class="empty">Chapters will appear here as they’re published.</p>'}</section>`, links);
+<ol class="chapter-list" data-chapter-index>${chapters.map(chapterCard).join('')}</ol>` : '<p class="empty">Chapters will appear here as they’re published.</p>'}</section>`, links);
 }
 
 function chapterProse(chapter, trackPosition = false) {

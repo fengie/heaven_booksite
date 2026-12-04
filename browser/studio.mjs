@@ -329,15 +329,27 @@ test('authored cover and chapter layouts stay distinct and usable on narrow scre
         const copy = hero.querySelector('.hero-text').getBoundingClientRect();
         const art = hero.querySelector('.art').getBoundingClientRect();
         const paper = hero.querySelector('.paper').getBoundingClientRect();
+        const well = hero.querySelector('.art-well').getBoundingClientRect();
+        const seal = hero.querySelector('.cover-seal').getBoundingClientRect();
         const start = hero.querySelector('.primary').getBoundingClientRect();
         return {
           fits: document.documentElement.scrollWidth <= innerWidth && start.right <= copy.right + 1 &&
             start.bottom <= innerHeight && copy.height > 0 && paper.height > 0 && paper.right <= art.right + 1,
+          artworkRoom: well.width > paper.width / 2 && well.height > paper.height / 2,
+          sealFits: seal.width > 0 && seal.left >= well.left - 1 && seal.right <= well.right + 1 &&
+            seal.top >= well.top - 1 && seal.bottom <= well.bottom + 1,
+          sealEdge: seal.top <= well.top + 1 ? 'upper left' :
+            Math.abs((seal.left + seal.right) / 2 - (well.left + well.right) / 2) <= 1 ? 'lower center' : 'lower right',
           arrangement: art.top >= copy.bottom ? 'below' : art.left >= copy.right ? 'right' : 'left',
           landscape: paper.width > paper.height
         };
       });
       assert.ok(layout.fits, `${cover} must fit and show its start link on ${width}`);
+      assert.ok(layout.artworkRoom && layout.sealFits, `${cover} must reserve space for artwork on ${width}`);
+      assert.equal(layout.sealEdge, { folio: 'lower right', scroll: 'lower center', colophon: 'upper left' }[cover]);
+      const recent = frame.locator('.recent a[href="/read/preview"]');
+      assert.match(await recent.innerText(), /Synthetic chapter for layout review/);
+      assert.equal(await recent.locator('.folio-mark').getAttribute('data-opening'), 'inscription');
       assert.equal(layout.arrangement, {
         folio: width === 'phone' ? 'below' : 'right',
         scroll: 'below',
