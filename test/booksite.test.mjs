@@ -43,6 +43,20 @@ test('drafts are private, explicit publication persists, and stale edits cannot 
   assert.equal((await fetch(url + '/studio')).status, 401);
   const studio = await fetch(url + '/studio', { headers: { authorization } });
   assert.equal(studio.headers.get('referrer-policy'), 'same-origin');
+  assert.equal((await post({ intent: 'preview' }, 'https://example.invalid')).status, 403);
+  const anonymousPreview = await fetch(url + '/studio', { method: 'POST', headers: { origin },
+    body: new URLSearchParams({ ...chapter, intent: 'preview' }) });
+  assert.equal(anonymousPreview.status, 401);
+  const unsaved = await post({ intent: 'preview', opening: 'register' });
+  assert.equal(unsaved.status, 200);
+  assert.equal(unsaved.headers.get('cache-control'), 'no-store');
+  const unsavedPage = await unsaved.text();
+  assert.match(unsavedPage, /noindex,nofollow/);
+  assert.match(unsavedPage, /data-opening="register"/);
+  assert.match(unsavedPage, /&lt;script&gt;draft text&lt;\/script&gt;/);
+  assert.doesNotMatch(unsavedPage, /data-reader|<script>/);
+  assert.equal((await fetch(url + '/studio?chapter=prologue', { headers: { authorization } })).status, 404);
+  assert.equal((await fetch(url + '/read/prologue')).status, 404);
   assert.equal((await post({ intent: 'publish' }, 'https://example.invalid')).status, 403);
   assert.equal((await post({ intent: 'publish' }, 'null')).status, 403);
   assert.equal((await post({ intent: 'draft', opening: 'constructor' })).status, 400);
@@ -100,6 +114,11 @@ test('drafts are private, explicit publication persists, and stale edits cannot 
   assert.match(savedEditor, /Published · unpublished changes/);
   assert.match(savedEditor, /href="\/read\/prologue">View published chapter/);
   const savedRevision = /name="revision" value="([^"]+)"/.exec(savedEditor)[1];
+  const unsavedEdit = await post({ revision: currentRevision, intent: 'preview', body: 'UNSAVED PREVIEW' });
+  assert.equal(unsavedEdit.status, 200);
+  assert.match(await unsavedEdit.text(), /UNSAVED PREVIEW/);
+  assert.match(await (await fetch(previewUrl, { headers: { authorization } })).text(), /UNPUBLISHED EDIT/);
+  assert.doesNotMatch(await (await fetch(url + '/read/prologue')).text(), /UNSAVED PREVIEW/);
   const unpublish = (revision, sentOrigin = origin) => fetch(url + '/studio', {
     method: 'POST', redirect: 'manual', headers: { authorization, origin: sentOrigin },
     body: new URLSearchParams({ slug: 'prologue', revision, intent: 'unpublish' })

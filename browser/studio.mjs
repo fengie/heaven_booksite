@@ -89,6 +89,26 @@ test('the owner can upload, preview, publish and withdraw a chapter from a real 
     name: 'chapter.txt', mimeType: 'text/plain', buffer: Buffer.from([prose, '***', ...paragraphs].join('\n\n'))
   });
   await page.getByRole('status').filter({ hasText: 'File loaded' }).waitFor();
+  await page.getByLabel('Chapter opening').selectOption('inscription');
+  await page.setViewportSize({ width: 320, height: 720 });
+  const [unsavedPreview] = await Promise.all([
+    authorContext.waitForEvent('page'), page.getByRole('button', { name: 'Preview unsaved chapter' }).click()
+  ]);
+  await unsavedPreview.getByRole('heading', { name: 'Synthetic Chapter' }).waitFor();
+  assert.equal(await unsavedPreview.locator('.chapter-opening').getAttribute('data-opening'), 'inscription');
+  assert.equal(await divider(unsavedPreview).count(), 1);
+  for (const width of [320, 1200]) {
+    await unsavedPreview.setViewportSize({ width, height: 720 });
+    assert.ok(await unsavedPreview.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  }
+  assert.equal(await unsavedPreview.evaluate(() => localStorage.getItem('sdh-reading-position')), null);
+  assert.equal(await unsavedPreview.evaluate(() => window.opener === null), true);
+  assert.equal((await authorContext.request.get(studio)).status(), 404);
+  assert.equal((await fetch(origin + chapter)).status, 404);
+  await unsavedPreview.close();
+  assert.equal(await page.getByLabel('Chapter text').inputValue(), [prose, '***', ...paragraphs].join('\n\n'));
+  await page.getByLabel('Chapter opening').selectOption('');
+  await page.setViewportSize({ width: 1200, height: 900 });
   await submit('Save draft', 'draft');
   assert.equal(await publicationState.textContent(), 'Private draft');
   assert.equal(await publishedLink.count(), 0);

@@ -65,7 +65,8 @@ async function readForm(request) {
   const slug = form.get('slug');
   const intent = form.get('intent');
   const revision = form.get('revision');
-  if (!validSlug(slug) || !studioMessages.has(intent) || (revision && !/^[a-f0-9-]{36}$/.test(revision))) return null;
+  if (!validSlug(slug) || (intent !== 'preview' && !studioMessages.has(intent)) ||
+      (revision && !/^[a-f0-9-]{36}$/.test(revision))) return null;
   if (intent === 'unpublish') return revision ? { slug, chapter: null, intent, revision } : null;
   for (const key of ['number', 'title', 'body']) {
     if (form.getAll(key).length !== 1) return null;
@@ -143,6 +144,7 @@ export function createBooksite({ directory, origin, ownerToken, allowLoopbackPre
             return failure(403, 'Request refused', 'Open the chapter editor from the main site before submitting.');
           const input = await readForm(request);
           if (!input) return failure(400, 'Check the chapter fields', 'Use a unique chapter slug, a title, and a text file within the upload limit.');
+          if (input.intent === 'preview') return send(200, draftPreview(input.chapter, navigation, { unsaved: true }), noStore);
           const saved = await library.save(input.slug, input.chapter, input.intent, input.revision);
           if (!saved) return send(409, studioConflict(input.slug, input.chapter, navigation), noStore);
           return send(303, '', { ...noStore, Location: '/studio?chapter=' + input.slug + '&status=' + input.intent });
