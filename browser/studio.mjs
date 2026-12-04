@@ -83,11 +83,23 @@ test('the owner can upload, preview, publish and withdraw a chapter from a real 
   assert.equal(await page.locator('html').getAttribute('data-theme'), 'ink');
   assert.equal(await page.locator('[data-reader]').getAttribute('data-size'), 'large');
   assert.equal(await page.evaluate(() => localStorage.getItem('sdh-last-chapter')), 'sample');
+  await page.goto('/studio');
+  await page.getByLabel('Chapter number').fill('2');
+  await page.getByLabel('Chapter URL slug').fill('second');
+  await page.getByLabel('Title').fill('Another published chapter');
+  await page.getByLabel('Chapter text').fill('Another synthetic chapter.');
+  await submit('Publish chapter', 'publish');
+  await page.goto('/');
+  const resume = page.getByRole('link', { name: 'Continue reading' });
+  assert.equal(await resume.getAttribute('href'), chapter);
   await page.goto(studio);
   await page.getByText('Take the chapter offline', { exact: true }).click();
   await submit('Unpublish chapter', 'unpublish');
   assert.equal((await fetch(origin + chapter)).status, 404);
   assert.match(await page.getByLabel('Chapter text').inputValue(), /^Synthetic text/);
+  await page.goto('/');
+  assert.equal(await page.getByRole('link', { name: /Start reading/ }).getAttribute('href'), '/read/second');
+  assert.equal(await resume.count(), 0);
 });
 
 test('authored openings have distinct layouts and fit narrow screens', { timeout: 15000 }, async t => {

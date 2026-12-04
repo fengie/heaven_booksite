@@ -36,7 +36,7 @@ export function home(chapters, links, cover = publishedCover) {
 <div class="hero-text"><p class="edition">A cultivation novel</p><h1>Shattered<br>Dao Heart</h1>
 <p class="byline">By ${author} <span lang="zh">有悔无归</span></p>
 <div class="actions"><a class="button primary" href="${first ? chapterUrl(first) : '/chapters'}">${first ? 'Start reading' : 'Browse chapters'} <span aria-hidden="true">→</span></a>
-${first ? '<a class="button quiet" data-resume hidden>Continue reading</a>' : ''}
+${first ? `<a class="button quiet" data-resume="${safe(chapters.map(chapter => chapter.slug).join(' '))}" hidden>Continue reading</a>` : ''}
 ${latest && latest !== first ? `<a class="button quiet" href="${chapterUrl(latest)}">Latest chapter</a>` : ''}</div>
 </div><figure class="art"><div class="paper" aria-hidden="true"></div><figcaption>Space for the author’s cover illustration</figcaption></figure>
 </section><section class="catalog recent"><div class="section-head"><h2>Chapters</h2><a href="/chapters">Chapter index →</a></div>

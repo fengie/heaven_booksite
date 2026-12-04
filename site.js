@@ -29,7 +29,7 @@ const prefs = {
 };
 const resume = document.querySelector('[data-resume]');
 const lastChapter = prefs.get('sdh-last-chapter');
-if (resume && /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(lastChapter || '') && lastChapter.length <= 96) {
+if (resume && resume.dataset.resume.split(' ').includes(lastChapter)) {
   resume.href = '/read/' + lastChapter;
   resume.hidden = false;
 }
