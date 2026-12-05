@@ -7,6 +7,8 @@ export const postId = /^[0-9]{13}-[a-f0-9]{16}$/;
 export const maxImageBytes = 5 * 1024 * 1024;
 const pageSize = 24;
 const postWrites = new Map();
+const profileSummaries = new Map();
+const maxProfileSummaries = 128;
 
 export async function imageForPost(file) {
   if (!(file instanceof File) || file.size > maxImageBytes || !file.size) return null;
@@ -57,6 +59,34 @@ export function createProfile(directory, handle) {
     }
   }
   const get = id => postId.test(id) ? read(join(posts, id + '.json')) : null;
+  async function readSummary(id) {
+    const path = join(posts, id + '.json');
+    let handle;
+    try { handle = await open(path, 'r'); }
+    catch (error) {
+      if (error.code === 'ENOENT') return null;
+      throw error;
+    }
+    try {
+      // The identity and payload must come from the same open file across atomic edits.
+      const { dev, ino, size, mtimeNs, ctimeNs } = await handle.stat({ bigint: true });
+      const identity = `${dev}:${ino}:${size}:${mtimeNs}:${ctimeNs}`;
+      let entry = profileSummaries.get(path);
+      if (entry?.identity !== identity) {
+        const post = JSON.parse(await handle.readFile('utf8'));
+        if (!post) return null;
+        const { media, ...details } = post;
+        entry = { identity, details, media: media ? { width: media.width, height: media.height } : null };
+      }
+      // Keep recently viewed profiles bounded even when many members post photos.
+      profileSummaries.delete(path);
+      profileSummaries.set(path, entry);
+      if (profileSummaries.size > maxProfileSummaries) profileSummaries.delete(profileSummaries.keys().next().value);
+      return { ...entry.details, media: entry.media ? { ...entry.media } : null };
+    } finally {
+      await handle.close();
+    }
+  }
   function mutatePost(id, change) {
     if (!postId.test(id)) return 'missing';
     const path = join(posts, id + '.json');
@@ -87,10 +117,9 @@ export function createProfile(directory, handle) {
         .filter(id => postId.test(id) && (!before || id < before)).sort().reverse();
       const items = [];
       for (const id of ids) {
-        const post = await get(id);
+        const post = await readSummary(id);
         if (!post || (!includeWithdrawn && !post.published) || (photosOnly && !post.media)) continue;
-        const { media, ...details } = post;
-        items.push({ ...details, media: media ? { width: media.width, height: media.height } : null });
+        items.push(post);
         if (items.length > pageSize) break;
       }
       return { items: items.slice(0, pageSize), next: items.length > pageSize ? items[pageSize - 1].id : null };
