@@ -107,6 +107,8 @@ export function createProfile(directory, handle) {
   return {
     bio: async () => (await read(join(root, 'bio.json')))?.body ?? '',
     saveBio: body => save(root, 'bio.json', { body }),
+    frontCover: async () => (await read(join(root, 'front-cover.json')))?.id ?? null,
+    saveFrontCover: id => save(root, 'front-cover.json', { id }),
     get,
     summary: id => postId.test(id) ? readSummary(id) : null,
     async list({ before, includeWithdrawn = false, photosOnly = false } = {}) {

@@ -51,6 +51,7 @@ export function home(chapters, links, cover = publishedCover) {
   if (!Object.hasOwn(coverDesigns, cover)) throw new TypeError('Unknown Booksite cover composition.');
   const first = chapters[0];
   const latest = chapters.at(-1);
+  const artwork = links.coverArtwork;
   return layout('Home', `<section class="hero" data-cover="${cover}">
 <div class="hero-text"><p class="edition">A cultivation novel</p><h1>Shattered<br>Dao Heart</h1>
 <p class="byline">By ${author} <span lang="zh">有悔无归</span></p>
@@ -58,8 +59,8 @@ export function home(chapters, links, cover = publishedCover) {
 ${first ? `<a class="button quiet" data-resume="${safe(chapters.map(chapter => chapter.slug).join(' '))}" hidden>Continue reading</a>` : ''}
 ${latest && latest !== first ? `<a class="button quiet" href="${chapterUrl(latest)}">Latest chapter</a>` : ''}</div>
 </div><figure class="art">
-<div class="paper" aria-hidden="true"><div class="art-well"></div><span class="cover-seal" lang="zh">心</span></div>
-<figcaption>Space for the author’s cover illustration</figcaption></figure>
+<div class="paper"${artwork ? '' : ' aria-hidden="true"'}><div class="art-well">${artwork ? postImage(artwork, '/profile') : ''}</div><span class="cover-seal" lang="zh" aria-hidden="true">心</span></div>
+${artwork ? '' : '<figcaption>Space for the author’s cover illustration</figcaption>'}</figure>
 </section><section class="catalog recent"><div class="section-head"><h2>Chapters</h2><a href="/chapters">Chapter index →</a></div>
 ${chapters.length ? `<ol class="chapter-list">${chapters.slice(-3).reverse().map(chapter => chapterCard(chapter)).join('')}</ol>` : '<p class="empty">Chapters will appear here as they’re published.</p>'}</section>`, links);
 }
@@ -115,10 +116,7 @@ ${submitted ? '<p>This novel has a newer saved version. Copy your changes before
 <input type="hidden" name="revision" value="${safe(novel.revision ?? '')}">
 <label>Novel title<input name="title" required maxlength="160" value="${safe(details.title)}"${submitted ? ' readonly' : ''}></label>
 <label>Synopsis<textarea name="synopsis" rows="5" maxlength="1500"${submitted ? ' readonly' : ''}>${safe(details.synopsis)}</textarea></label>
-${!submitted && (photos.length || novel.coverPostId) ? `<label>Cover artwork (optional)<select name="coverPostId">
-<option value="">No cover artwork</option>${photos.map(post =>
-    `<option value="${safe(post.id)}"${post.id === novel.coverPostId ? ' selected' : ''}>${safe(post.alt)}</option>`).join('')}
-</select></label>` : ''}
+${!submitted && (photos.length || novel.coverPostId) ? coverSelect(photos, novel.coverPostId) : ''}
 ${submitted ? `<a href="${settings}">Open latest saved details</a>` : '<button class="button primary" type="submit">Save novel details</button>'}
 </form></section>`, links, true);
 }
@@ -127,6 +125,10 @@ const postUrl = (post, base) => base + '/posts/' + post.id;
 const postDate = post => `<time datetime="${safe(post.created)}">${safe(post.created.slice(0, 10))}</time>`;
 const postImage = (post, base) => post.media ? `<img src="${postUrl(post, base)}/image.webp" alt="${safe(post.alt)}"
  width="${post.media.width}" height="${post.media.height}" loading="lazy" decoding="async">` : '';
+const coverSelect = (photos, selectedId) => `<label>Cover artwork (optional)<select name="coverPostId">
+<option value="">No cover artwork</option>${photos.map(post =>
+    `<option value="${safe(post.id)}"${post.id === selectedId ? ' selected' : ''}>${safe(post.alt)}</option>`).join('')}
+</select></label>`;
 
 export function profilePage(bio, posts, links, person, novels = [], photosOnly = false) {
   const name = person?.name ?? author;
@@ -216,7 +218,7 @@ const postWorkSelect = (works, selected) => works.length
 ${works.map(work => `<option value="${safe(work.path)}"${work.path === selected ? ' selected' : ''}>${safe(work.title)}</option>`).join('')}</select></label>`
   : '';
 
-export function profileStudio(bio, posts, links, message, person, works = []) {
+export function profileStudio(bio, posts, links, message, person, works = [], frontCover) {
   const base = person ? memberUrl(person.handle) : '/profile';
   const editor = person ? '/account/profile' : '/studio/profile';
   return layout('Profile studio', `<section class="studio profile"><a href="${person ? '/account' : '/studio'}">← ${person ? 'Account' : 'Author studio'}</a><h1>Profile studio</h1>
@@ -224,6 +226,9 @@ ${message ? `<p role="status">${safe(message)}</p>` : ''}
 <form method="post" action="${editor}/bio"><h2>Bio</h2>
 <label>Public bio<textarea name="body" rows="4" maxlength="600">${safe(bio)}</textarea></label>
 <button class="button" type="submit">Save bio</button></form>
+${frontCover && (frontCover.photos.length || frontCover.selectedId) ? `<form method="post" action="/studio/profile/cover">
+<h2>Shattered Dao Heart cover</h2>${coverSelect(frontCover.photos, frontCover.selectedId)}
+<button class="button" type="submit">Save front-page cover</button></form>` : ''}
 <form method="post" action="${editor}/posts" enctype="multipart/form-data"><h2>New post</h2>
 <label>Caption<textarea name="body" rows="5" maxlength="2000"></textarea></label>
 <label>Photo or artwork<input type="file" name="image" accept="image/jpeg,image/png,image/webp"></label>
