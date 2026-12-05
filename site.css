@@ -74,6 +74,10 @@ h2{font-size:2rem;margin:.3em 0}
 .synopsis{max-width:58ch;color:var(--muted);white-space:pre-line;overflow-wrap:anywhere}
 .profile{max-width:64rem}
 .post-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,14rem),1fr));gap:1.1rem;list-style:none;padding:0}
+.profile-views{display:flex;flex-wrap:wrap;gap:1.2rem;margin-block:2rem 1rem;border-block-end:1px solid var(--line)}
+.profile-views a{padding-block:.35rem;border-block-end:2px solid transparent}
+.profile-views a[aria-current="page"]{border-color:currentColor;font-weight:700}
+.photo-grid{grid-template-columns:repeat(auto-fill,minmax(min(100%,8rem),1fr));gap:.85rem}
 .post-grid li{min-width:0;border-block-start:1px solid var(--line);padding-block:.65rem;overflow-wrap:anywhere}
 .post-grid a{display:grid;gap:.5rem}
 .post-grid time,.profile time{font-size:.85rem;color:var(--muted)}

@@ -365,9 +365,10 @@ export function createBooksite({ directory, origin, ownerToken, allowLoopbackPre
         if (!id) {
           if (!reading) return allowRead();
           const before = url.searchParams.get('before');
-          const posts = await active.list({ before: postId.test(before) ? before : null });
+          const photosOnly = url.searchParams.get('view') === 'photos';
+          const posts = await active.list({ before: postId.test(before) ? before : null, photosOnly });
           return send(200, profilePage(await active.bio(), posts, navigation, person,
-            await publishedNovels(person?.handle ?? 'owner')), noStore);
+            await publishedNovels(person?.handle ?? 'owner'), photosOnly), noStore);
         }
         const post = await active.get(id);
         if (!post?.published || (image && !post.media))

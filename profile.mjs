@@ -60,7 +60,7 @@ export function createProfile(directory, handle) {
     bio: async () => (await read(join(root, 'bio.json')))?.body ?? '',
     saveBio: body => save(root, 'bio.json', { body }),
     get,
-    async list({ before, includeWithdrawn = false } = {}) {
+    async list({ before, includeWithdrawn = false, photosOnly = false } = {}) {
       const files = await readdir(posts).catch(error => {
         if (error.code === 'ENOENT') return [];
         throw error;
@@ -70,7 +70,7 @@ export function createProfile(directory, handle) {
       const items = [];
       for (const id of ids) {
         const post = await get(id);
-        if (!post || (!includeWithdrawn && !post.published)) continue;
+        if (!post || (!includeWithdrawn && !post.published) || (photosOnly && !post.media)) continue;
         const { media, ...details } = post;
         items.push({ ...details, media: media ? { width: media.width, height: media.height } : null });
         if (items.length > pageSize) break;

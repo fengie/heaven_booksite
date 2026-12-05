@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import sharp from 'sharp';
+import { createProfile } from '../profile.mjs';
 import { createBooksite } from '../server.mjs';
 
 test('the owner publishes and withdraws a profile photo with public metadata removed', async t => {
@@ -47,6 +48,9 @@ test('the owner publishes and withdraws a profile photo with public metadata rem
   const profile = await (await fetch(url + '/profile')).text();
   assert.match(profile, /A &lt;synthetic&gt; profile/);
   const path = profile.match(/href="(\/profile\/posts\/[^"]+)"/)[1];
+  const gallery = await (await fetch(url + '/profile?view=photos')).text();
+  assert.match(gallery, /href="\/profile\?view=photos" aria-current="page"/);
+  assert.ok(gallery.includes(path));
   const rendered = await (await fetch(url + path)).text();
   assert.match(rendered, /Gallery &lt;caption&gt;/);
   assert.match(rendered, /alt="A synthetic tile"/);
@@ -63,4 +67,29 @@ test('the owner publishes and withdraws a profile photo with public metadata rem
   textOnly.set('body', 'A text-only post.');
   assert.equal((await post('posts', textOnly)).status, 303);
   assert.match(await (await fetch(url + '/profile')).text(), /A text-only post/);
+  const filtered = await (await fetch(url + '/profile?view=photos')).text();
+  assert.match(filtered, /No photos published yet/);
+  assert.doesNotMatch(filtered, /A text-only post|Gallery &lt;caption&gt;/);
+});
+
+test('photo pagination filters withdrawn and text posts before choosing a cursor', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'booksite-gallery-'));
+  t.after(() => rm(directory, { recursive: true, force: true, maxRetries: 3 }));
+  const store = createProfile(directory, 'synthetic-member');
+  const media = { bytes: 'synthetic', width: 6, height: 4 };
+  for (let index = 0; index < 25; index++) {
+    await store.publish(`Photo ${index}`, 'A test tile', media);
+  }
+  const withdrawn = await store.publish('Withdrawn photo', 'A test tile', media);
+  assert.equal(await store.withdraw(withdrawn), true);
+  await store.publish('Text only', '', null);
+  const first = await store.list({ photosOnly: true });
+  assert.equal(first.items.length, 24);
+  assert.equal(first.next, first.items.at(-1).id);
+  const last = await store.list({ photosOnly: true, before: first.next });
+  assert.equal(last.items.length, 1);
+  assert.equal(last.next, null);
+  const posts = [...first.items, ...last.items];
+  assert.equal(new Set(posts.map(post => post.id)).size, 25);
+  assert.ok(posts.every(post => /^Photo \d+$/.test(post.body) && post.media.bytes === undefined));
 });
