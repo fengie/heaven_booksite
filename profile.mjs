@@ -6,6 +6,7 @@ import sharp from 'sharp';
 export const postId = /^[0-9]{13}-[a-f0-9]{16}$/;
 export const maxImageBytes = 5 * 1024 * 1024;
 const pageSize = 24;
+const postWrites = new Map();
 
 export async function imageForPost(file) {
   if (!(file instanceof File) || file.size > maxImageBytes || !file.size) return null;
@@ -56,6 +57,23 @@ export function createProfile(directory, handle) {
     }
   }
   const get = id => postId.test(id) ? read(join(posts, id + '.json')) : null;
+  function mutatePost(id, change) {
+    if (!postId.test(id)) return 'missing';
+    const path = join(posts, id + '.json');
+    const previous = postWrites.get(path) ?? Promise.resolve();
+    const operation = previous.catch(() => {}).then(async () => {
+      const post = await get(id);
+      if (!post?.published) return 'missing';
+      const update = change(post);
+      if (typeof update === 'string') return update;
+      await save(posts, id + '.json', update);
+      return 'saved';
+    });
+    postWrites.set(path, operation);
+    return operation.finally(() => {
+      if (postWrites.get(path) === operation) postWrites.delete(path);
+    });
+  }
   return {
     bio: async () => (await read(join(root, 'bio.json')))?.body ?? '',
     saveBio: body => save(root, 'bio.json', { body }),
@@ -83,11 +101,15 @@ export function createProfile(directory, handle) {
       await save(posts, id + '.json', { id, body, alt, media, created: now.toISOString(), published: true });
       return id;
     },
+    edit(id, { body, alt, revision }) {
+      return mutatePost(id, post => {
+        if ((post.revision ?? '') !== revision) return 'conflict';
+        if (post.media ? !alt : !body) return 'invalid';
+        return { ...post, body, alt: post.media ? alt : '', revision: randomUUID() };
+      });
+    },
     async withdraw(id) {
-      const post = await get(id);
-      if (!post?.published) return false;
-      await save(posts, id + '.json', { ...post, published: false });
-      return true;
+      return await mutatePost(id, post => ({ ...post, published: false })) === 'saved';
     }
   };
 }
