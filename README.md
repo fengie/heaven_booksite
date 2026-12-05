@@ -24,7 +24,7 @@ Open **Profile studio** to update the public bio or publish a caption or image. 
 
 Use **Invite a reader** in the studio to create an account. Send the displayed handle and access key privately. Signed-in members can edit their own profiles and posts and comment on published posts and chapters. Members may remove their own comments, post authors may moderate their post discussions, and the owner may moderate any discussion. If someone loses a key, confirm their identity before using the studio’s key reset. Reset ends the previous sessions and replaces the lost key.
 
-Members can also choose **Manage novels** from their account to create a novel and publish chapters under their own name. Their public profile lists published novels, and they can moderate the discussion on their own chapters.
+Members can also choose **Manage novels** from their account to create a novel and publish chapters under their own name. Their public profile lists published novels. Creators and the site owner can close or reopen comments on individual published chapters and posts. Existing comments stay readable while a discussion is closed.
 
 ## Book design review
 
