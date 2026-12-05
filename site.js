@@ -5,27 +5,31 @@ if (fileInput) {
   fileInput.addEventListener('change', async () => {
     const file = fileInput.files[0];
     if (!file) return;
+    const rejectFile = message => {
+      if (fileInput.files[0] !== file) return;
+      fileInput.value = '';
+      status.textContent = message;
+    };
     const initialText = editor.value;
     if (file.size > 720000) {
-      status.textContent = 'Choose a smaller text file.';
+      rejectFile('Choose a smaller text file.');
       return;
     }
     try {
       const text = await file.text();
       if (fileInput.files[0] !== file) return;
       if (editor.value !== initialText) {
-        fileInput.value = '';
-        status.textContent = 'The editor changed while the file was loading. Choose the file again to import it.';
+        rejectFile('The editor changed while the file was loading. Choose the file again to import it.');
         return;
       }
       if (text.length > 180000 || text.includes('\0')) {
-        status.textContent = 'Choose a plain text or Markdown chapter under 180,000 characters.';
+        rejectFile('Choose a plain text or Markdown chapter up to 180,000 characters.');
         return;
       }
       editor.value = text;
       status.textContent = 'File loaded into the editor. Review it before saving or publishing.';
     } catch {
-      if (fileInput.files[0] === file) status.textContent = 'The file could not be opened.';
+      rejectFile('The file could not be opened.');
     }
   });
 }
