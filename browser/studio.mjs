@@ -366,7 +366,20 @@ test('the owner can upload, preview, publish and withdraw a chapter from a real 
   const secondScene = sceneIndex.getByRole('link', { name: 'Scene 2', exact: true });
   const sceneTarget = await secondScene.getAttribute('href');
   assert.equal(await secondScene.locator('.folio-mark').getAttribute('data-opening'), opening);
-  assert.ok((await secondScene.boundingBox()).height >= 44);
+  const sceneLinks = sceneIndex.getByRole('link');
+  assert.deepEqual(await sceneLinks.allTextContents(), ['Scene 1', 'Scene 2']);
+  for (const width of [320, 1100, 320]) {
+    await plainPage.setViewportSize({width,height:840});
+    const [firstRow, secondRow] = await Promise.all(
+      [0, 1].map(index => sceneLinks.nth(index).boundingBox()));
+    assert.ok(firstRow.height >= 44 && secondRow.height >= 44);
+    assert.equal(firstRow.x, secondRow.x);
+    assert.equal(firstRow.width, secondRow.width);
+    assert.ok(firstRow.y < secondRow.y);
+    assert.equal(await secondScene.locator('.folio-mark').evaluate(mark =>
+      getComputedStyle(mark).borderInlineEndWidth), '1px');
+    assert.equal(await secondScene.getAttribute('href'), sceneTarget);
+  }
   await secondScene.press('Enter');
   await plainPage.waitForURL(chapter + sceneTarget);
   assert.equal(await plainPage.locator(':target').textContent(), paragraphs[0]);
