@@ -76,9 +76,12 @@ async function readForm(request) {
   const body = form.get('body').replaceAll('\r\n', '\n').trim();
   const opening = form.get('opening');
   if (form.getAll('opening').length > 1 || (opening && !Object.hasOwn(chapterOpenings, opening))) return null;
+  const illustration = form.get('illustration');
+  if (form.getAll('illustration').length > 1 || (illustration !== null && illustration !== 'yes')) return null;
   if (!/^\d{1,5}$/.test(number) || Number(number) > 10000 ||
       !title || title.length > 160 || !body || body.length > 180000) return null;
-  return { slug, chapter: { slug, number: Number(number), title, body, ...(opening ? { opening } : {}) }, intent, revision };
+  return { slug, chapter: { slug, number: Number(number), title, body,
+    ...(opening ? { opening } : {}), ...(illustration === 'yes' ? { illustration: true } : {}) }, intent, revision };
 }
 
 export function createBooksite({ directory, origin, ownerToken, allowLoopbackPreview = false, links = {}, sourceSha = null }) {

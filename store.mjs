@@ -20,6 +20,7 @@ const recordMetadata = record => ({
     (record.draft.number !== record.published.number ||
       record.draft.title !== record.published.title ||
       record.draft.body !== record.published.body ||
+      (record.draft.illustration === true) !== (record.published.illustration === true) ||
       (record.draft.opening ?? '') !== (record.published.opening ?? '')))
 });
 
