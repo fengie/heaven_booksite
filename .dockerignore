@@ -1,7 +1,9 @@
 **
 !package.json
+!package-lock.json
 !server.mjs
 !store.mjs
+!profile.mjs
 !view.mjs
 !cover-design.mjs
 !chapter-design.mjs

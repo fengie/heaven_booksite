@@ -9,7 +9,6 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
-import { createBooksite } from '../server.mjs';
 
 const [revision, mode, ...rest] = process.argv.slice(2);
 assert.match(revision ?? '', /^[a-f0-9]{40}$/);
@@ -64,6 +63,7 @@ try {
       '--retry-max-time', '15', '--retry-all-errors', '--max-time', '2', `http://${address}/healthz`],
     { timeout: 20000, windowsHide: true });
   } else {
+    const { createBooksite } = await import('../server.mjs');
     const chapters = join(directory, 'chapters');
     await mkdir(chapters, { mode: 0o700 });
     backend = createBooksite({ directory: chapters, origin, ownerToken, sourceSha: revision });

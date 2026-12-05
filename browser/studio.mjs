@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { chromium } from 'playwright';
+import sharp from 'sharp';
 import { createBooksite } from '../server.mjs';
 
 const divider = scope => scope.locator('.prose').getByRole('separator');
@@ -541,6 +542,21 @@ test('the owner can upload, preview, publish and withdraw a chapter from a real 
   assert.equal(await page.getByRole('link', { name: 'Another Novel', exact: true }).getAttribute('href'), '/novels/another-novel');
   await page.goto('/chapters');
   assert.equal(await page.getByRole('link', { name: /Continue reading/ }).count(), 0);
+  await page.goto('/studio/profile');
+  await page.setViewportSize({ width: 320, height: 840 });
+  await page.getByLabel('Caption').fill('A synthetic gallery post');
+  await page.getByLabel('Image description').fill('Small red test tile');
+  const tile = await sharp({ create: { width: 48, height: 36, channels: 3, background: '#873d33' } }).png().toBuffer();
+  await page.getByLabel('Photo or artwork').setInputFiles({ name: 'tile.png', mimeType: 'image/png', buffer: tile });
+  await page.getByRole('button', { name: 'Publish post' }).click();
+  await page.waitForURL('/studio/profile?status=post');
+  await page.goto('/profile');
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  await page.getByRole('link', { name: 'A synthetic gallery post' }).click();
+  await page.getByRole('img', { name: 'Small red test tile' }).evaluate(image => image.decode());
+  assert.equal(await page.getByRole('img').evaluate(image => image.naturalWidth), 48);
+  await page.setViewportSize({ width: 1200, height: 900 });
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
 });
 
 test('authored cover and chapter layouts stay distinct and usable on narrow screens', { timeout: 15000 }, async t => {

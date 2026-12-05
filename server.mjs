@@ -4,8 +4,10 @@ import { createServer } from 'node:http';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { chapterOpenings } from './chapter-design.mjs';
+import { createProfile, imageForPost, maxImageBytes, postId } from './profile.mjs';
 import { createLibrary, createNovelCatalog, validSlug } from './store.mjs';
-import { draftPreview, home, index, layout, novelShelf, novelStudio, ordered, reader, sitemap, studio, studioConflict } from './view.mjs';
+import { draftPreview, home, index, layout, novelShelf, novelStudio, ordered, profilePage, profilePost,
+  profileStudio, reader, sitemap, studio, studioConflict } from './view.mjs';
 
 const maxBodyBytes = 2 * 1024 * 1024;
 const assets = new Map([
@@ -48,8 +50,7 @@ function urlLink(value) {
   return url.href;
 }
 
-async function readFields(request, limit = maxBodyBytes) {
-  if (request.headers['content-type']?.split(';')[0] !== 'application/x-www-form-urlencoded') return null;
+async function readBytes(request, limit) {
   if (Number(request.headers['content-length']) > limit) return null;
   const chunks = [];
   let count = 0;
@@ -58,7 +59,33 @@ async function readFields(request, limit = maxBodyBytes) {
     if (count > limit) return null;
     chunks.push(chunk);
   }
-  return new URLSearchParams(Buffer.concat(chunks).toString('utf8'));
+  return Buffer.concat(chunks);
+}
+
+async function readFields(request, limit = maxBodyBytes) {
+  if (request.headers['content-type']?.split(';')[0] !== 'application/x-www-form-urlencoded') return null;
+  const bytes = await readBytes(request, limit);
+  return bytes ? new URLSearchParams(bytes.toString('utf8')) : null;
+}
+
+async function readPost(request) {
+  const contentType = request.headers['content-type'];
+  if (contentType?.split(';')[0] !== 'multipart/form-data') return null;
+  const bytes = await readBytes(request, maxImageBytes + 32 * 1024);
+  if (!bytes) return null;
+  const form = await new Response(bytes, { headers: { 'Content-Type': contentType } }).formData().catch(() => null);
+  if (!form || ['body', 'alt', 'image'].some(field => form.getAll(field).length !== 1)) return null;
+  const body = form.get('body');
+  const alt = form.get('alt');
+  const image = form.get('image');
+  if (typeof body !== 'string' || body.length > 2000 ||
+      typeof alt !== 'string' || alt.length > 300 || (!(image instanceof File) && image !== '')) return null;
+  const text = body.trim();
+  const description = alt.trim();
+  if (image === '' || !image.size) return text ? { body: text, alt: '', media: null } : null;
+  if (!description) return null;
+  const media = await imageForPost(image);
+  return media ? { body: text, alt: description, media } : null;
 }
 
 async function readForm(request) {
@@ -104,6 +131,7 @@ const publishedChapters = async library => ordered((await library.list()).map(re
 export function createBooksite({ directory, origin, ownerToken, allowLoopbackPreview = false, links = {}, sourceSha = null }) {
   const library = createLibrary(directory);
   const novels = createNovelCatalog(directory);
+  const profile = createProfile(directory);
   const publishedNovels = async () => (await Promise.all((await novels.list()).map(async novel =>
     ({ novel, chapters: await publishedChapters(novels.chapters(novel.slug)) })))).filter(entry => entry.chapters.length);
   const navigation = { author: urlLink(links.author), patreon: urlLink(links.patreon) };
@@ -155,7 +183,8 @@ export function createBooksite({ directory, origin, ownerToken, allowLoopbackPre
         return send(200, await readFile(file), { 'Content-Type': type, 'Cache-Control': 'public, max-age=600' });
       }
 
-      if (route === '/studio' || route.startsWith('/studio/novels')) {
+      const profileEditor = route === '/studio/profile' || route.startsWith('/studio/profile/');
+      if (route === '/studio' || route === '/studio/novels' || route.startsWith('/studio/novels/') || profileEditor) {
         if (!expected) return failure(503, 'Author studio', 'Chapter publishing is unavailable on this instance.');
         const authorization = request.headers.authorization;
         const credential = authorization?.startsWith('Basic ') && authorization.length < 512
@@ -167,6 +196,37 @@ export function createBooksite({ directory, origin, ownerToken, allowLoopbackPre
           return failure(405, 'Method unavailable', 'Use the author studio to submit changes.', { Allow: 'GET, HEAD, POST' });
         if (request.method === 'POST' && request.headers.origin !== originUrl.origin)
           return failure(403, 'Request refused', 'Open the author studio from the main site before submitting.');
+        if (profileEditor) {
+          if (route === '/studio/profile' && reading) {
+            const before = url.searchParams.get('before');
+            const messages = { bio: 'Bio saved.', post: 'Post published.', withdrawn: 'Post withdrawn.' };
+            const status = url.searchParams.get('status');
+            const posts = await profile.list({ before: postId.test(before) ? before : null });
+            return send(200, profileStudio(await profile.bio(), posts, navigation,
+              Object.hasOwn(messages, status) ? messages[status] : ''), noStore);
+          }
+          if (request.method === 'POST' && route === '/studio/profile/bio') {
+            const form = await readFields(request, 8 * 1024);
+            const body = form?.get('body');
+            if (form?.getAll('body').length !== 1 || body.length > 600)
+              return failure(400, 'Check your bio', 'Keep your bio to 600 characters.');
+            await profile.saveBio(body.trim());
+            return send(303, '', { ...noStore, Location: '/studio/profile?status=bio' });
+          }
+          if (request.method === 'POST' && route === '/studio/profile/posts') {
+            const post = await readPost(request);
+            if (!post) return failure(400, 'Check your post', 'Enter a caption or choose a JPEG, PNG, or WebP image up to 5 MB and describe it.');
+            await profile.publish(post.body, post.alt, post.media);
+            return send(303, '', { ...noStore, Location: '/studio/profile?status=post' });
+          }
+          if (request.method === 'POST' && route === '/studio/profile/withdraw') {
+            const form = await readFields(request, 1024);
+            if (form?.getAll('id').length !== 1 || !await profile.withdraw(form.get('id')))
+              return failure(404, 'Post not found', 'Choose a published post in your profile studio.');
+            return send(303, '', { ...noStore, Location: '/studio/profile?status=withdrawn' });
+          }
+          return failure(404, 'Page not found', 'Open the profile studio to manage posts.');
+        }
         if (route === '/studio/novels') {
           if (reading) return send(200, novelStudio(await novels.list(), navigation), noStore);
           const novel = await readNovel(request);
@@ -198,6 +258,19 @@ export function createBooksite({ directory, origin, ownerToken, allowLoopbackPre
       }
 
       if (!reading) return failure(405, 'Method unavailable', 'Open the chapter index to read.', { Allow: 'GET, HEAD' });
+      if (route === '/profile') {
+        const before = url.searchParams.get('before');
+        return send(200, profilePage(await profile.bio(), await profile.list({ before: postId.test(before) ? before : null }), navigation), noStore);
+      }
+      const postRoute = /^\/profile\/posts\/([^/]+)(\/image\.webp)?$/.exec(route);
+      if (postRoute) {
+        const post = await profile.get(postRoute[1]);
+        if (!post?.published || (postRoute[2] && !post.media))
+          return failure(404, 'Post not found', 'The profile lists published posts.');
+        if (postRoute[2]) return send(200, Buffer.from(post.media.bytes, 'base64'),
+          { ...noStore, 'Content-Type': 'image/webp' });
+        return send(200, profilePost(post, navigation), noStore);
+      }
       if (route === '/novels') return send(200, novelShelf(await publishedNovels(), navigation), noStore);
       const novelRoute = /^\/novels\/([^/]+)(?:\/read\/([^/]+))?$/.exec(route);
       if (novelRoute) {

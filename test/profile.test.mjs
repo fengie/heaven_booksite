@@ -1,0 +1,66 @@
+import assert from 'node:assert/strict';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import test from 'node:test';
+import sharp from 'sharp';
+import { createBooksite } from '../server.mjs';
+
+test('the owner publishes and withdraws a profile photo with public metadata removed', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'booksite-profile-'));
+  const ownerToken = 'synthetic-owner-token-for-test-only-1234';
+  const authorization = 'Basic ' + Buffer.from('owner:' + ownerToken).toString('base64');
+  const origin = 'https://profile.example.test';
+  let server, url;
+  async function start() {
+    server = createBooksite({ directory, origin, ownerToken });
+    await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+    url = 'http://127.0.0.1:' + server.address().port;
+  }
+  const stop = () => new Promise(resolve => server.close(resolve));
+  t.after(async () => {
+    if (server?.listening) await stop();
+    await rm(directory, { recursive: true, force: true, maxRetries: 3 });
+  });
+  const post = (path, body, headers = { authorization, origin }) =>
+    fetch(url + '/studio/profile/' + path, { method: 'POST', redirect: 'manual', body, headers });
+  const upload = (file, alt = 'A synthetic tile') => {
+    const form = new FormData();
+    form.set('body', 'Gallery <caption>');
+    form.set('alt', alt);
+    form.set('image', file);
+    return form;
+  };
+  await start();
+  const jpeg = await sharp({ create: { width: 1800, height: 900, channels: 3, background: '#873d33' } })
+    .withExif({ IFD0: { Copyright: 'Synthetic private metadata' } }).jpeg().toBuffer();
+  const file = new File([jpeg], 'sample.jpg', { type: 'image/jpeg' });
+  const spoof = new File(['<svg xmlns="http://www.w3.org/2000/svg"/>'], 'fake.jpg', { type: 'image/jpeg' });
+  assert.equal((await post('posts', upload(file), { origin })).status, 401);
+  assert.equal((await post('posts', upload(file), { authorization, origin: 'https://elsewhere.test' })).status, 403);
+  assert.equal((await post('posts', upload(file, ''))).status, 400);
+  assert.equal((await post('posts', upload(spoof))).status, 400);
+  assert.equal((await post('bio', new URLSearchParams({ body: 'A <synthetic> profile.' }))).status, 303);
+  assert.equal((await post('posts', upload(file))).status, 303);
+  await stop();
+  await start();
+  const profile = await (await fetch(url + '/profile')).text();
+  assert.match(profile, /A &lt;synthetic&gt; profile/);
+  const path = profile.match(/href="(\/profile\/posts\/[^"]+)"/)[1];
+  const rendered = await (await fetch(url + path)).text();
+  assert.match(rendered, /Gallery &lt;caption&gt;/);
+  assert.match(rendered, /alt="A synthetic tile"/);
+  const response = await fetch(url + path + '/image.webp');
+  assert.equal(response.headers.get('content-type'), 'image/webp');
+  assert.equal(response.headers.get('cache-control'), 'no-store');
+  const image = await sharp(Buffer.from(await response.arrayBuffer())).metadata();
+  assert.deepEqual([image.format, image.width, image.height], ['webp', 1600, 800]);
+  assert.equal(image.exif, undefined);
+  assert.equal((await post('withdraw', new URLSearchParams({ id: path.split('/').at(-1) }))).status, 303);
+  assert.equal((await fetch(url + path)).status, 404);
+  assert.equal((await fetch(url + path + '/image.webp')).status, 404);
+  const textOnly = upload(new File([], ''), '');
+  textOnly.set('body', 'A text-only post.');
+  assert.equal((await post('posts', textOnly)).status, 303);
+  assert.match(await (await fetch(url + '/profile')).text(), /A text-only post/);
+});
