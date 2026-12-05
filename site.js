@@ -113,26 +113,35 @@ const indexResume = document.querySelector('[data-index-resume]');
 const passageFragment = passage => /^passage-[0-9a-f]{12}-[1-9][0-9]{0,5}$/.test(passage) ? '#' + passage : '';
 const resume = indexResume ?? homeResume;
 if (resume) {
+  const entries = indexResume ? new Map(Array.from(chapterIndex.children, row => {
+    const link = row.firstElementChild;
+    return [link.getAttribute('href'), link];
+  })) : null;
+  const publishedSlugs = homeResume ? new Set(homeResume.dataset.resume.split(' ')) : null;
+  let displayedEntry;
   const syncResume = () => {
     const lastChapter = prefs.get('sdh-last-chapter');
     const lastChapterUrl = '/read/' + lastChapter;
-    const indexEntry = indexResume && lastChapter && Array.from(chapterIndex.children, row => row.firstElementChild)
-      .find(link => link.getAttribute('href') === lastChapterUrl);
-    if (!indexEntry && !homeResume?.dataset.resume.split(' ').includes(lastChapter)) {
+    const indexEntry = entries?.get(lastChapterUrl);
+    if (!indexEntry && !publishedSlugs?.has(lastChapter)) {
       resume.hidden = true;
       resume.removeAttribute('href');
       return;
     }
     const [savedChapter, savedPassage] = (prefs.get('sdh-reading-position') || '').split('#');
     resume.href = lastChapterUrl + (savedChapter === lastChapter ? passageFragment(savedPassage) : '');
-    if (indexEntry) {
+    if (indexEntry && indexEntry !== displayedEntry) {
       indexResume.querySelector('[data-resume-title]').textContent = indexEntry.querySelector('.index-entry strong').textContent;
       indexResume.querySelector('.folio-mark').replaceWith(indexEntry.querySelector('.folio-mark').cloneNode(true));
+      displayedEntry = indexEntry;
     }
     resume.hidden = false;
   };
   syncResume();
   window.addEventListener('pageshow', event => { if (event.persisted) syncResume(); });
+  window.addEventListener('storage', event => {
+    if (event.key === null || event.key === 'sdh-last-chapter' || event.key === 'sdh-reading-position') syncResume();
+  });
 }
 const publishedReader = document.querySelector('[data-reader]');
 if (publishedReader) {

@@ -403,6 +403,22 @@ test('the owner can upload, preview, publish and withdraw a chapter from a real 
     await page.waitForURL(chapter + '#' + passage);
     assert.ok(await marker.evaluate(node => Math.abs(node.getBoundingClientRect().top) <= 16));
   }
+  const indexTab = await authorContext.newPage();
+  await indexTab.setViewportSize({ width: 320, height: 840 });
+  indexTab.setDefaultTimeout(5000);
+  await indexTab.goto('/chapters');
+  const liveResume = indexTab.locator('[data-index-resume]');
+  assert.equal(await liveResume.getAttribute('href'), chapter + '#' + passage);
+  await page.goto('/read/second');
+  await indexTab.getByRole('link', { name: 'Continue reading Another published chapter' }).waitFor();
+  assert.equal(await liveResume.getAttribute('href'), '/read/second');
+  assert.equal(await sealPattern(liveResume), nextSeal);
+  await page.goto(chapter + '#' + passage);
+  await liveResume.locator('[data-resume-title]').getByText('Synthetic Chapter', { exact: true }).waitFor();
+  await indexTab.waitForFunction(path => document.querySelector('[data-index-resume]').getAttribute('href') === path,
+    chapter + '#' + passage);
+  assert.equal(await sealPattern(liveResume), previewSeal);
+  await indexTab.close();
   await page.goto(studio);
   const stalePage = await authorContext.newPage();
   stalePage.setDefaultTimeout(5000);
