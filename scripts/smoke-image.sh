@@ -167,7 +167,7 @@ verify_compose_release() {
   verify_chapter_permissions
 }
 verify_compose_release "$image" "$revision"
-printf '%s' "$community_fixture" | node "$(dirname "$0")/smoke-community.mjs" verify "$url" "$origin"
+printf '%s' "$community_fixture" | BOOKSITE_OWNER_TOKEN="$token" node "$(dirname "$0")/smoke-community.mjs" verify "$url" "$origin"
 unset community_fixture
 
 if [[ -n "$previous_image" ]]; then
