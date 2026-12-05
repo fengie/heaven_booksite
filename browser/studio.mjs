@@ -409,7 +409,20 @@ test('authored cover and chapter layouts stay distinct and usable on narrow scre
   t.after(() => browser.close());
   const page = await browser.newPage();
   const sheet = execFileSync(process.execPath, ['review-cover.mjs'], { encoding: 'utf8' });
+  await page.setViewportSize({ width: 320, height: 840 });
   await page.setContent(sheet);
+  const phone = page.locator('iframe[title="folio on phone"]');
+  const desktopPreview = page.locator('iframe[title="folio on desktop"]');
+  const phoneBox = await phone.boundingBox();
+  const desktopBox = await desktopPreview.boundingBox();
+  assert.ok(phoneBox.x >= 0 && phoneBox.x + phoneBox.width <= 320, 'Phone preview is visible without horizontal scrolling');
+  assert.ok(desktopBox.y >= phoneBox.y + phoneBox.height, 'Desktop preview follows the phone preview on narrow screens');
+  assert.equal(await phone.contentFrame().locator('html').evaluate(() => innerWidth), 320);
+  assert.equal(await desktopPreview.contentFrame().locator('html').evaluate(() => innerWidth), 1120);
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 320);
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.setContent(sheet);
+  assert.equal((await phone.boundingBox()).y, (await desktopPreview.boundingBox()).y);
   for (const width of ['desktop', 'phone']) {
     for (const cover of ['folio', 'scroll', 'colophon']) {
       const frame = page.frameLocator(`iframe[title="${cover} on ${width}"]`);
