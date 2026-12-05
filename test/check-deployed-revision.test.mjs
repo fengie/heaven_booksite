@@ -19,10 +19,10 @@ function responses(overrides = {}) {
   };
 }
 
-function transport(entries) {
+function transport(entries, expectedOrigin = origin) {
   const requests = [];
   const fetchResponse = async (url, options) => {
-    assert.equal(url.origin, origin);
+    assert.equal(url.origin, expectedOrigin);
     assert.equal(options.redirect, 'error');
     assert.equal(options.headers, undefined);
     assert.ok(options.signal instanceof AbortSignal);
@@ -66,6 +66,23 @@ test('rejects an ambiguous origin or revision before making any request', async 
 });
 
 const privateDraft = { origin: origin + '/', slug: 'synthetic-private-draft', ownerToken: 'x'.repeat(40) };
+
+test('the host can check the exact Compose backend before configuring HTTPS', async () => {
+  const loopback = 'http://127.0.0.1:4173';
+  const { requests, fetchResponse } = transport(responses(), loopback);
+  const backend = { backend: true };
+  assert.deepEqual(await checkDeployedRevision(loopback, sha, fetchResponse, undefined, undefined, backend),
+    { origin: loopback, repository, revision: sha, health: 'ok', anonymousStudio: 'denied', scope: 'local-backend' });
+  assert.deepEqual(requests, [['/healthz', 'GET'], ['/version.json', 'GET'], ['/studio', 'HEAD']]);
+  requests.length = 0;
+  for (const address of ['http://localhost:4173', 'http://127.1:4173', 'http://127.0.0.1', 'http://booksite.example.test:4173',
+    'http://user@127.0.0.1:4173', loopback + '/studio', origin]) {
+    await assert.rejects(checkDeployedRevision(address, sha, fetchResponse, undefined, undefined, backend), /loopback HTTP backend/);
+  }
+  await assert.rejects(checkDeployedRevision(loopback, sha, fetchResponse, privateDraft, undefined, backend), /chapter checks require HTTPS/i);
+  await assert.rejects(checkDeployedRevision(loopback, sha, fetchResponse, undefined, 'synthetic-chapter', backend), /chapter checks require HTTPS/i);
+  assert.deepEqual(requests, []);
+});
 
 test('checks the exact published chapter anonymously without reading or reporting its content', async () => {
   const publicChapter = 'synthetic-published-chapter';
