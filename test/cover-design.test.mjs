@@ -43,10 +43,10 @@ test('the published reader uses the pinned choice and the review shows every cov
   assert.match(review, /title="Chapter index on phone" width="320"/);
   let previous = -1;
   for (const variant of reviewOrder) {
+    const phone = review.indexOf(`title="${variant} on phone" width="320"`);
     const desktop = review.indexOf(`title="${variant} on desktop" width="1120"`);
-    assert.ok(desktop > previous);
-    previous = review.indexOf(`title="${variant} on phone" width="320"`);
-    assert.ok(previous > desktop);
+    assert.ok(phone > previous && desktop > phone);
+    previous = desktop;
   }
 });
 

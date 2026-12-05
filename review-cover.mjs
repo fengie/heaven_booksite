@@ -26,7 +26,11 @@ function comparison(variant, description, html, selected) {
     .replace('<script src="/site.js" defer></script>', '');
   const frame = (width, label) => `<iframe sandbox title="${variant} on ${label}" width="${width}" height="790" data-document="${escapeAttribute(page)}"></iframe>`;
   return `<section><h3>${variant}${selected ? ' · current choice' : ''}</h3>
-    <p>${description}</p><div class="frames">${frame(1120, 'desktop')}${frame(320, 'phone')}</div></section>`;
+    <p>${description}</p><div class="frames">
+      <figure><figcaption>Phone · 320 px</figcaption><div class="preview">${frame(320, 'phone')}</div></figure>
+      <figure><figcaption>Desktop · 1120 px</figcaption>
+        <div class="preview" role="region" aria-label="${variant} desktop preview" tabindex="0">${frame(1120, 'desktop')}</div></figure>
+    </div></section>`;
 }
 const covers = reviewOrder.map(variant => comparison(variant, coverDesigns[variant], home(chapters, {}, variant), variant === publishedCover));
 const indexSample = [
@@ -43,7 +47,17 @@ const chapterIndex = comparison('Chapter index', 'The chapter marks echo their o
 process.stdout.write(`<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Shattered Dao Heart design review</title>
-<style>body{font:1rem system-ui,sans-serif;background:#f1ede5;color:#222c24;margin:2rem}section{margin-block:2.5rem}.frames{display:flex;gap:1rem;overflow:auto}iframe{flex:none;border:1px solid #aaa18d;background:white}</style>
+<style>
+body{font:1rem system-ui,sans-serif;background:#f1ede5;color:#222c24;max-width:96rem;margin:2rem auto}
+body>h1,body>h2,body>p,body>details,section>h3,section>p,figcaption{margin-inline:1rem}
+section{margin-block:2.5rem}figure{margin:0}figcaption{margin-block-end:.5rem}
+.frames{display:grid;grid-template-columns:minmax(0,320px) minmax(0,1120px);gap:1rem;padding-inline:1rem}
+.preview{overflow:auto;border-block:1px solid #aaa18d}
+.preview:focus-visible{outline:2px solid #873d33;outline-offset:-2px}
+iframe{display:block;border:0;background:white}
+pre{white-space:pre-wrap;overflow-wrap:anywhere}
+@media(max-width:740px){.frames{grid-template-columns:minmax(0,1fr);padding-inline:0}}
+</style>
 </head><body><h1>Shattered Dao Heart design review</h1><p>${paletteLabel} palette. Desktop and phone previews with synthetic text.</p>
 <noscript>The offline previews need JavaScript to load the bundled font.</noscript>
 <h2>Covers</h2>${covers.join('\n')}
