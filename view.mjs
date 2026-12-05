@@ -70,23 +70,27 @@ ${chapters.length ? `<a class="chapter-turn index-resume" data-index-resume hidd
 function chapterProse(chapter, opening, trackPosition = false) {
   const revision = trackPosition ? createHash('sha256').update(chapter.body).digest('hex').slice(0, 12) : '';
   const scenes = [];
+  const paragraphs = [];
   let startsScene = true;
-  const paragraphs = chapter.body.split(/\n\s*\n/).filter(block => block.trim()).map((block, index) => {
+  chapter.body.split(/\n\s*\n/).filter(block => block.trim()).forEach((block, index) => {
     if (/^(?:\*\s*){3}$/.test(block)) {
       startsScene = true;
-      return '<hr>';
+      return;
     }
     const id = trackPosition ? `passage-${revision}-${index + 1}` : startsScene ? `scene-${scenes.length + 1}` : '';
-    if (startsScene) scenes.push(id);
+    if (startsScene) {
+      if (scenes.length) paragraphs.push('<hr>');
+      scenes.push(id);
+    }
     const anchor = id ? ` id="${id}"${startsScene ? ' tabindex="-1"' : ''}` : '';
     const fingerprint = trackPosition ? ` data-passage="${createHash('sha256').update(block).digest('hex').slice(0, 32)}"` : '';
     startsScene = false;
-    return `<p${anchor}${fingerprint}>${safe(block).replaceAll('\n', '<br>')}</p>`;
-  }).join('');
+    paragraphs.push(`<p${anchor}${fingerprint}>${safe(block).replaceAll('\n', '<br>')}</p>`);
+  });
   const sceneIndex = scenes.length > 1 ? `<details class="scene-index"><summary>Jump to a scene (${scenes.length})</summary>
 <ol role="list">${scenes.map((id, index) =>
     `<li><a href="#${id}">${folioMark(opening)}<span>Scene ${index + 1}</span></a></li>`).join('')}</ol></details>` : '';
-  return `${sceneIndex}<div class="prose">${paragraphs}</div>`;
+  return `${sceneIndex}<div class="prose">${paragraphs.join('')}</div>`;
 }
 
 function chapterHeading(chapter, opening, heading = 'h1') {

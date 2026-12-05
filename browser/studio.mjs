@@ -51,6 +51,7 @@ test('the owner can upload, preview, publish and withdraw a chapter from a real 
   const publishedLink = page.getByRole('link', { name: 'View published chapter' });
   const prose = 'Synthetic text for the Booksite browser check.';
   const paragraphs = Array.from({ length: 36 }, (_, index) => `Synthetic passage ${index + 1}. The river bent toward the old bridge.`);
+  const importedChapter = ['***', prose, '***', '***', ...paragraphs, '***'].join('\n\n');
   const submit = async (button, status) => {
     const [response] = await Promise.all([
       page.waitForResponse(response => response.url() === origin + '/studio' && response.request().method() === 'POST'),
@@ -103,7 +104,7 @@ test('the owner can upload, preview, publish and withdraw a chapter from a real 
   await page.getByText('The editor changed while the file was loading. Choose the file again to import it.', { exact: true }).waitFor();
   assert.equal(await page.getByLabel('Load manuscript file').inputValue(), '');
   await page.getByLabel('Load manuscript file').setInputFiles({
-    name: 'chapter.txt', mimeType: 'text/plain', buffer: Buffer.from([prose, '***', ...paragraphs].join('\n\n'))
+    name: 'chapter.txt', mimeType: 'text/plain', buffer: Buffer.from(importedChapter)
   });
   await page.getByRole('status').filter({ hasText: 'File loaded' }).waitFor();
   await page.getByLabel('Chapter opening').selectOption('inscription');
@@ -123,7 +124,7 @@ test('the owner can upload, preview, publish and withdraw a chapter from a real 
   assert.equal((await authorContext.request.get(studio)).status(), 404);
   assert.equal((await fetch(origin + chapter)).status, 404);
   await unsavedPreview.close();
-  assert.equal(await page.getByLabel('Chapter text').inputValue(), [prose, '***', ...paragraphs].join('\n\n'));
+  assert.equal(await page.getByLabel('Chapter text').inputValue(), importedChapter);
   await page.getByLabel('Chapter opening').selectOption('');
   await page.setViewportSize({ width: 1200, height: 900 });
   await submit('Save draft', 'draft');
