@@ -21,7 +21,7 @@ async function fixture(t, { builds = [build], moveMain = false, relation = 'ahea
     let stdout = '';
     if (command === 'bash') {
       assert.ok(args[0].endsWith('rollout-compose.sh'));
-      assert.equal(args[1], '--verify-https');
+      assert.ok(['--verify-https', '--verify-current'].includes(args[1]));
     } else {
       assert.equal(command, 'gh');
       if (args[0] === 'api' && args[1].endsWith('/git/ref/heads/main')) {
@@ -65,6 +65,19 @@ test('an unrelated build or a changed main does not reach Compose', linux, async
   const moved = await fixture(t, { moveMain: true });
   await assert.rejects(rolloutMain(moved.directory, '--initial', moved.run), /main changed/);
   assert.equal(moved.calls.some(call => call[0] === 'bash'), false);
+});
+
+test('an unchanged main verifies the retained release without downloading or replacing it', linux, async t => {
+  const { directory, calls, run } = await fixture(t);
+  await assert.rejects(rolloutMain(directory, candidate, run), /previous verified archive is missing/);
+  assert.equal(calls.length, 1);
+  calls.length = 0;
+  const retained = join(directory, archive(candidate));
+  await writeFile(retained, 'retained release');
+  await rolloutMain(directory, candidate, run);
+  assert.equal(calls.length, 3);
+  assert.deepEqual(calls.at(-1).slice(2), ['--verify-current', retained, candidate]);
+  assert.equal(await readFile(retained, 'utf8'), 'retained release');
 });
 
 test('missing rollback archive, divergent source, and interrupted downloads stop before replacement', linux, async t => {
