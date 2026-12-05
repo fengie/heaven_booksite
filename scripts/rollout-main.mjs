@@ -3,6 +3,7 @@ import { link, lstat, mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
+import { observeBackendRevision } from './check-deployed-revision.mjs';
 
 const exec = promisify(execFile);
 const repository = 'fengie/heaven_booksite';
@@ -21,16 +22,22 @@ async function archiveExists(path) {
   }
 }
 
-export async function rolloutMain(archiveDirectory, previous, run = exec) {
-  if (!archiveDirectory || (previous !== '--initial' && !sha.test(previous ?? '')))
-    throw new Error('Usage: node scripts/rollout-main.mjs ARCHIVE_DIRECTORY (--initial | PREVIOUS_SHA)');
+const usage = 'Usage: node scripts/rollout-main.mjs ARCHIVE_DIRECTORY [--initial | PREVIOUS_SHA]';
+
+export async function rolloutMain(archiveDirectory, previous, run = exec, fetchResponse = fetch) {
+  if (!archiveDirectory || (previous !== undefined && previous !== '--initial' && !sha.test(previous)))
+    throw new Error(usage);
   if (typeof process.getuid !== 'function') throw new Error('Run this entry point on the Linux Compose host.');
+
+  const initial = previous === '--initial';
+  if (previous === undefined) {
+    previous = await observeBackendRevision(process.env.BOOKSITE_PORT || '4173', fetchResponse);
+  }
 
   const currentMain = async () => (await run('gh', ['api', `repos/${repository}/git/ref/heads/main`,
     '--jq', '.object.sha'], { timeout: 15000 })).stdout.trim();
   const candidate = await currentMain();
   if (!sha.test(candidate)) throw new Error('GitHub did not return an exact Booksite main revision.');
-  const initial = previous === '--initial';
   if (!initial) {
     if (candidate === previous) throw new Error('Booksite main already matches the supplied previous revision.');
     const relation = await run('gh', ['api', `repos/${repository}/compare/${previous}...${candidate}`,
@@ -80,7 +87,7 @@ export async function rolloutMain(archiveDirectory, previous, run = exec) {
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   try {
     const [directory, previous, ...extra] = process.argv.slice(2);
-    if (extra.length) throw new Error('Usage: node scripts/rollout-main.mjs ARCHIVE_DIRECTORY (--initial | PREVIOUS_SHA)');
+    if (extra.length) throw new Error(usage);
     const result = await rolloutMain(directory, previous);
     process.stdout.write(result.stdout);
     process.stderr.write(result.stderr);

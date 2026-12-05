@@ -9,6 +9,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
+import { observeBackendRevision } from './check-deployed-revision.mjs';
 
 const [revision, mode, ...rest] = process.argv.slice(2);
 assert.match(revision ?? '', /^[a-f0-9]{40}$/);
@@ -70,6 +71,7 @@ try {
     await once(backend.listen(0, '127.0.0.1'), 'listening');
     upstreamPort = backend.address().port;
   }
+  assert.equal(await observeBackendRevision(String(upstreamPort)), revision);
   const save = (formOrigin, chapter, intent) => new Promise((resolve, reject) => {
     const body = new URLSearchParams({
       slug: chapter, number: '1', title: 'Synthetic HTTPS chapter', body: 'Synthetic verification.',
