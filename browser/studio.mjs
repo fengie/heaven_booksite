@@ -344,6 +344,21 @@ test('the owner can upload, preview, publish and withdraw a chapter from a real 
   assert.equal(await plainPage.locator('html').evaluate(node => getComputedStyle(node).colorScheme), 'dark');
   assert.equal(await plainPage.getByLabel('Reading theme').isVisible(), false);
   assert.equal(await plainPage.getByLabel('Text size').isVisible(), false);
+  const pageTurns = plainPage.getByRole('navigation', { name: 'Chapter navigation' });
+  const contents = pageTurns.getByRole('link', { name: 'Chapter index' });
+  const pageNext = pageTurns.getByRole('link', { name: 'Next →' });
+  for (const width of [320, 1200]) {
+    await plainPage.setViewportSize({ width, height: 840 });
+    const [bar, index, next] = await Promise.all([
+      pageTurns.boundingBox(), contents.boundingBox(), pageNext.boundingBox()
+    ]);
+    assert.ok(Math.abs(index.x + index.width / 2 - (bar.x + bar.width / 2)) < 1);
+    assert.ok(index.height >= 44 && next.height >= 44 && next.x >= index.x + index.width);
+  }
+  await plainPage.setViewportSize({ width: 320, height: 840 });
+  await contents.focus();
+  await plainPage.keyboard.press('Tab');
+  assert.equal(await pageNext.evaluate(link => link === document.activeElement), true);
   const turns = plainPage.getByRole('navigation', {name:'Continue through the book'});
   const next = turns.getByRole('link', {name:'Next chapter Another published chapter'});
   assert.equal(await next.locator('.folio-mark').getAttribute('data-opening'), nextOpening);
