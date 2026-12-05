@@ -45,9 +45,14 @@ fingerprint() {
   printf '%s %s %s\n' "$revision" "$configured_origin" "$identity"
 }
 
+apply_receipt() {
+  printf '{"host":"HEAVEN","status":"%s","source_sha":"%s","installed_sha":"%s"}\n' "$1" "$revision" "$revision"
+}
+
 receipt="$host/toolbox-verified-container"
 if [[ -f "$receipt" && ! -L "$receipt" && -O "$receipt" && "$(stat -c %a -- "$receipt")" == 600 ]] &&
-    current=$(fingerprint) && [[ "$current" == "$(cat -- "$receipt")" ]] && readback; then
+    current=$(fingerprint) && [[ "$current" == "$(cat -- "$receipt")" ]] && readback >/dev/null; then
+  apply_receipt CURRENT
   exit 0
 fi
 
@@ -56,11 +61,17 @@ if ! [[ -f "$token" && ! -L "$token" && -O "$token" && "$(stat -c %a -- "$token"
   printf 'The existing Heaven1 studio credential is unavailable.\n' >&2
   exit 1
 fi
-BOOKSITE_OWNER_TOKEN="$(cat -- "$token")" node scripts/rollout-main.mjs "$host/releases" --expected-main "$revision"
+previous=$(node --input-type=module -e 'import { observeBackendRevision } from "./scripts/check-deployed-revision.mjs"; process.stdout.write(await observeBackendRevision(process.env.BOOKSITE_PORT));')
+BOOKSITE_OWNER_TOKEN="$(cat -- "$token")" node scripts/rollout-main.mjs "$host/releases" "$previous" --expected-main "$revision" >/dev/null
 current=$(fingerprint)
-readback
+readback >/dev/null
 umask 077
 staged_receipt=$(mktemp "$host/.verified-container.XXXXXX")
 trap 'rm -f -- "$staged_receipt"' EXIT
 printf '%s\n' "$current" > "$staged_receipt"
 mv -T -- "$staged_receipt" "$receipt"
+if [[ "$previous" == "$revision" ]]; then
+  apply_receipt CURRENT
+else
+  apply_receipt DEPLOYED
+fi
