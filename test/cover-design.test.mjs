@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { coverDesigns, publishedCover, reviewOrder } from '../cover-design.mjs';
-import { chapterOpenings, selectChapterOpening } from '../chapter-design.mjs';
+import { chapterOpenings, chapterSeal, selectChapterOpening } from '../chapter-design.mjs';
 import { rankDesignVariants } from '../design-variants.mjs';
 import { draftPreview, home, index, reader } from '../view.mjs';
 
@@ -63,6 +63,25 @@ test('one edition has stable, distinct chapter openings and shares them across p
   assert.match(index([chapter], {}), new RegExp(`class="folio-mark" data-opening="${opening}"`));
   assert.match(index([{ ...chapter, title: 'Example <title>' }], {}), /Example &lt;title&gt;/);
   assert.throws(() => reader(chapter, null, null, {}, 'unknown'), TypeError);
+});
+
+test('chapter seals preserve an edition identity across reader, preview and index', () => {
+  const chapter = { slug: 'courtyard-at-dusk', title: 'Original', body: 'Example.', number: 4 };
+  const edited = { ...chapter, title: 'Edited', body: 'New example.', number: 19, opening: 'register' };
+  const seal = html => html.match(/<span class="chapter-seal">([^<]*(?:<[bi]><\/[bi]>){25})<\/span>/)?.[1]
+    .replaceAll('<b></b>', '1').replaceAll('<i></i>', '0');
+  const expected = '0001101110110000111010100';
+  assert.equal(chapterSeal(chapter.slug), expected);
+  assert.equal(seal(home([chapter], {})), expected);
+  assert.equal(seal(index([chapter], {})), expected);
+  assert.equal(seal(reader(chapter, null, null, {})), expected);
+  assert.equal(seal(draftPreview(edited, {})), expected);
+  const impressions = Array.from({ length: 128 }, (_, i) => chapterSeal(`chapter-${i}`));
+  assert.equal(new Set(impressions).size, impressions.length);
+  for (const impression of impressions) {
+    assert.equal(impression.length, 25);
+    for (const row of impression.match(/.{5}/g)) assert.match(row.replaceAll('0', ''), /^1{2,3}$/);
+  }
 });
 
 test('scene navigation targets real paragraphs and keeps published links stable for a revision', () => {
