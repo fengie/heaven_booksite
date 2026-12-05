@@ -7,7 +7,8 @@ host=/var/lib/heaven-booksite
 unset NODE_OPTIONS NODE_PATH NODE_TLS_REJECT_UNAUTHORIZED NODE_USE_ENV_PROXY DOCKER_CONTEXT DOCKER_TLS_VERIFY DOCKER_CERT_PATH
 export PATH="$host/bin:/usr/bin:/bin"
 export DOCKER_HOST=unix:///var/run/docker.sock
-export BOOKSITE_PORT=14173 BOOKSITE_ORIGIN=https://localhost:14443
+export BOOKSITE_PORT=14173
+local_origin=https://localhost:14443
 export BOOKSITE_COMPOSE_PROJECT=heaven-booksite-local BOOKSITE_CHAPTER_VOLUME=heaven-booksite-local-chapters
 export NODE_EXTRA_CA_CERTS="$host/local-ca.crt"
 
@@ -17,9 +18,18 @@ if ! [[ -O "$host" && ! -L "$host" && -f "$NODE_EXTRA_CA_CERTS" && ! -L "$NODE_E
   exit 1
 fi
 
+container="$BOOKSITE_COMPOSE_PROJECT-booksite-1"
+origin_setting=$(docker inspect --type container --format '{{range .Config.Env}}{{if eq (index (split . "=") 0) "BOOKSITE_ORIGIN"}}{{println .}}{{end}}{{end}}' "$container")
+if ! [[ "$origin_setting" == BOOKSITE_ORIGIN=* && "$origin_setting" != *$'\n'* ]]; then
+  printf 'The installed Heaven1 Booksite must declare exactly one HTTPS origin.\n' >&2
+  exit 1
+fi
+configured_origin=${origin_setting#BOOKSITE_ORIGIN=}
+node --input-type=module -e 'import { httpsOrigin } from "./scripts/check-deployed-revision.mjs"; httpsOrigin(process.argv[1]);' -- "$configured_origin"
+export BOOKSITE_ORIGIN="$configured_origin"
+
 readback() {
-  node scripts/check-deployed-revision.mjs "http://127.0.0.1:$BOOKSITE_PORT" "$revision" --check-backend >/dev/null &&
-    node scripts/check-deployed-revision.mjs "$BOOKSITE_ORIGIN" "$revision"
+  node scripts/check-deployed-revision.mjs "$local_origin" "$revision" --check-hosted
 }
 
 if [[ "$1" == verify ]]; then
@@ -30,9 +40,9 @@ fi
 fingerprint() {
   local identity
   identity=$(docker inspect --type container --format '{{.State.Running}} {{.Image}} {{.Id}} {{range .Mounts}}{{if eq .Destination "/data"}}{{.Type}}:{{.Name}}{{end}}{{end}}' \
-    "$BOOKSITE_COMPOSE_PROJECT-booksite-1") || return 1
+    "$container") || return 1
   [[ "$identity" =~ ^true\ sha256:[a-f0-9]{64}\ [a-f0-9]{64}\ volume:heaven-booksite-local-chapters$ ]] || return 1
-  printf '%s %s\n' "$revision" "$identity"
+  printf '%s %s %s\n' "$revision" "$configured_origin" "$identity"
 }
 
 receipt="$host/toolbox-verified-container"

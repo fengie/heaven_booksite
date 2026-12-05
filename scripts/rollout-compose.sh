@@ -110,10 +110,8 @@ verify_backend() {
     test "$running_image" = "$expected_image" &&
     mount=$(docker inspect --format '{{range .Mounts}}{{if eq .Destination "/data"}}{{.Type}}:{{.Name}}{{end}}{{end}}' "$container") &&
     test "$mount" = "volume:$BOOKSITE_CHAPTER_VOLUME" || return 1
-  if "$change_origin" || "$verify_current" || "$backup"; then
-    configured_origin=$(docker inspect --format '{{range .Config.Env}}{{if eq (index (split . "=") 0) "BOOKSITE_ORIGIN"}}{{.}}{{end}}{{end}}' "$container") &&
-      test "$configured_origin" = "BOOKSITE_ORIGIN=$BOOKSITE_ORIGIN" || return 1
-  fi
+  configured_origin=$(docker inspect --format '{{range .Config.Env}}{{if eq (index (split . "=") 0) "BOOKSITE_ORIGIN"}}{{.}}{{end}}{{end}}' "$container") &&
+    test "$configured_origin" = "BOOKSITE_ORIGIN=$BOOKSITE_ORIGIN" || return 1
   node "$root/scripts/check-deployed-revision.mjs" "$backend" "$revision" --check-backend
 }
 
