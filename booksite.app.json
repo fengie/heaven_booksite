@@ -4,14 +4,17 @@
   "metadata": {
     "name": "heaven-booksite",
     "displayName": "Shattered Dao Heart",
-    "description": "An author-owned chapter reader and publishing studio."
+    "description": "The Shattered Dao Heart reader and author-owned publishing site for novels, profiles, and discussions."
   },
   "targets": ["web"],
   "capabilities": ["network.http", "data.local-store"],
   "experience": {
     "pages": [
       { "id": "home", "title": "Home", "route": "/" },
+      { "id": "novels", "title": "Novels", "route": "/novels" },
       { "id": "chapters", "title": "Chapters", "route": "/chapters" },
+      { "id": "profile", "title": "Profile", "route": "/profile" },
+      { "id": "account", "title": "Account", "route": "/account" },
       { "id": "studio", "title": "Author studio", "route": "/studio" }
     ]
   },
