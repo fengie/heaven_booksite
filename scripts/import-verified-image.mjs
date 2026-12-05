@@ -19,7 +19,7 @@ export async function importVerifiedImage(archive, revision, run = exec) {
     await copyFile(archive, snapshot);
     await run('gh', ['attestation', 'verify', snapshot, '--repo', repository,
       '--signer-workflow', repository + '/.github/workflows/booksite.yml',
-      '--source-ref', 'refs/heads/main', '--source-digest', revision]);
+      '--source-ref', 'refs/heads/main', '--source-digest', revision, '--deny-self-hosted-runners']);
     await run('docker', ['image', 'load', '--input', snapshot]);
     const { stdout } = await run('docker', ['image', 'inspect', '--format', '{{json .Config.Labels}}', image]);
     const labels = JSON.parse(stdout);

@@ -1,0 +1,93 @@
+import { execFile } from 'node:child_process';
+import { link, lstat, mkdir, mkdtemp, rm } from 'node:fs/promises';
+import { join, resolve } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { promisify } from 'node:util';
+
+const exec = promisify(execFile);
+const repository = 'fengie/heaven_booksite';
+const workflow = 'booksite.yml';
+const sha = /^[a-f0-9]{40}$/;
+const rollout = fileURLToPath(new URL('./rollout-compose.sh', import.meta.url));
+
+async function archiveExists(path) {
+  try {
+    const file = await lstat(path);
+    if (!file.isFile()) throw new Error('Use a regular file for each Booksite archive.');
+    return true;
+  } catch (error) {
+    if (error.code === 'ENOENT') return false;
+    throw error;
+  }
+}
+
+export async function rolloutMain(archiveDirectory, previous, run = exec) {
+  if (!archiveDirectory || (previous !== '--initial' && !sha.test(previous ?? '')))
+    throw new Error('Usage: node scripts/rollout-main.mjs ARCHIVE_DIRECTORY (--initial | PREVIOUS_SHA)');
+  if (typeof process.getuid !== 'function') throw new Error('Run this entry point on the Linux Compose host.');
+
+  const currentMain = async () => (await run('gh', ['api', `repos/${repository}/git/ref/heads/main`,
+    '--jq', '.object.sha'], { timeout: 15000 })).stdout.trim();
+  const candidate = await currentMain();
+  if (!sha.test(candidate)) throw new Error('GitHub did not return an exact Booksite main revision.');
+  const initial = previous === '--initial';
+  if (!initial) {
+    if (candidate === previous) throw new Error('Booksite main already matches the supplied previous revision.');
+    const relation = await run('gh', ['api', `repos/${repository}/compare/${previous}...${candidate}`,
+      '--jq', '.status'], { timeout: 15000 });
+    if (relation.stdout.trim() !== 'ahead') throw new Error('Booksite main must be ahead of the previous release.');
+  }
+
+  const directory = resolve(archiveDirectory);
+  await mkdir(directory, { recursive: true, mode: 0o700 });
+  const archiveRoot = await lstat(directory);
+  if (!archiveRoot.isDirectory() || archiveRoot.uid !== process.getuid() || (archiveRoot.mode & 0o077))
+    throw new Error('Use a private archive directory owned by the deployment account.');
+  const candidatePath = join(directory, `booksite-image-${candidate}.tar.gz`);
+  const previousPath = join(directory, `booksite-image-${previous}.tar.gz`);
+  if (!initial && !await archiveExists(previousPath))
+    throw new Error('The previous verified archive is missing. No replacement was attempted.');
+  if (!await archiveExists(candidatePath)) {
+    const { stdout } = await run('gh', ['run', 'list', '--repo', repository, '--workflow', workflow,
+      '--branch', 'main', '--commit', candidate, '--event', 'push', '--status', 'success',
+      '--limit', '1', '--json', 'databaseId,headSha,headBranch,event,conclusion'], { timeout: 15000 });
+    const [build] = JSON.parse(stdout);
+    if (!build || build.headSha !== candidate || build.headBranch !== 'main' ||
+        build.event !== 'push' || build.conclusion !== 'success' || !Number.isSafeInteger(build.databaseId) ||
+        build.databaseId < 1)
+      throw new Error('The exact Booksite main revision has no successful release build yet.');
+    const stage = await mkdtemp(join(directory, '.download-'));
+    try {
+      await run('gh', ['run', 'download', String(build.databaseId), '--repo', repository,
+        '--name', `booksite-image-${candidate}`, '--dir', stage], { timeout: 180000 });
+      const file = join(stage, 'booksite-image.tar.gz');
+      if (!await archiveExists(file)) throw new Error('The build did not supply its Booksite archive.');
+      try {
+        await link(file, candidatePath);
+      } catch (error) {
+        if (error.code !== 'EEXIST' || !await archiveExists(candidatePath)) throw error;
+      }
+    } finally {
+      await rm(stage, { force: true, recursive: true });
+    }
+  }
+
+  if (await currentMain() !== candidate) throw new Error('Booksite main changed while preparing the archive.');
+  const args = initial ? ['--initial', candidatePath, candidate] : [candidatePath, candidate, previousPath, previous];
+  return run('bash', [rollout, '--verify-https', ...args]);
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  try {
+    const [directory, previous, ...extra] = process.argv.slice(2);
+    if (extra.length) throw new Error('Usage: node scripts/rollout-main.mjs ARCHIVE_DIRECTORY (--initial | PREVIOUS_SHA)');
+    const result = await rolloutMain(directory, previous);
+    process.stdout.write(result.stdout);
+    process.stderr.write(result.stderr);
+  } catch (error) {
+    if (error.stdout) process.stdout.write(error.stdout);
+    if (error.stderr) process.stderr.write(error.stderr);
+    process.stderr.write(`Booksite rollout failed: ${error.message}\n`);
+    process.exitCode = 1;
+  }
+}
