@@ -41,6 +41,10 @@ case "$1 $2" in
     esac;;
   "image inspect") printf '%s\\n' "${"$"}{!#}";;
   "volume inspect") test "$3" = "$BOOKSITE_CHAPTER_VOLUME" && [[ "$FIXTURE_VOLUME_EXISTS" == true ]];;
+  "ps --no-trunc")
+    test "$5" = "volume=$BOOKSITE_CHAPTER_VOLUME"
+    if [[ -s "$FIXTURE_STATE" && "$FIXTURE_STOPPED" != true ]]; then printf 'aaaaaaaaaaaa\\n'; fi
+    if [[ "$FIXTURE_OTHER_MOUNT" == true ]]; then printf 'bbbbbbbbbbbb\\n'; fi;;
   "inspect --format")
     case "$3" in
       '{{.Image}}') cat "$FIXTURE_STATE";;
@@ -51,10 +55,10 @@ esac
 `);
   stub('curl', `test "$(cat "$FIXTURE_STATE")" != "$FIXTURE_UNHEALTHY_IMAGE"\n`);
   return {
-    run(overrides = {}, holdLock = false) {
+    run(overrides = {}, heldLock = null) {
       const args = ['bash', command, ...(initial ? ['--initial', 'next.tar.gz', newSha] :
         ['next.tar.gz', newSha, 'previous.tar.gz', oldSha])];
-      const invocation = holdLock ? ['flock', join(lockDir, 'fixture.lock'), ...args] : args;
+      const invocation = heldLock ? ['flock', join(lockDir, heldLock), ...args] : args;
       return spawnSync(invocation[0], invocation.slice(1), {
         encoding: 'utf8', timeout: 10000,
         env: {
@@ -64,7 +68,7 @@ esac
           XDG_STATE_HOME: directory,
           BOOKSITE_PORT: '4173', FIXTURE_STATE: state, FIXTURE_OPERATIONS: operations,
           FIXTURE_MOUNT: 'volume:fixture-chapters', FIXTURE_UNHEALTHY_IMAGE: '',
-          FIXTURE_STOPPED: String(stopped), FIXTURE_VOLUME_EXISTS: 'true', ...overrides
+          FIXTURE_STOPPED: String(stopped), FIXTURE_VOLUME_EXISTS: 'true', FIXTURE_OTHER_MOUNT: 'false', ...overrides
         }
       });
     },
@@ -74,10 +78,28 @@ esac
 
 test('another rollout for the same Compose project stops before replacing the service', { skip: process.platform !== 'linux' }, t => {
   const rollout = fixture(t);
-  const rejected = rollout.run({}, true);
+  const rejected = rollout.run({}, 'fixture.lock');
   assert.equal(rejected.status, 1, rejected.stderr);
   assert.match(rejected.stderr, /already running for Compose project fixture/);
   assert.deepEqual(rollout.operations(), []);
+});
+
+test('another project using the same volume lock prevents startup', { skip: process.platform !== 'linux' }, t => {
+  const rollout = fixture(t, { initial: true });
+  const rejected = rollout.run({ BOOKSITE_COMPOSE_PROJECT: 'different-project' }, 'volume.fixture-chapters.lock');
+  assert.equal(rejected.status, 1, rejected.stderr);
+  assert.match(rejected.stderr, /already using the private chapter volume/);
+  assert.deepEqual(rollout.operations(), []);
+});
+
+test('initial and replacement rollouts refuse a volume mounted elsewhere', { skip: process.platform !== 'linux' }, t => {
+  for (const initial of [true, false]) {
+    const rollout = fixture(t, { initial });
+    const rejected = rollout.run({ FIXTURE_OTHER_MOUNT: 'true' });
+    assert.equal(rejected.status, 1, rejected.stderr);
+    assert.match(rejected.stderr, /mounted by another running container/);
+    assert.deepEqual(rollout.operations(), []);
+  }
 });
 
 test('verified rollout replaces only a matching running release and volume', { skip: process.platform !== 'linux' }, t => {

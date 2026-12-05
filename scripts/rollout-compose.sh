@@ -25,6 +25,10 @@ if [[ ! "$project" =~ ^[a-z0-9][a-z0-9_-]*$ || ! "$port" =~ ^[1-9][0-9]{0,4}$ ]]
   exit 2
 fi
 : "${BOOKSITE_CHAPTER_VOLUME:?Set the existing private chapter volume}"
+if [[ ! "$BOOKSITE_CHAPTER_VOLUME" =~ ^[a-zA-Z0-9][a-zA-Z0-9_.-]*$ ]]; then
+  printf 'Set a valid private Docker volume name.\n' >&2
+  exit 2
+fi
 : "${BOOKSITE_ORIGIN:?Set the configured public HTTPS origin}"
 : "${BOOKSITE_OWNER_TOKEN:?Load the existing studio credential from the host secret store}"
 backend="http://127.0.0.1:$port"
@@ -41,6 +45,11 @@ if ! flock -n 9; then
   printf 'A rollout is already running for Compose project %s.\n' "$project" >&2
   exit 1
 fi
+exec 8>> "$lock_dir/volume.$BOOKSITE_CHAPTER_VOLUME.lock"
+if ! flock -n 8; then
+  printf 'A rollout is already using the private chapter volume.\n' >&2
+  exit 1
+fi
 
 candidate=$(node "$root/scripts/import-verified-image.mjs" "$1" "$candidate_sha")
 
@@ -48,6 +57,16 @@ compose() {
   local image=$1
   shift
   BOOKSITE_IMAGE="$image" docker compose -f "$root/compose.yaml" -p "$project" "$@"
+}
+
+check_volume_owner() {
+  local image=$1 container mounts
+  container=$(compose "$image" ps -q booksite) &&
+    mounts=$(docker ps --no-trunc --quiet --filter "volume=$BOOKSITE_CHAPTER_VOLUME") || return 1
+  if [[ -n "$mounts" && "$mounts" != "$container" ]]; then
+    printf 'The private chapter volume is mounted by another running container.\n' >&2
+    return 1
+  fi
 }
 
 verify_backend() {
@@ -80,6 +99,7 @@ if "$initial"; then
     printf 'Prepare the private chapter volume before starting Booksite.\n' >&2
     exit 1
   fi
+  check_volume_owner "$candidate" || exit 1
   if replace_backend "$candidate" "$candidate_sha"; then
     printf 'Verified initial Booksite release %s on the private chapter volume.\n' "$candidate_sha"
     exit 0
@@ -94,9 +114,10 @@ if ! verify_backend "$previous" "$previous_sha"; then
   printf 'The running Booksite does not match the verified previous release and chapter volume. No replacement was attempted.\n' >&2
   exit 1
 fi
+check_volume_owner "$previous" || exit 1
 
 restore_previous() {
-  if replace_backend "$previous" "$previous_sha"; then
+  if check_volume_owner "$previous" && replace_backend "$previous" "$previous_sha"; then
     printf 'Restored and verified Booksite release %s.\n' "$previous_sha" >&2
   else
     printf 'Rollback could not be verified. Check release %s and the original volume.\n' "$previous_sha" >&2
