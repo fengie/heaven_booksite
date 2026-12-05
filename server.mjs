@@ -134,8 +134,10 @@ export function createBooksite({ directory, origin, ownerToken, allowLoopbackPre
   const novels = createNovelCatalog(directory);
   const profile = createProfile(directory);
   const memberProfile = handle => createProfile(directory, handle);
-  const publishedNovels = async () => (await Promise.all((await novels.list()).map(async novel =>
-    ({ novel, chapters: await publishedChapters(novels.chapters(novel.slug)) })))).filter(entry => entry.chapters.length);
+  const publishedNovels = async owner => (await Promise.all((await novels.list())
+    .filter(novel => owner === undefined || (novel.owner ?? 'owner') === owner)
+    .map(async novel => ({ novel, chapters: await publishedChapters(novels.chapters(novel.slug)) }))))
+    .filter(entry => entry.chapters.length);
   const navigation = { author: urlLink(links.author), patreon: urlLink(links.patreon), accounts: Boolean(ownerToken) };
   if (ownerToken && !/^[a-zA-Z0-9_-]{32,128}$/.test(ownerToken))
     throw Error('The owner token must contain 32–128 URL-safe characters.');
@@ -221,6 +223,44 @@ export function createBooksite({ directory, origin, ownerToken, allowLoopbackPre
         }
         return failure(404, 'Page not found', 'Open the profile studio to manage posts.');
       };
+      const chapterEditor = async (active, scopedNavigation) => {
+        if (writing) {
+          const input = await readForm(request);
+          if (!input) return failure(400, 'Check the chapter fields', 'Use a unique chapter slug, a title, and a text file within the upload limit.');
+          if (input.intent === 'preview') return send(200, draftPreview(input.chapter, scopedNavigation, { unsaved: true }), noStore);
+          const saved = await active.save(input.slug, input.chapter, input.intent, input.revision);
+          if (!saved) return send(409, studioConflict(input.slug, input.chapter, scopedNavigation), noStore);
+          return send(303, '', { ...noStore, Location: route + '?chapter=' + input.slug + '&status=' + input.intent });
+        }
+        if (!reading) return allowRead();
+        const slug = url.searchParams.get('chapter');
+        const selected = slug ? await active.read(slug) : null;
+        if (slug && !selected) return failure(404, 'Chapter not found', 'Choose a saved chapter in the studio.');
+        if (selected && url.searchParams.get('view') === 'preview')
+          return send(200, draftPreview(selected.draft, scopedNavigation), noStore);
+        const message = studioMessages.get(url.searchParams.get('status'));
+        const records = (await active.list()).sort((a, b) => a.draft.number - b.draft.number);
+        return send(200, studio(records, selected, scopedNavigation, message), noStore);
+      };
+      const novelEditor = async (prefix, person) => {
+        const owner = person?.handle ?? 'owner';
+        if (route === prefix) {
+          if (reading) {
+            const owned = (await novels.list()).filter(novel => (novel.owner ?? 'owner') === owner);
+            return send(200, novelStudio(owned, navigation, person), noStore);
+          }
+          if (!writing) return allowRead();
+          const novel = await readNovel(request);
+          if (!novel) return failure(400, 'Check the novel fields', 'Use a URL slug, a title, and a short synopsis.');
+          if (person) Object.assign(novel, { owner, authorName: person.name });
+          if (!await novels.create(novel)) return failure(409, 'Novel address already used', 'Choose another novel URL slug.');
+          return send(303, '', { ...noStore, Location: prefix + '/' + novel.slug });
+        }
+        const novel = await novels.read(route.slice(prefix.length + 1));
+        if (!novel || (novel.owner ?? 'owner') !== owner)
+          return failure(404, 'Novel not found', 'Choose a novel in your studio.');
+        return await chapterEditor(novels.chapters(novel.slug), { ...navigation, novel });
+      };
       if (route === '/healthz' && reading) {
         const headers = { ...noStore, 'Content-Type': 'text/plain; charset=utf-8' };
         try {
@@ -272,34 +312,14 @@ export function createBooksite({ directory, origin, ownerToken, allowLoopbackPre
           return send(201, inviteStudio(navigation, { handle, key }), noStore);
         }
         if (ownerProfileEditor) return await profileEditor(profile, '/studio/profile');
-        if (route === '/studio/novels') {
-          if (reading) return send(200, novelStudio(await novels.list(), navigation), noStore);
-          const novel = await readNovel(request);
-          if (!novel) return failure(400, 'Check the novel fields', 'Use a URL slug, a title, and a short synopsis.');
-          if (!await novels.create(novel)) return failure(409, 'Novel address already used', 'Choose another novel URL slug.');
-          return send(303, '', { ...noStore, Location: '/studio/novels/' + novel.slug });
-        }
-        const novel = route === '/studio' ? null : await novels.read(route.slice('/studio/novels/'.length));
-        if (route !== '/studio' && (!route.startsWith('/studio/novels/') || !novel))
-          return failure(404, 'Novel not found', 'Choose a novel in the author studio.');
-        const active = novel ? novels.chapters(novel.slug) : library;
-        const scopedNavigation = novel ? { ...navigation, novel } : navigation;
-        if (request.method === 'POST') {
-          const input = await readForm(request);
-          if (!input) return failure(400, 'Check the chapter fields', 'Use a unique chapter slug, a title, and a text file within the upload limit.');
-          if (input.intent === 'preview') return send(200, draftPreview(input.chapter, scopedNavigation, { unsaved: true }), noStore);
-          const saved = await active.save(input.slug, input.chapter, input.intent, input.revision);
-          if (!saved) return send(409, studioConflict(input.slug, input.chapter, scopedNavigation), noStore);
-          return send(303, '', { ...noStore, Location: route + '?chapter=' + input.slug + '&status=' + input.intent });
-        }
-        const slug = url.searchParams.get('chapter');
-        const selected = slug ? await active.read(slug) : null;
-        if (slug && !selected) return failure(404, 'Chapter not found', 'Choose a saved chapter in the studio.');
-        if (selected && url.searchParams.get('view') === 'preview')
-          return send(200, draftPreview(selected.draft, scopedNavigation), noStore);
-        const message = studioMessages.get(url.searchParams.get('status'));
-        const records = (await active.list()).sort((a, b) => a.draft.number - b.draft.number);
-        return send(200, studio(records, selected, scopedNavigation, message), noStore);
+        if (route === '/studio') return await chapterEditor(library, navigation);
+        return await novelEditor('/studio/novels');
+      }
+      if (route === '/account/novels' || route.startsWith('/account/novels/')) {
+        if (writing && !sameOrigin) return failure(403, 'Request refused', 'Edit your novel from this site.');
+        const person = await member();
+        if (!person || person.handle === 'owner') return failure(401, 'Sign in as a member', 'Open your member account before editing.');
+        return await novelEditor('/account/novels', person);
       }
 
       if (route === '/account/profile' || route.startsWith('/account/profile/')) {
@@ -332,7 +352,8 @@ export function createBooksite({ directory, origin, ownerToken, allowLoopbackPre
           if (!reading) return allowRead();
           const before = url.searchParams.get('before');
           const posts = await active.list({ before: postId.test(before) ? before : null });
-          return send(200, profilePage(await active.bio(), posts, navigation, person), noStore);
+          return send(200, profilePage(await active.bio(), posts, navigation, person,
+            await publishedNovels(person?.handle ?? 'owner')), noStore);
         }
         const post = await active.get(id);
         if (!post?.published || (image && !post.media))
@@ -352,7 +373,8 @@ export function createBooksite({ directory, origin, ownerToken, allowLoopbackPre
           if (!novelRoute[2] && chapters.length) return reading ? send(200, index(chapters, scopedNavigation), noStore) : allowRead();
           const position = chapters.findIndex(chapter => chapter.slug === novelRoute[2]);
           const chapter = position === -1 ? null : (await active.read(novelRoute[2]))?.published;
-          if (chapter) return await discuss(scopedNavigation, scoped => reader(chapter, chapters[position - 1], chapters[position + 1], scoped));
+          if (chapter) return await discuss(scopedNavigation, scoped => reader(chapter, chapters[position - 1], chapters[position + 1], scoped),
+            novel.owner);
         }
         return failure(404, 'Page not found', 'The novel shelf lists published works.');
       }

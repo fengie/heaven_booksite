@@ -584,6 +584,24 @@ test('the owner can upload, preview, publish and withdraw a chapter from a real 
   assert.ok(await member.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   await member.setViewportSize({ width: 1200, height: 900 });
   assert.ok(await member.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  await member.goto('/account');
+  await member.getByRole('link', { name: 'Manage novels' }).click();
+  await member.getByLabel('Novel URL slug').fill('member-story');
+  await member.getByLabel('Novel title').fill('Synthetic Member Novel');
+  await member.getByRole('button', { name: 'Create novel' }).click();
+  await member.waitForURL('/account/novels/member-story');
+  await member.getByLabel('Chapter number').fill('1');
+  await member.getByLabel('Chapter URL slug').fill('second');
+  await member.getByLabel('Title').fill('Member’s Opening');
+  await member.getByLabel('Chapter text').fill('Synthetic member novel prose.');
+  await member.getByRole('button', { name: 'Publish chapter', exact: true }).click();
+  await member.waitForURL('/account/novels/member-story?chapter=second&status=publish');
+  await member.getByRole('link', { name: 'View published chapter' }).click();
+  await member.waitForURL('/novels/member-story/read/second');
+  await member.getByRole('heading', { name: 'Member’s Opening' }).waitFor();
+  await member.goto('/people/test-reader');
+  await member.getByRole('link', { name: 'Synthetic Member Novel' }).click();
+  assert.equal(await member.getByRole('link', { name: 'Synthetic Reader' }).getAttribute('href'), '/people/test-reader');
   await member.close();
 });
 
