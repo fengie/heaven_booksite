@@ -94,7 +94,27 @@ h2{font-size:2rem;margin:.3em 0}
 .discussion ol{list-style:none;padding:0}
 .discussion li{border-block-start:1px solid var(--line);padding-block:.5rem}
 .discussion time{margin-inline-start:.5rem;color:var(--muted);font-size:.85rem}
-.index-search{margin-block:1.5rem .5rem}
+.chapter-index-tools{display:none}
+.chapter-index-tools:has(.index-search:not([hidden])){
+  display:block;
+  margin-block-end:1.25rem;
+  padding-block-start:.85rem;
+  border-block-start:2px solid var(--accent);
+  min-inline-size:0;
+}
+.chapter-index-tools .index-resume:not([hidden]){
+  margin-block-end:1rem;
+  padding-inline:.6rem;
+}
+.index-search{margin-block:0 .5rem}
+@media(min-width:62rem){
+  .chapter-index-body:has(.index-search:not([hidden])){
+    display:grid;
+    grid-template-columns:12rem minmax(0,1fr);
+    gap:1.75rem;
+  }
+  .chapter-index-body .chapter-list{margin-block-start:0}
+}
 .index-search label{display:block;margin-bottom:.3rem;font-weight:600}
 .index-search input{width:min(100%,24rem);padding:.55rem .7rem;border:1px solid var(--line);background:var(--paper);color:var(--ink)}
 .index-status{margin:0;color:var(--muted);font-size:.88rem}

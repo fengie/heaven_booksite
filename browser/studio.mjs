@@ -307,6 +307,12 @@ test('the owner can upload, preview, publish and withdraw a chapter from a real 
     const list = page.locator('[data-chapter-index]');
     const search = page.getByRole('searchbox', { name: 'Find a chapter' });
     assert.equal(await list.getByRole('link').count(), 2);
+    const tools = await page.getByRole('complementary', { name: 'Chapter tools' }).boundingBox();
+    const contents = await list.boundingBox();
+    assert.equal(tools.x + tools.width < contents.x, width === 1200);
+    assert.equal(tools.y + tools.height <= contents.y, width === 320);
+    await page.reload();
+    assert.deepEqual(await page.getByRole('complementary', { name: 'Chapter tools' }).boundingBox(), tools);
     const entry = list.getByRole('link', { name: 'Chapter 1 Synthetic Chapter', exact: true });
     assert.equal(await entry.locator('.folio-mark').getAttribute('data-opening'), opening);
     const positions = await entry.locator('.index-entry').evaluate(node => {
@@ -332,6 +338,9 @@ test('the owner can upload, preview, publish and withdraw a chapter from a real 
   await plainPage.goto('/chapters');
   assert.equal(await plainPage.locator('[data-chapter-index]').getByRole('link').count(), 2);
   assert.equal(await plainPage.getByRole('searchbox').count(), 0);
+  assert.equal(await plainPage.getByRole('complementary', { name: 'Chapter tools' }).count(), 0);
+  const plainContents = plainPage.locator('[data-chapter-index]');
+  assert.equal(await plainContents.evaluate(node => node.offsetWidth), await plainContents.evaluate(node => node.parentElement.clientWidth));
   assert.equal(await plainPage.getByRole('link', {name:/Continue reading/}).count(), 0);
   const chapterEntry = plainPage.locator(`[data-chapter-index] a[href="${chapter}"]`);
   const nextEntry = plainPage.locator('[data-chapter-index] a[href="/read/second"]');
