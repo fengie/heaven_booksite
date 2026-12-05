@@ -12,7 +12,7 @@ export function layout(page, content, links, studio = false) {
   return `<!doctype html>
 <html lang="en">
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="description" content="${safe(links.novel ? 'Read ' + links.novel.title + ' by ' + author + '.' : 'Read Shattered Dao Heart by YouHui WuGui.')}">
+<meta name="description" content="${safe(links.novel ? 'Read ' + links.novel.title + ' by ' + (links.novel.authorName ?? author) + '.' : 'Read Shattered Dao Heart by YouHui WuGui.')}">
 ${studio ? '<meta name="robots" content="noindex,nofollow">' : ''}
 <title>${safe(page)} · ${title}</title><link rel="stylesheet" href="/site.css">
 <script src="/site.js" defer></script></head>
@@ -27,7 +27,7 @@ ${studio ? '<meta name="robots" content="noindex,nofollow">' : ''}
 export const ordered = chapters => chapters.sort((a, b) => a.number - b.number || a.slug.localeCompare(b.slug));
 const chapterName = chapter => chapter.number === 0 ? 'Prologue' : `Chapter ${chapter.number}`;
 const bookUrl = novel => novel ? '/novels/' + novel.slug : '/chapters';
-const studioUrl = novel => novel ? '/studio/novels/' + novel.slug : '/studio';
+const studioUrl = novel => novel ? (novel.owner ? '/account/novels/' : '/studio/novels/') + novel.slug : '/studio';
 const chapterUrl = (chapter, novel) => (novel ? bookUrl(novel) : '') + '/read/' + chapter.slug;
 const chapterIdentity = (chapter, novel) => novel ? novel.slug + '/' + chapter.slug : chapter.slug;
 function folioMark(opening, slug) {
@@ -67,7 +67,9 @@ ${chapters.length ? `<ol class="chapter-list">${chapters.slice(-3).reverse().map
 export function index(chapters, links) {
   const novel = links.novel;
   return layout(novel?.title ?? 'Chapters', `<section class="catalog chapter-index">${novel ?
-    `<a href="/novels">← All novels</a><h1>${safe(novel.title)}</h1><p class="synopsis">${safe(novel.synopsis)}</p><h2>Chapters</h2>` : '<h1>Chapters</h1>'}
+    `<a href="/novels">← All novels</a><h1>${safe(novel.title)}</h1>
+<p>By <a href="${memberUrl(novel.owner ?? 'owner')}">${safe(novel.authorName ?? author)}</a></p>
+<p class="synopsis">${safe(novel.synopsis)}</p><h2>Chapters</h2>` : '<h1>Chapters</h1>'}
 ${chapters.length ? `<a class="chapter-turn index-resume" data-index-resume hidden>
 <span class="folio-mark" aria-hidden="true"></span><span class="chapter-turn-copy">
 <span class="edition">Continue reading</span><strong data-resume-title></strong></span></a>
@@ -79,16 +81,18 @@ ${chapters.length ? `<a class="chapter-turn index-resume" data-index-resume hidd
 
 export function novelShelf(novels, links) {
   const novelCard = (novel, href) => `<li><a href="${href}"><strong>${safe(novel.title)}</strong></a>
+${novel.authorName ? `<p>By ${safe(novel.authorName)}</p>` : ''}
 ${novel.synopsis ? `<p class="synopsis">${safe(novel.synopsis)}</p>` : ''}</li>`;
   return layout('Novels', `<section class="catalog"><h1>Novels</h1><ul class="novel-shelf">
 ${novelCard({ title }, '/chapters')}${novels.map(({ novel }) => novelCard(novel, bookUrl(novel))).join('')}</ul></section>`, links);
 }
 
-export function novelStudio(novels, links) {
-  return layout('Manage novels', `<section class="studio"><h1>Manage novels</h1><ul>
-<li><a href="/studio">${title}</a></li>${novels.map(novel =>
+export function novelStudio(novels, links, person) {
+  const prefix = person ? '/account/novels' : '/studio/novels';
+  return layout('Manage novels', `<section class="studio">${person ? '<a href="/account">← Account</a>' : ''}<h1>Manage novels</h1><ul>
+${person ? '' : `<li><a href="/studio">${title}</a></li>`}${novels.map(novel =>
     `<li><a href="${studioUrl(novel)}">${safe(novel.title)}</a></li>`).join('')}</ul>
-<form method="post" action="/studio/novels"><h2>Create a novel</h2>
+<form method="post" action="${prefix}"><h2>Create a novel</h2>
 <label>Novel URL slug<input name="slug" required maxlength="96" pattern="[a-z0-9]+(-[a-z0-9]+)*"></label>
 <label>Novel title<input name="title" required maxlength="160"></label>
 <label>Synopsis<textarea name="synopsis" rows="5" maxlength="1500"></textarea></label>
@@ -100,12 +104,14 @@ const postDate = post => `<time datetime="${safe(post.created)}">${safe(post.cre
 const postImage = (post, base) => post.media ? `<img src="${postUrl(post, base)}/image.webp" alt="${safe(post.alt)}"
  width="${post.media.width}" height="${post.media.height}" loading="lazy" decoding="async">` : '';
 
-export function profilePage(bio, posts, links, person) {
+export function profilePage(bio, posts, links, person, novels = []) {
   const name = person?.name ?? author;
   const base = person ? memberUrl(person.handle) : '/profile';
   return layout(name, `<section class="catalog profile"><h1>${safe(name)}</h1>
 ${person ? `<p>@${safe(person.handle)}</p>` : '<p><a href="/novels">Browse novels</a></p>'}
 ${bio ? `<p class="synopsis">${safe(bio)}</p>` : ''}
+${novels.length ? `<h2>Novels</h2><ul>${novels.map(({ novel }) =>
+    `<li><a href="${bookUrl(novel)}">${safe(novel.title)}</a></li>`).join('')}</ul>` : ''}
 <h2>Posts</h2>${posts.items.length ? `<ol class="post-grid">${posts.items.map(post =>
     `<li><a href="${postUrl(post, base)}" aria-label="${safe((post.body || post.alt).slice(0, 120))}">${postImage(post, base)}
 <span>${safe((post.body || post.alt).slice(0, 160))}</span></a>${postDate(post)}</li>`).join('')}</ol>` :
@@ -126,6 +132,7 @@ export function signInPage(member, links) {
   return layout('Account', `<section class="studio"><h1>Account</h1>${member ?
     `<p>Signed in as <a href="${memberUrl(member.handle)}">${safe(member.name)}</a>.</p>
 <p><a href="${member.handle === 'owner' ? '/studio/profile' : '/account/profile'}">Edit profile and posts</a></p>
+<p><a href="${member.handle === 'owner' ? '/studio/novels' : '/account/novels'}">Manage novels</a></p>
 <form action="/account/sign-out" method="post"><button class="button">Sign out</button></form>` :
     `<form action="/account" method="post">
 <label>Account handle<input name="handle" autocomplete="username" required maxlength="32"></label>
@@ -293,7 +300,9 @@ ${chapterHeading(sample, opening, 'h3')}</section>`).join('');
 <small class="publication-state">${state}</small></li>`;
   }).join('');
   return layout('Author studio', `<section class="studio"><a href="${bookUrl(novel)}">← Chapter index</a><h1>Author studio</h1>
-${novel ? `<h2>${safe(novel.title)}</h2>` : ''}<p class="actions"><a href="/studio/novels">Manage novels</a><a href="/studio/profile">Profile studio</a><a href="/studio/accounts">Invite a reader</a></p>
+${novel ? `<h2>${safe(novel.title)}</h2>` : ''}<p class="actions">${novel?.owner ?
+    '<a href="/account/novels">Manage novels</a><a href="/account/profile">Profile studio</a>' :
+    '<a href="/studio/novels">Manage novels</a><a href="/studio/profile">Profile studio</a><a href="/studio/accounts">Invite a reader</a>'}</p>
 ${message ? `<p role="status" class="notice">${safe(message)}</p>` : ''}
 <div class="studio-layout"><aside><h2>Chapters</h2><p><a href="${editor}">New chapter</a></p>
 ${records.length ? `<ul>${chapterList}</ul>` : '<p>No chapters yet.</p>'}</aside>

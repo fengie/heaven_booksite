@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { constants } from 'node:fs';
 import { access, link, mkdir, open, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { memberHandle } from './community.mjs';
 
 export const slugPattern = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 export const validSlug = slug => typeof slug === 'string' && slug.length <= 96 && slugPattern.test(slug);
@@ -15,7 +16,9 @@ export function createNovelCatalog(directory) {
     try {
       const novel = JSON.parse(await readFile(join(folder(slug), 'novel.json'), 'utf8'));
       if (novel.slug !== slug || typeof novel.title !== 'string' || !novel.title ||
-          typeof novel.synopsis !== 'string') throw new Error('Invalid saved novel.');
+          typeof novel.synopsis !== 'string' || (novel.owner !== undefined &&
+          (typeof novel.owner !== 'string' || novel.owner === 'owner' || !memberHandle.test(novel.owner) ||
+            typeof novel.authorName !== 'string' || !novel.authorName))) throw new Error('Invalid saved novel.');
       return novel;
     } catch (error) {
       if (error.code === 'ENOENT') return null;
