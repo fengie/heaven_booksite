@@ -140,8 +140,9 @@ export function signInPage(member, links) {
 <button class="button primary">Sign in</button></form>`}</section>`, links, true);
 }
 
-export function inviteStudio(links, invited) {
+export function inviteStudio(links, invited, message) {
   return layout('Invite a reader', `<section class="studio"><a href="/studio">← Author studio</a><h1>Invite a reader</h1>
+${message ? `<p role="status" class="notice">${safe(message)}</p>` : ''}
 ${invited ? `<p>Give <strong>${safe(invited.handle)}</strong> this access key privately. It is shown once.</p>
 <p><code>${safe(invited.key)}</code></p>` : ''}
 <form action="/studio/accounts" method="post">
@@ -150,7 +151,12 @@ ${invited ? `<p>Give <strong>${safe(invited.handle)}</strong> this access key pr
 <button class="button primary">Create account</button></form>
 <form action="/studio/accounts" method="post"><h2>Reset a lost access key</h2>
 <label>Existing handle<input name="handle" required minlength="3" maxlength="32" pattern="[a-z][a-z0-9\\-]{2,31}"></label>
-<button name="intent" value="reset" class="button">Reset access key</button></form></section>`, links, true);
+<button name="intent" value="reset" class="button">Reset access key</button></form>
+<form action="/studio/accounts" method="post"><h2>Account visibility</h2>
+<p>Suspension signs the member out and hides their profile, posts, and novels. Restoring the account makes published work visible again.</p>
+<label>Member handle<input name="handle" required minlength="3" maxlength="32" pattern="[a-z][a-z0-9\\-]{2,31}"></label>
+<div class="actions"><button name="intent" value="suspend" class="button">Suspend account</button>
+<button name="intent" value="restore" class="button">Restore account</button></div></form></section>`, links, true);
 }
 
 function discussionView(discussion) {

@@ -134,10 +134,6 @@ export function createBooksite({ directory, origin, ownerToken, allowLoopbackPre
   const novels = createNovelCatalog(directory);
   const profile = createProfile(directory);
   const memberProfile = handle => createProfile(directory, handle);
-  const publishedNovels = async owner => (await Promise.all((await novels.list())
-    .filter(novel => owner === undefined || (novel.owner ?? 'owner') === owner)
-    .map(async novel => ({ novel, chapters: await publishedChapters(novels.chapters(novel.slug)) }))))
-    .filter(entry => entry.chapters.length);
   const navigation = { author: urlLink(links.author), patreon: urlLink(links.patreon), accounts: Boolean(ownerToken) };
   if (ownerToken && !/^[a-zA-Z0-9_-]{32,128}$/.test(ownerToken))
     throw Error('The owner token must contain 32–128 URL-safe characters.');
@@ -152,6 +148,12 @@ export function createBooksite({ directory, origin, ownerToken, allowLoopbackPre
   if (expected && !originUrl) throw Error('The studio requires an exact HTTPS origin outside a loopback preview.');
   const publicOrigin = originUrl?.protocol === 'https:' ? originUrl : null;
   const community = createCommunity(directory, ownerToken, Boolean(publicOrigin));
+  const novelVisible = async novel => !novel.owner || Boolean(await community.member(novel.owner));
+  const publishedNovels = async owner => (await Promise.all((await novels.list())
+    .filter(novel => owner === undefined || (novel.owner ?? 'owner') === owner)
+    .map(async novel => await novelVisible(novel) ?
+      { novel, chapters: await publishedChapters(novels.chapters(novel.slug)) } : null)))
+    .filter(entry => entry?.chapters.length);
 
   return createServer(async (request, response) => {
     const send = (status, body, headers = {}) => {
@@ -307,7 +309,15 @@ export function createBooksite({ directory, origin, ownerToken, allowLoopbackPre
           const form = await readFields(request, 2048);
           const handle = form?.getAll('handle').length === 1 ? form.get('handle') : '';
           const name = form?.getAll('name').length === 1 ? form.get('name').trim() : '';
-          const reset = form?.getAll('intent').length === 1 && form.get('intent') === 'reset';
+          const intent = form?.getAll('intent').length === 1 ? form.get('intent') : '';
+          const reset = intent === 'reset';
+          if (intent === 'suspend' || intent === 'restore') {
+            if (!memberHandle.test(handle) || handle === 'owner' ||
+                !await community.setSuspended(handle, intent === 'suspend'))
+              return failure(404, 'Account not found', 'Use an existing member handle.');
+            return send(200, inviteStudio(navigation, null,
+              intent === 'suspend' ? 'Account suspended.' : 'Account restored.'), noStore);
+          }
           if (!memberHandle.test(handle) || handle === 'owner' || (!reset && (!name || name.length > 80)))
             return failure(400, 'Check the account fields', 'Choose a handle and a display name.');
           const key = reset ? await community.reset(handle) : await community.invite(handle, name);
@@ -370,7 +380,7 @@ export function createBooksite({ directory, origin, ownerToken, allowLoopbackPre
       const novelRoute = /^\/novels\/([^/]+)(?:\/read\/([^/]+))?$/.exec(route);
       if (novelRoute) {
         const novel = await novels.read(novelRoute[1]);
-        if (novel) {
+        if (novel && await novelVisible(novel)) {
           const active = novels.chapters(novel.slug);
           const chapters = await publishedChapters(active);
           const scopedNavigation = { ...navigation, novel };

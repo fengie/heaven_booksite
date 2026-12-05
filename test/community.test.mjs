@@ -117,6 +117,22 @@ test('invited accounts can discuss published chapters and posts within their own
   assert.equal((await post(path, { intent: 'remove', id }, { cookie: owner })).status, 303);
   assert.doesNotMatch(await (await fetch(url + path)).text(), /A &lt;synthetic&gt; comment/);
   assert.match((await post('/account/sign-out', {}, { cookie })).headers.get('set-cookie'), /Max-Age=0/);
+  const suspension = { intent: 'suspend', handle: 'reader-one' };
+  assert.equal((await post('/studio/accounts', suspension, { cookie: secondCookie })).status, 401);
+  assert.equal((await post('/studio/accounts', suspension, { authorization })).status, 200);
+  assert.equal((await post('/account', { handle: 'reader-one', key })).status, 401);
+  assert.equal((await post(path, comment, { cookie })).status, 401);
+  for (const hidden of ['/people/reader-one', memberPost, novelPage, novelPage + '/read/sample']) {
+    assert.equal((await fetch(url + hidden)).status, 404, hidden);
+  }
+  assert.doesNotMatch(await (await fetch(url + '/novels')).text(), /An invited novel/);
+  assert.doesNotMatch(await (await fetch(url + '/sitemap.xml')).text(), /reader-story/);
+  assert.equal((await fetch(url + postPath)).status, 200);
+  assert.equal((await post('/studio/accounts', { intent: 'restore', handle: 'reader-one' }, { authorization })).status, 200);
+  assert.match(await (await fetch(url + novelPage + '/read/sample')).text(), /Independent member chapter/);
+  assert.equal((await fetch(url + memberPost)).status, 200);
+  assert.equal((await post(path, comment, { cookie })).status, 401);
+  await login('reader-one', key);
   const reset = await post('/studio/accounts', { intent: 'reset', handle: 'reader-one' }, { authorization });
   assert.equal(reset.status, 201);
   const newKey = (await reset.text()).match(/<code>([a-zA-Z0-9_-]{32})<\/code>/)[1];

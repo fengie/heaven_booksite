@@ -26,6 +26,8 @@ Use **Invite a reader** in the studio to create an account. Send the displayed h
 
 Members can also choose **Manage novels** from their account to create a novel and publish chapters under their own name. Their public profile lists published novels. Creators and the site owner can close or reopen comments on individual published chapters and posts. Existing comments stay readable while a discussion is closed.
 
+The owner can suspend or restore a member from **Invite a reader**. Suspension signs the member out and hides their profile, photos, posts, novels, and chapters. It preserves drafts and published records, so restoring the account makes its published work visible again. Previous sessions stay signed out.
+
 ## Book design review
 
 The reader and private preview offer Regular, Large, and Largest text. Choose Paper or Ink, or follow the device’s light or dark setting. Both choices carry across chapter navigation. With JavaScript disabled, the reader uses the regular size and follows the device’s palette.
