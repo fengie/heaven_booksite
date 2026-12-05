@@ -60,6 +60,25 @@ test('managed verification preserves the configured HTTPS origin and reads back 
   assert.deepEqual(requested, []);
 });
 
+test('checks the advertised sitemap origin without authenticating or following another URL', async () => {
+  const line = `Sitemap: ${origin}/sitemap.xml`;
+  const check = async (body, headers = noStore) => {
+    const { requests, fetchResponse } = transport(responses({
+      '/robots.txt': new Response(body, { headers })
+    }));
+    const result = await checkDeployedRevision(origin, sha, fetchResponse, undefined, undefined, { canonical:true });
+    assert.deepEqual(requests.at(-1), ['/robots.txt', 'GET']);
+    return result;
+  };
+  assert.equal((await check(`User-agent: *\nDisallow: /studio\n${line}\n`)).canonicalOrigin, 'verified');
+  for (const body of [
+    'Sitemap: https://old.example.test/sitemap.xml\n',
+    `${line}\nSitemap: https://old.example.test/sitemap.xml\n`,
+    'User-agent: *\nDisallow: /\n'
+  ]) await assert.rejects(check(body), /advertises a different sitemap origin/);
+  await assert.rejects(check(line, {}), /uncached HTTP 200/);
+});
+
 test('rejects unhealthy, stale, cached, redirected and unprotected deployments', async () => {
   const cases = [
     ['/healthz', new Response('unhealthy', { headers: noStore }), /storage health/],

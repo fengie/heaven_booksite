@@ -41,7 +41,12 @@ case "$1" in
     test "$(cat "$FIXTURE_STATE")" = "heaven-booksite:sha-$3"
     if [[ "$2" == https://* ]]; then
       test "$2" = "$BOOKSITE_ORIGIN"
-      test "$#" = 3
+      if [[ "$#" = 4 && "$4" == --check-canonical ]]; then
+        test "$2" = "$(cat "$FIXTURE_ORIGIN")"
+        test "$2" != "$FIXTURE_BAD_CANONICAL_ORIGIN"
+      else
+        test "$#" = 3
+      fi
       test -z "$BOOKSITE_OWNER_TOKEN"
       printf '%s\\n' "$3" >> "$FIXTURE_HTTPS_CHECKS"
       test "$2" != "$FIXTURE_UNREACHABLE_ORIGIN"
@@ -108,7 +113,7 @@ esac
           XDG_STATE_HOME: directory,
           BOOKSITE_PORT: '4173', FIXTURE_STATE: state, FIXTURE_OPERATIONS: operations,
           FIXTURE_ORIGIN: configuredOrigin, FIXTURE_APPLIED_ORIGINS: appliedOrigins,
-          FIXTURE_BAD_APPLIED_ORIGIN: '', FIXTURE_UNREACHABLE_ORIGIN: '',
+          FIXTURE_BAD_APPLIED_ORIGIN: '', FIXTURE_UNREACHABLE_ORIGIN: '', FIXTURE_BAD_CANONICAL_ORIGIN: '',
           FIXTURE_DIRECTORY: directory, FIXTURE_BACKUP_STOPPED: restartState, FIXTURE_BACKUP_FAIL: 'false',
           FIXTURE_HTTPS_CHECKS: httpsChecks, FIXTURE_UNHEALTHY_HTTPS_SHA: '',
           FIXTURE_MOUNT: 'volume:fixture-chapters', FIXTURE_UNHEALTHY_IMAGE: '',
@@ -145,6 +150,14 @@ test('origin changes restore the previous origin when HTTPS fails after replacem
   assert.deepEqual(rollout.operations(), Array(2).fill('heaven-booksite:sha-' + oldSha));
   assert.deepEqual(rollout.appliedOrigins(), [candidateOrigin, localOrigin]);
   assert.deepEqual(rollout.httpsChecks(), Array(4).fill(oldSha));
+});
+
+test('origin changes roll back a healthy site that advertises the wrong hostname', { skip: process.platform !== 'linux' }, t => {
+  const rollout = fixture(t, { changeOrigin: true });
+  const failed = rollout.run({ FIXTURE_BAD_CANONICAL_ORIGIN: candidateOrigin });
+  assert.equal(failed.status, 1, failed.stderr);
+  assert.match(failed.stderr, /Restored and verified Booksite release/);
+  assert.deepEqual(rollout.appliedOrigins(), [candidateOrigin, localOrigin]);
 });
 
 test('an already installed release must prove the configured origin, HTTPS health and volume without replacing it', { skip: process.platform !== 'linux' }, t => {
