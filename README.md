@@ -22,6 +22,8 @@ The [publishing and community research](PUBLISHING_RESEARCH.md) records platform
 
 Open **Profile studio** to update the public bio or publish a caption or image. Upload a JPEG, PNG, or WebP up to 5 MB and describe it for readers using assistive technology. The studio converts it to a WebP up to 1,600 pixels per side without metadata. Withdrawing a post removes its public page and image.
 
+Use **Invite a reader** in the studio to create an account. Send the displayed handle and access key privately. Signed-in members can edit their own profiles and posts and comment on published posts and chapters. Members may remove their own comments, post authors may moderate their post discussions, and the owner may moderate any discussion. If someone loses a key, confirm their identity before using the studio’s key reset. Reset ends the previous sessions and replaces the lost key.
+
 ## Book design review
 
 The reader and private preview offer Regular, Large, and Largest text. Choose Paper or Ink, or follow the device’s light or dark setting. Both choices carry across chapter navigation. With JavaScript disabled, the reader uses the regular size and follows the device’s palette.

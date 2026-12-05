@@ -1,6 +1,6 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 import { mkdir, open, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import sharp from 'sharp';
 
 export const postId = /^[0-9]{13}-[a-f0-9]{16}$/;
@@ -28,8 +28,9 @@ export async function imageForPost(file) {
   }
 }
 
-export function createProfile(directory) {
-  const root = join(directory, '.profiles', 'youhui-wugui');
+export function createProfile(directory, handle) {
+  const profiles = join(directory, '.profiles');
+  const root = handle ? join(profiles, 'members', handle) : join(profiles, 'youhui-wugui');
   const posts = join(root, 'posts');
   async function read(file) {
     try { return JSON.parse(await readFile(file, 'utf8')); }
@@ -45,7 +46,7 @@ export function createProfile(directory) {
       await writeFile(temp, JSON.stringify(value) + '\n', { flag: 'wx', mode: 0o600, flush: true });
       await rename(temp, join(dir, name));
       if (process.platform === 'linux') {
-        for (const path of new Set([dir, root, join(directory, '.profiles'), directory])) {
+        for (const path of new Set([dir, root, dirname(root), profiles, directory])) {
           const handle = await open(path, 'r');
           try { await handle.sync(); } finally { await handle.close(); }
         }

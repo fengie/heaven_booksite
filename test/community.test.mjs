@@ -1,0 +1,103 @@
+import assert from 'node:assert/strict';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import test from 'node:test';
+import { createBooksite } from '../server.mjs';
+
+test('invited accounts can discuss published chapters and posts within their own permissions', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'booksite-community-'));
+  const ownerToken = 'synthetic-owner-token-for-test-only-1234';
+  const origin = 'https://community.example.test';
+  const authorization = 'Basic ' + Buffer.from('owner:' + ownerToken).toString('base64');
+  let server, url;
+  async function start() {
+    server = createBooksite({ directory, ownerToken, origin });
+    await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+    url = 'http://127.0.0.1:' + server.address().port;
+  }
+  const stop = () => new Promise(resolve => server.close(resolve));
+  t.after(async () => {
+    if (server?.listening) await stop();
+    await rm(directory, { recursive: true, force: true, maxRetries: 3 });
+  });
+  const post = (path, fields, headers = {}) => fetch(url + path, {
+    method: 'POST', redirect: 'manual', headers: { origin, ...headers },
+    body: fields instanceof FormData ? fields : new URLSearchParams(fields)
+  });
+  const invite = async (handle, name) => {
+    const response = await post('/studio/accounts', { handle, name }, { authorization });
+    assert.equal(response.status, 201);
+    assert.equal(response.headers.get('cache-control'), 'no-store');
+    return (await response.text()).match(/<code>([a-zA-Z0-9_-]{32})<\/code>/)[1];
+  };
+  const login = async (handle, key) => {
+    const response = await post('/account', { handle, key });
+    assert.equal(response.status, 303);
+    const cookie = response.headers.get('set-cookie');
+    assert.match(cookie, /^__Host-booksite-member=.*; Path=\/; HttpOnly; SameSite=Lax; Max-Age=43200; Secure$/);
+    return cookie.split(';')[0];
+  };
+  await start();
+  assert.equal((await post('/studio/accounts', { handle: 'reader-one', name: 'Reader' })).status, 401);
+  const key = await invite('reader-one', 'Reader <one>');
+  const otherKey = await invite('reader-two', 'Reader two');
+  assert.equal((await post('/studio/accounts', { handle: 'reader-one', name: 'Another name' }, { authorization })).status, 409);
+  assert.equal((await post('/account', { handle: 'reader-one', key: otherKey })).status, 401);
+  const cookie = await login('reader-one', key);
+  const secondCookie = await login('reader-two', otherKey);
+  assert.equal((await fetch(url + '/studio', { headers: { cookie } })).status, 401);
+
+  const chapter = { slug: 'sample', title: 'Synthetic chapter', number: '1', body: 'Example.', revision: '' };
+  assert.equal((await post('/studio', { ...chapter, intent: 'publish' }, { authorization })).status, 303);
+  assert.equal((await post('/studio', { ...chapter, slug: 'draft', intent: 'draft' }, { authorization })).status, 303);
+  const path = '/read/sample';
+  const comment = { intent: 'comment', body: 'A <synthetic> comment.' };
+  assert.equal((await post(path, comment)).status, 401);
+  assert.equal((await post(path, comment, { cookie, origin: 'https://other.test' })).status, 403);
+  assert.equal((await post(path, comment, { cookie: cookie + '0' })).status, 401);
+  assert.equal((await post('/read/draft', comment, { cookie })).status, 404);
+  assert.equal((await post(path, comment, { cookie })).status, 303);
+
+  const entry = new FormData();
+  entry.set('body', 'A separate authored post.');
+  entry.set('alt', '');
+  entry.set('image', new File([], ''));
+  assert.equal((await post('/studio/profile/posts', entry, { authorization })).status, 303);
+  const profile = await (await fetch(url + '/profile')).text();
+  const postPath = profile.match(/href="(\/profile\/posts\/[^"]+)"/)[1];
+  assert.doesNotMatch(await (await fetch(url + postPath)).text(), /A &lt;synthetic&gt; comment/);
+  assert.equal((await post(postPath, { intent: 'comment', body: 'A comment on a post.' }, { cookie })).status, 303);
+  assert.equal((await post('/account/profile/posts', entry)).status, 401);
+  assert.equal((await post('/account/profile/posts', entry, { cookie })).status, 303);
+  const memberPage = await (await fetch(url + '/people/reader-one')).text();
+  const memberPost = memberPage.match(/href="(\/people\/reader-one\/posts\/[^"]+)"/)[1];
+  const memberPostId = memberPost.split('/').at(-1);
+  assert.equal((await post('/account/profile/withdraw', { id: memberPostId }, { cookie: secondCookie })).status, 404);
+  assert.equal((await post(memberPost, comment, { cookie: secondCookie })).status, 303);
+  const moderated = await (await fetch(url + memberPost, { headers: { cookie } })).text();
+  const memberComment = moderated.match(/name="id" value="([^"]+)"/)[1];
+  assert.equal((await post(memberPost, { intent: 'remove', id: memberComment }, { cookie })).status, 303);
+
+  await stop();
+  await start();
+  const page = await (await fetch(url + path, { headers: { cookie } })).text();
+  assert.match(page, /A &lt;synthetic&gt; comment/);
+  assert.match(page, /href="\/people\/reader-one">Reader &lt;one&gt;/);
+  assert.doesNotMatch(page, new RegExp(key));
+  const id = page.match(/name="id" value="([^"]+)"/)[1];
+  assert.equal((await post(path, { intent: 'remove', id }, { cookie: secondCookie })).status, 404);
+  assert.match(await (await fetch(url + postPath)).text(), /A comment on a post/);
+  const owner = await login('owner', ownerToken);
+  assert.equal((await post(path, { intent: 'remove', id }, { cookie: owner })).status, 303);
+  assert.doesNotMatch(await (await fetch(url + path)).text(), /A &lt;synthetic&gt; comment/);
+  assert.match((await post('/account/sign-out', {}, { cookie })).headers.get('set-cookie'), /Max-Age=0/);
+  const reset = await post('/studio/accounts', { intent: 'reset', handle: 'reader-one' }, { authorization });
+  assert.equal(reset.status, 201);
+  const newKey = (await reset.text()).match(/<code>([a-zA-Z0-9_-]{32})<\/code>/)[1];
+  assert.equal((await post('/account', { handle: 'reader-one', key })).status, 401);
+  assert.equal((await post(path, comment, { cookie })).status, 401);
+  const freshCookie = await login('reader-one', newKey);
+  assert.equal((await post('/account/profile/withdraw', { id: memberPostId }, { cookie: freshCookie })).status, 303);
+  assert.equal((await fetch(url + memberPost)).status, 404);
+});

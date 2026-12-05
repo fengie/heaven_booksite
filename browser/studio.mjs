@@ -557,6 +557,34 @@ test('the owner can upload, preview, publish and withdraw a chapter from a real 
   assert.equal(await page.getByRole('img').evaluate(image => image.naturalWidth), 48);
   await page.setViewportSize({ width: 1200, height: 900 });
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+
+  await page.goto('/studio/accounts');
+  await page.getByLabel('Account handle').fill('test-reader');
+  await page.getByLabel('Display name').fill('Synthetic Reader');
+  await page.getByRole('button', { name: 'Create account' }).click();
+  const accessKey = await page.locator('code').textContent();
+  assert.match(accessKey, /^[a-zA-Z0-9_-]{32}$/);
+  const member = await browser.newPage({ baseURL: origin, viewport: { width: 320, height: 840 } });
+  await member.goto('/account');
+  await member.getByLabel('Account handle').fill('test-reader');
+  await member.getByLabel('Access key').fill(accessKey);
+  await member.getByRole('button', { name: 'Sign in' }).click();
+  await member.getByRole('link', { name: 'Edit profile and posts' }).click();
+  await member.getByLabel('Caption').fill('A member’s synthetic photo');
+  await member.getByLabel('Image description').fill('Member test tile');
+  await member.getByLabel('Photo or artwork').setInputFiles({ name: 'tile.png', mimeType: 'image/png', buffer: tile });
+  await member.getByRole('button', { name: 'Publish post' }).click();
+  await member.waitForURL('/account/profile?status=post');
+  await member.goto('/people/test-reader');
+  await member.getByRole('link', { name: 'A member’s synthetic photo' }).click();
+  await member.getByRole('img', { name: 'Member test tile' }).evaluate(image => image.decode());
+  await member.getByLabel('Comment', { exact: true }).fill('A browser comment from an invited reader.');
+  await member.getByRole('button', { name: 'Post comment' }).click();
+  await member.getByText('A browser comment from an invited reader.', { exact: true }).waitFor();
+  assert.ok(await member.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  await member.setViewportSize({ width: 1200, height: 900 });
+  assert.ok(await member.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  await member.close();
 });
 
 test('authored cover and chapter layouts stay distinct and usable on narrow screens', { timeout: 15000 }, async t => {

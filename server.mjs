@@ -4,10 +4,11 @@ import { createServer } from 'node:http';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { chapterOpenings } from './chapter-design.mjs';
+import { createCommunity, memberHandle } from './community.mjs';
 import { createProfile, imageForPost, maxImageBytes, postId } from './profile.mjs';
 import { createLibrary, createNovelCatalog, validSlug } from './store.mjs';
-import { draftPreview, home, index, layout, novelShelf, novelStudio, ordered, profilePage, profilePost,
-  profileStudio, reader, sitemap, studio, studioConflict } from './view.mjs';
+import { draftPreview, home, index, inviteStudio, layout, novelShelf, novelStudio, ordered, profilePage,
+  profilePost, profileStudio, reader, signInPage, sitemap, studio, studioConflict } from './view.mjs';
 
 const maxBodyBytes = 2 * 1024 * 1024;
 const assets = new Map([
@@ -132,9 +133,10 @@ export function createBooksite({ directory, origin, ownerToken, allowLoopbackPre
   const library = createLibrary(directory);
   const novels = createNovelCatalog(directory);
   const profile = createProfile(directory);
+  const memberProfile = handle => createProfile(directory, handle);
   const publishedNovels = async () => (await Promise.all((await novels.list()).map(async novel =>
     ({ novel, chapters: await publishedChapters(novels.chapters(novel.slug)) })))).filter(entry => entry.chapters.length);
-  const navigation = { author: urlLink(links.author), patreon: urlLink(links.patreon) };
+  const navigation = { author: urlLink(links.author), patreon: urlLink(links.patreon), accounts: Boolean(ownerToken) };
   if (ownerToken && !/^[a-zA-Z0-9_-]{32,128}$/.test(ownerToken))
     throw Error('The owner token must contain 32–128 URL-safe characters.');
   const expected = ownerToken ? digest('owner:' + ownerToken) : null;
@@ -147,6 +149,7 @@ export function createBooksite({ directory, origin, ownerToken, allowLoopbackPre
   }
   if (expected && !originUrl) throw Error('The studio requires an exact HTTPS origin outside a loopback preview.');
   const publicOrigin = originUrl?.protocol === 'https:' ? originUrl : null;
+  const community = createCommunity(directory, ownerToken, Boolean(publicOrigin));
 
   return createServer(async (request, response) => {
     const send = (status, body, headers = {}) => {
@@ -160,6 +163,64 @@ export function createBooksite({ directory, origin, ownerToken, allowLoopbackPre
       const url = new URL(request.url, 'http://localhost');
       const route = url.pathname;
       const reading = request.method === 'GET' || request.method === 'HEAD';
+      const writing = request.method === 'POST';
+      const sameOrigin = originUrl && request.headers.origin === originUrl.origin;
+      const member = () => community.session(request.headers.cookie);
+      const allowRead = () => failure(405, 'Method unavailable', 'Open the page to read.', { Allow: 'GET, HEAD' });
+      const discuss = async (links, render, targetOwner = 'owner') => {
+        if (!community.enabled) return reading ? send(200, render(links), noStore) : allowRead();
+        if (reading) {
+          const comments = await community.list(route, url.searchParams.get('beforeComment'));
+          return send(200, render({ ...links, discussion: { target: route, targetOwner, member: await member(), ...comments } }), noStore);
+        }
+        if (!writing) return allowRead();
+        if (!sameOrigin) return failure(403, 'Request refused', 'Post from the discussion on this site.');
+        const signedIn = await member();
+        if (!signedIn) return failure(401, 'Sign in to post', 'Use your Booksite account to comment.');
+        const form = await readFields(request, 24 * 1024);
+        const intent = form?.getAll('intent').length === 1 ? form.get('intent') : '';
+        if (intent === 'comment') {
+          const body = form.getAll('body').length === 1 ? form.get('body').trim() : '';
+          if (!body || body.length > 1500) return failure(400, 'Check your comment', 'Use up to 1,500 characters.');
+          await community.comment(route, signedIn, body);
+        } else if (intent === 'remove') {
+          if (form.getAll('id').length !== 1 || !await community.remove(route, signedIn, form.get('id'), targetOwner))
+            return failure(404, 'Comment not found', 'Choose a comment you can remove.');
+        } else return failure(400, 'Check your comment', 'Use the discussion form to make changes.');
+        return send(303, '', { ...noStore, Location: route + '#discussion' });
+      };
+      const profileEditor = async (active, prefix, person) => {
+        if (route === prefix && reading) {
+          const before = url.searchParams.get('before');
+          const messages = { bio: 'Bio saved.', post: 'Post published.', withdrawn: 'Post withdrawn.' };
+          const status = url.searchParams.get('status');
+          const posts = await active.list({ before: postId.test(before) ? before : null });
+          return send(200, profileStudio(await active.bio(), posts, navigation,
+            Object.hasOwn(messages, status) ? messages[status] : '', person), noStore);
+        }
+        if (!writing) return allowRead();
+        if (route === prefix + '/bio') {
+          const form = await readFields(request, 8 * 1024);
+          const body = form?.get('body');
+          if (form?.getAll('body').length !== 1 || body.length > 600)
+            return failure(400, 'Check your bio', 'Keep your bio to 600 characters.');
+          await active.saveBio(body.trim());
+          return send(303, '', { ...noStore, Location: prefix + '?status=bio' });
+        }
+        if (route === prefix + '/posts') {
+          const post = await readPost(request);
+          if (!post) return failure(400, 'Check your post', 'Enter a caption or choose a JPEG, PNG, or WebP image up to 5 MB and describe it.');
+          await active.publish(post.body, post.alt, post.media);
+          return send(303, '', { ...noStore, Location: prefix + '?status=post' });
+        }
+        if (route === prefix + '/withdraw') {
+          const form = await readFields(request, 1024);
+          if (form?.getAll('id').length !== 1 || !await active.withdraw(form.get('id')))
+            return failure(404, 'Post not found', 'Choose a published post in your profile studio.');
+          return send(303, '', { ...noStore, Location: prefix + '?status=withdrawn' });
+        }
+        return failure(404, 'Page not found', 'Open the profile studio to manage posts.');
+      };
       if (route === '/healthz' && reading) {
         const headers = { ...noStore, 'Content-Type': 'text/plain; charset=utf-8' };
         try {
@@ -183,8 +244,9 @@ export function createBooksite({ directory, origin, ownerToken, allowLoopbackPre
         return send(200, await readFile(file), { 'Content-Type': type, 'Cache-Control': 'public, max-age=600' });
       }
 
-      const profileEditor = route === '/studio/profile' || route.startsWith('/studio/profile/');
-      if (route === '/studio' || route === '/studio/novels' || route.startsWith('/studio/novels/') || profileEditor) {
+      const ownerProfileEditor = route === '/studio/profile' || route.startsWith('/studio/profile/');
+      if (route === '/studio' || route === '/studio/accounts' || route === '/studio/novels' ||
+          route.startsWith('/studio/novels/') || ownerProfileEditor) {
         if (!expected) return failure(503, 'Author studio', 'Chapter publishing is unavailable on this instance.');
         const authorization = request.headers.authorization;
         const credential = authorization?.startsWith('Basic ') && authorization.length < 512
@@ -194,39 +256,22 @@ export function createBooksite({ directory, origin, ownerToken, allowLoopbackPre
             { 'WWW-Authenticate': 'Basic realm="Shattered Dao Heart studio", charset="UTF-8"' });
         if (!reading && request.method !== 'POST')
           return failure(405, 'Method unavailable', 'Use the author studio to submit changes.', { Allow: 'GET, HEAD, POST' });
-        if (request.method === 'POST' && request.headers.origin !== originUrl.origin)
+        if (writing && !sameOrigin)
           return failure(403, 'Request refused', 'Open the author studio from the main site before submitting.');
-        if (profileEditor) {
-          if (route === '/studio/profile' && reading) {
-            const before = url.searchParams.get('before');
-            const messages = { bio: 'Bio saved.', post: 'Post published.', withdrawn: 'Post withdrawn.' };
-            const status = url.searchParams.get('status');
-            const posts = await profile.list({ before: postId.test(before) ? before : null });
-            return send(200, profileStudio(await profile.bio(), posts, navigation,
-              Object.hasOwn(messages, status) ? messages[status] : ''), noStore);
-          }
-          if (request.method === 'POST' && route === '/studio/profile/bio') {
-            const form = await readFields(request, 8 * 1024);
-            const body = form?.get('body');
-            if (form?.getAll('body').length !== 1 || body.length > 600)
-              return failure(400, 'Check your bio', 'Keep your bio to 600 characters.');
-            await profile.saveBio(body.trim());
-            return send(303, '', { ...noStore, Location: '/studio/profile?status=bio' });
-          }
-          if (request.method === 'POST' && route === '/studio/profile/posts') {
-            const post = await readPost(request);
-            if (!post) return failure(400, 'Check your post', 'Enter a caption or choose a JPEG, PNG, or WebP image up to 5 MB and describe it.');
-            await profile.publish(post.body, post.alt, post.media);
-            return send(303, '', { ...noStore, Location: '/studio/profile?status=post' });
-          }
-          if (request.method === 'POST' && route === '/studio/profile/withdraw') {
-            const form = await readFields(request, 1024);
-            if (form?.getAll('id').length !== 1 || !await profile.withdraw(form.get('id')))
-              return failure(404, 'Post not found', 'Choose a published post in your profile studio.');
-            return send(303, '', { ...noStore, Location: '/studio/profile?status=withdrawn' });
-          }
-          return failure(404, 'Page not found', 'Open the profile studio to manage posts.');
+        if (route === '/studio/accounts') {
+          if (reading) return send(200, inviteStudio(navigation), noStore);
+          const form = await readFields(request, 2048);
+          const handle = form?.getAll('handle').length === 1 ? form.get('handle') : '';
+          const name = form?.getAll('name').length === 1 ? form.get('name').trim() : '';
+          const reset = form?.getAll('intent').length === 1 && form.get('intent') === 'reset';
+          if (!memberHandle.test(handle) || handle === 'owner' || (!reset && (!name || name.length > 80)))
+            return failure(400, 'Check the account fields', 'Choose a handle and a display name.');
+          const key = reset ? await community.reset(handle) : await community.invite(handle, name);
+          if (reset && !key) return failure(404, 'Account not found', 'Use an existing member handle.');
+          if (!key) return failure(409, 'Handle already used', 'Choose another account handle.');
+          return send(201, inviteStudio(navigation, { handle, key }), noStore);
         }
+        if (ownerProfileEditor) return await profileEditor(profile, '/studio/profile');
         if (route === '/studio/novels') {
           if (reading) return send(200, novelStudio(await novels.list(), navigation), noStore);
           const novel = await readNovel(request);
@@ -257,21 +302,46 @@ export function createBooksite({ directory, origin, ownerToken, allowLoopbackPre
         return send(200, studio(records, selected, scopedNavigation, message), noStore);
       }
 
-      if (!reading) return failure(405, 'Method unavailable', 'Open the chapter index to read.', { Allow: 'GET, HEAD' });
-      if (route === '/profile') {
-        const before = url.searchParams.get('before');
-        return send(200, profilePage(await profile.bio(), await profile.list({ before: postId.test(before) ? before : null }), navigation), noStore);
+      if (route === '/account/profile' || route.startsWith('/account/profile/')) {
+        if (writing && !sameOrigin) return failure(403, 'Request refused', 'Edit your profile from this site.');
+        const person = await member();
+        if (!person || person.handle === 'owner') return failure(401, 'Sign in as a member', 'Open your member account before editing.');
+        return await profileEditor(memberProfile(person.handle), '/account/profile', person);
       }
-      const postRoute = /^\/profile\/posts\/([^/]+)(\/image\.webp)?$/.exec(route);
-      if (postRoute) {
-        const post = await profile.get(postRoute[1]);
-        if (!post?.published || (postRoute[2] && !post.media))
+      if (route === '/account' || route === '/account/sign-out') {
+        if (!community.enabled) return failure(404, 'Page not found', 'This site is serving the reader.');
+        if (reading && route === '/account') return send(200, signInPage(await member(), navigation), noStore);
+        if (!writing || !['/account', '/account/sign-out'].includes(route)) return allowRead();
+        if (!sameOrigin) return failure(403, 'Request refused', 'Sign in from this site.');
+        if (route === '/account/sign-out')
+          return send(303, '', { ...noStore, 'Set-Cookie': community.endSession(), Location: '/account' });
+        const form = await readFields(request, 2048);
+        const handle = form?.getAll('handle').length === 1 ? form.get('handle') : '';
+        const key = form?.getAll('key').length === 1 ? form.get('key') : '';
+        const cookie = await community.authenticate(handle, key);
+        if (!cookie) return failure(401, 'Sign-in failed', 'Check the handle and access key.');
+        return send(303, '', { ...noStore, 'Set-Cookie': cookie, Location: '/account' });
+      }
+      const profileRoute = /^\/(?:profile|people\/([^/]+))(?:\/posts\/([^/]+)(\/image\.webp)?)?$/.exec(route);
+      if (profileRoute) {
+        const [, handle, id, image] = profileRoute;
+        const person = handle && community.enabled && handle !== 'owner' ? await community.member(handle) : null;
+        if (handle && !person) return failure(404, 'Profile not found', 'The account could not be found.');
+        const active = person ? memberProfile(person.handle) : profile;
+        if (!id) {
+          if (!reading) return allowRead();
+          const before = url.searchParams.get('before');
+          const posts = await active.list({ before: postId.test(before) ? before : null });
+          return send(200, profilePage(await active.bio(), posts, navigation, person), noStore);
+        }
+        const post = await active.get(id);
+        if (!post?.published || (image && !post.media))
           return failure(404, 'Post not found', 'The profile lists published posts.');
-        if (postRoute[2]) return send(200, Buffer.from(post.media.bytes, 'base64'),
-          { ...noStore, 'Content-Type': 'image/webp' });
-        return send(200, profilePost(post, navigation), noStore);
+        if (image) return reading ? send(200, Buffer.from(post.media.bytes, 'base64'),
+          { ...noStore, 'Content-Type': 'image/webp' }) : allowRead();
+        return await discuss(navigation, scoped => profilePost(post, scoped, person), person?.handle);
       }
-      if (route === '/novels') return send(200, novelShelf(await publishedNovels(), navigation), noStore);
+      if (route === '/novels') return reading ? send(200, novelShelf(await publishedNovels(), navigation), noStore) : allowRead();
       const novelRoute = /^\/novels\/([^/]+)(?:\/read\/([^/]+))?$/.exec(route);
       if (novelRoute) {
         const novel = await novels.read(novelRoute[1]);
@@ -279,10 +349,10 @@ export function createBooksite({ directory, origin, ownerToken, allowLoopbackPre
           const active = novels.chapters(novel.slug);
           const chapters = await publishedChapters(active);
           const scopedNavigation = { ...navigation, novel };
-          if (!novelRoute[2] && chapters.length) return send(200, index(chapters, scopedNavigation), noStore);
+          if (!novelRoute[2] && chapters.length) return reading ? send(200, index(chapters, scopedNavigation), noStore) : allowRead();
           const position = chapters.findIndex(chapter => chapter.slug === novelRoute[2]);
           const chapter = position === -1 ? null : (await active.read(novelRoute[2]))?.published;
-          if (chapter) return send(200, reader(chapter, chapters[position - 1], chapters[position + 1], scopedNavigation), noStore);
+          if (chapter) return await discuss(scopedNavigation, scoped => reader(chapter, chapters[position - 1], chapters[position + 1], scoped));
         }
         return failure(404, 'Page not found', 'The novel shelf lists published works.');
       }
@@ -290,6 +360,7 @@ export function createBooksite({ directory, origin, ownerToken, allowLoopbackPre
           !(publicOrigin && route === '/sitemap.xml'))
         return failure(404, 'Page not found', 'The chapter index lists all published chapters.');
       const chapters = await publishedChapters(library);
+      if (!reading && !route.startsWith('/read/')) return allowRead();
       if (route === '/sitemap.xml')
         return send(200, sitemap(chapters, publicOrigin, await publishedNovels()), { ...noStore, 'Content-Type': 'application/xml; charset=utf-8' });
       if (route === '/') return send(200, home(chapters, navigation), noStore);
@@ -298,7 +369,7 @@ export function createBooksite({ directory, origin, ownerToken, allowLoopbackPre
       const position = chapters.findIndex(chapter => chapter.slug === slug);
       const chapter = position === -1 ? null : (await library.read(slug))?.published;
       if (!chapter) return failure(404, 'Chapter not found', 'The chapter index lists all published chapters.');
-      return send(200, reader(chapter, chapters[position - 1], chapters[position + 1], navigation), noStore);
+      return await discuss(navigation, scoped => reader(chapter, chapters[position - 1], chapters[position + 1], scoped));
     } catch {
       if (!response.headersSent && !response.destroyed)
         failure(500, 'The page could not be loaded', 'Try again in a moment.');
