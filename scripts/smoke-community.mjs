@@ -57,12 +57,20 @@ if (mode === 'seed') {
   assert.equal((await post('/account/profile/posts', form, headers)).status, 303);
   const photo = (await text(profilePath)).match(/href="(\/people\/synthetic-reader\/posts\/[^"]+)"/)?.[1];
   assert.ok(photo);
+  assert.equal((await post(chapterPath, { intent: 'close' }, headers)).status, 303);
+  assert.equal((await post('/studio/accounts', { intent: 'suspend', handle }, { authorization })).status, 200);
   // The orchestrating shell captures this ephemeral test credential, without logging it.
-  process.stdout.write(JSON.stringify({ key, photo }));
+  process.stdout.write(JSON.stringify({ key, photo, staleCookie: headers.cookie }));
 } else {
   const chunks = [];
   for await (const chunk of process.stdin) chunks.push(chunk);
-  const { key, photo } = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+  const { key, photo, staleCookie } = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+  assert.equal((await post('/account', { handle, key })).status, 401);
+  for (const path of [profilePath, bookPath, chapterPath, photo, photo + '/image.webp']) {
+    assert.equal((await get(path)).status, 404, path);
+  }
+  assert.equal((await post('/studio/accounts', { intent: 'restore', handle }, { authorization })).status, 200);
+  assert.doesNotMatch(await text('/account', { cookie: staleCookie }), /Signed in as/);
   const headers = await signIn(key);
   assert.match(await text('/account', headers), /Signed in as/);
   const profile = await text(profilePath);
@@ -70,12 +78,15 @@ if (mode === 'seed') {
   assert.ok(profile.includes(photo));
   const chapter = await text(chapterPath);
   assert.ok(chapter.includes(title) && chapter.includes(note));
+  assert.match(chapter, /Comments are closed/);
   assert.ok(!chapter.includes(key) && !profile.includes(key));
+  assert.equal((await post(chapterPath, { intent: 'reopen' }, headers)).status, 303);
+  assert.doesNotMatch(await text(chapterPath), /Comments are closed/);
   assert.ok((await text(photo)).includes(picture));
   const asset = await get(photo + '/image.webp');
   assert.equal(asset.status, 200);
   assert.equal(asset.headers.get('content-type'), 'image/webp');
   const bytes = Buffer.from(await asset.arrayBuffer());
   assert.equal(bytes.toString('ascii', 8, 12), 'WEBP');
-  console.log('Booksite restored an invited account, its novel, comment and photo.');
+  console.log('Booksite restored suspension and discussion settings, along with the invited account, novel, comment and photo.');
 }
