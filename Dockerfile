@@ -1,6 +1,7 @@
 FROM node:22-bookworm-slim@sha256:be979e5523c76fa4d5ca4ebd3099078f220aa47ec39c48ad5b5df9314debd6eb
 WORKDIR /app
-COPY --chown=node:node package.json server.mjs store.mjs view.mjs cover-design.mjs chapter-design.mjs design-variants.mjs site.css site.js newsreader-16pt-regular.woff2 Newsreader-OFL.txt ./
+COPY --chown=node:node package.json package-lock.json server.mjs store.mjs profile.mjs view.mjs cover-design.mjs chapter-design.mjs design-variants.mjs site.css site.js newsreader-16pt-regular.woff2 Newsreader-OFL.txt ./
+RUN npm ci --omit=dev --ignore-scripts
 RUN install -d -m 0700 -o node -g node /data
 ARG RAILWAY_GIT_COMMIT_SHA
 ARG BOOKSITE_SOURCE_SHA=${RAILWAY_GIT_COMMIT_SHA}

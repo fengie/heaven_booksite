@@ -18,7 +18,7 @@ ${studio ? '<meta name="robots" content="noindex,nofollow">' : ''}
 <script src="/site.js" defer></script></head>
 <body><a class="skip" href="#main">Skip to content</a>
 <header class="mast"><a class="brand" href="/" aria-label="Shattered Dao Heart home"><span lang="zh">心</span> Shattered Dao Heart</a>
-<nav aria-label="Main"><a href="/novels">Novels</a><a href="${bookUrl(links.novel)}">Chapters</a>${link('Patreon', links.patreon)}${link('Author links', links.author)}</nav></header>
+<nav aria-label="Main"><a href="/novels">Novels</a><a href="${bookUrl(links.novel)}">Chapters</a><a href="/profile">Profile</a>${link('Patreon', links.patreon)}${link('Author links', links.author)}</nav></header>
 <main id="main">${content}</main>
 <footer class="foot"><a href="/">Shattered Dao Heart</a><span>Written and illustrated by ${author}</span><a href="/studio">Author studio</a></footer>
 </body></html>`;
@@ -41,7 +41,7 @@ ${folioMark(selectChapterOpening(chapter, novel), chapterIdentity(chapter, novel
 <span aria-hidden="true">→</span></a></li>`;
 
 export function sitemap(chapters, origin, novels = []) {
-  const paths = ['/', '/chapters', '/novels', ...chapters.map(chapter => chapterUrl(chapter)),
+  const paths = ['/', '/chapters', '/novels', '/profile', ...chapters.map(chapter => chapterUrl(chapter)),
     ...novels.flatMap(({ novel, chapters }) => [bookUrl(novel), ...chapters.map(chapter => chapterUrl(chapter, novel))])];
   const locations = paths.map(path => `<url><loc>${safe(new URL(path, origin).href)}</loc></url>`);
   return `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${locations.join('\n')}\n</urlset>\n`;
@@ -93,6 +93,46 @@ export function novelStudio(novels, links) {
 <label>Novel title<input name="title" required maxlength="160"></label>
 <label>Synopsis<textarea name="synopsis" rows="5" maxlength="1500"></textarea></label>
 <button class="button primary" type="submit">Create novel</button></form></section>`, links, true);
+}
+
+const postUrl = post => '/profile/posts/' + post.id;
+const postDate = post => `<time datetime="${safe(post.created)}">${safe(post.created.slice(0, 10))}</time>`;
+const postImage = post => post.media ? `<img src="${postUrl(post)}/image.webp" alt="${safe(post.alt)}"
+ width="${post.media.width}" height="${post.media.height}" loading="lazy" decoding="async">` : '';
+
+export function profilePage(bio, posts, links) {
+  return layout(author, `<section class="catalog profile"><h1>${author}</h1>
+${bio ? `<p class="synopsis">${safe(bio)}</p>` : ''}<p><a href="/novels">Browse novels</a></p>
+<h2>Posts</h2>${posts.items.length ? `<ol class="post-grid">${posts.items.map(post =>
+    `<li><a href="${postUrl(post)}" aria-label="${safe((post.body || post.alt).slice(0, 120))}">${postImage(post)}
+<span>${safe((post.body || post.alt).slice(0, 160))}</span></a>${postDate(post)}</li>`).join('')}</ol>` :
+    '<p class="empty">Posts will appear here when published.</p>'}
+${posts.next ? `<a href="/profile?before=${posts.next}">Older posts</a>` : ''}</section>`, links);
+}
+
+export function profilePost(post, links) {
+  return layout((post.body || post.alt).slice(0, 100), `<article class="catalog profile"><p><a href="/profile">← ${author}’s profile</a></p>
+<h1>Post</h1><p>${postDate(post)}</p>${postImage(post)}
+${post.body ? `<p class="post-caption">${safe(post.body)}</p>` : ''}</article>`, links);
+}
+
+export function profileStudio(bio, posts, links, message) {
+  return layout('Profile studio', `<section class="studio profile"><a href="/studio">← Author studio</a><h1>Profile studio</h1>
+${message ? `<p role="status">${safe(message)}</p>` : ''}
+<form method="post" action="/studio/profile/bio"><h2>Bio</h2>
+<label>Public bio<textarea name="body" rows="4" maxlength="600">${safe(bio)}</textarea></label>
+<button class="button" type="submit">Save bio</button></form>
+<form method="post" action="/studio/profile/posts" enctype="multipart/form-data"><h2>New post</h2>
+<label>Caption<textarea name="body" rows="5" maxlength="2000"></textarea></label>
+<label>Photo or artwork<input type="file" name="image" accept="image/jpeg,image/png,image/webp"></label>
+<label>Image description<input name="alt" maxlength="300"></label>
+<p>Add an image description if you upload a photo or illustration.</p>
+<button class="button primary" type="submit">Publish post</button></form>
+${posts.items.length ? `<h2>Published posts</h2><ol>${posts.items.map(post =>
+    `<li><a href="${postUrl(post)}">${safe((post.body || post.alt).slice(0, 100))}</a>
+<form method="post" action="/studio/profile/withdraw"><input type="hidden" name="id" value="${post.id}">
+<button class="button" type="submit">Withdraw post</button></form></li>`).join('')}</ol>` : ''}
+${posts.next ? `<a href="/studio/profile?before=${posts.next}">Older posts</a>` : ''}</section>`, links, true);
 }
 
 function chapterProse(chapter, opening, trackPosition = false) {
@@ -204,7 +244,7 @@ ${chapterHeading(sample, opening, 'h3')}</section>`).join('');
 <small class="publication-state">${state}</small></li>`;
   }).join('');
   return layout('Author studio', `<section class="studio"><a href="${bookUrl(novel)}">← Chapter index</a><h1>Author studio</h1>
-${novel ? `<h2>${safe(novel.title)}</h2>` : ''}<p><a href="/studio/novels">Manage novels</a></p>
+${novel ? `<h2>${safe(novel.title)}</h2>` : ''}<p class="actions"><a href="/studio/novels">Manage novels</a><a href="/studio/profile">Profile studio</a></p>
 ${message ? `<p role="status" class="notice">${safe(message)}</p>` : ''}
 <div class="studio-layout"><aside><h2>Chapters</h2><p><a href="${editor}">New chapter</a></p>
 ${records.length ? `<ul>${chapterList}</ul>` : '<p>No chapters yet.</p>'}</aside>
