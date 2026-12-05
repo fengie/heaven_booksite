@@ -64,6 +64,10 @@ test('the owner can upload, preview, publish and withdraw a chapter from a real 
   await page.addInitScript(() => {
     const read = File.prototype.text;
     File.prototype.text = function () {
+      if (this.name === 'chapter.txt' && window.rejectNextImport) {
+        window.rejectNextImport = false;
+        return Promise.reject(new Error('Synthetic intermittent file read failure'));
+      }
       if (this.name !== 'delayed.txt') return read.call(this);
       return new Promise(resolve => { window.finishDelayedImport = resolve; });
     };
@@ -103,9 +107,16 @@ test('the owner can upload, preview, publish and withdraw a chapter from a real 
   assert.equal(await editor.inputValue(), 'Edits made during import');
   await page.getByText('The editor changed while the file was loading. Choose the file again to import it.', { exact: true }).waitFor();
   assert.equal(await page.getByLabel('Load manuscript file').inputValue(), '');
-  await page.getByLabel('Load manuscript file').setInputFiles({
+  const filePicker = page.getByLabel('Load manuscript file');
+  const chapterFile = {
     name: 'chapter.txt', mimeType: 'text/plain', buffer: Buffer.from(importedChapter)
-  });
+  };
+  await page.evaluate(() => { window.rejectNextImport = true; });
+  await filePicker.setInputFiles(chapterFile);
+  await page.getByText('The file could not be opened.', { exact: true }).waitFor();
+  assert.equal(await filePicker.inputValue(), '');
+  assert.equal(await editor.inputValue(), 'Edits made during import');
+  await filePicker.setInputFiles(chapterFile);
   await page.getByRole('status').filter({ hasText: 'File loaded' }).waitFor();
   await page.getByLabel('Chapter opening').selectOption('inscription');
   const illustration = page.getByRole('checkbox', { name: 'Reserve space for a chapter illustration' });
