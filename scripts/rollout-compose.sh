@@ -1,0 +1,80 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+if [[ $# != 4 || ! "$2" =~ ^[a-f0-9]{40}$ || ! "$4" =~ ^[a-f0-9]{40}$ || "$2" == "$4" ]]; then
+  printf 'Usage: bash scripts/rollout-compose.sh CANDIDATE_ARCHIVE CANDIDATE_SHA PREVIOUS_ARCHIVE PREVIOUS_SHA\n' >&2
+  exit 2
+fi
+
+root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
+candidate_sha=$2
+previous_sha=$4
+project=${BOOKSITE_COMPOSE_PROJECT:-heaven-booksite}
+port=${BOOKSITE_PORT:-4173}
+if [[ ! "$project" =~ ^[a-z0-9][a-z0-9_-]*$ || ! "$port" =~ ^[1-9][0-9]{0,4}$ ]] || ((port > 65535)); then
+  printf 'Set a valid Compose project name and loopback port.\n' >&2
+  exit 2
+fi
+: "${BOOKSITE_CHAPTER_VOLUME:?Set the existing private chapter volume}"
+: "${BOOKSITE_ORIGIN:?Set the configured public HTTPS origin}"
+: "${BOOKSITE_OWNER_TOKEN:?Load the existing studio credential from the host secret store}"
+backend="http://127.0.0.1:$port"
+
+exec 9< "$root/compose.yaml"
+if ! flock -n 9; then
+  printf 'A rollout is already running from this checkout.\n' >&2
+  exit 1
+fi
+
+candidate=$(node "$root/scripts/import-verified-image.mjs" "$1" "$candidate_sha")
+previous=$(node "$root/scripts/import-verified-image.mjs" "$3" "$previous_sha")
+
+compose() {
+  local image=$1
+  shift
+  BOOKSITE_IMAGE="$image" docker compose -f "$root/compose.yaml" -p "$project" "$@"
+}
+
+verify_backend() {
+  local image=$1 revision=$2 container running_image expected_image mount
+  container=$(compose "$image" ps -q booksite) &&
+    [[ "$container" =~ ^[a-f0-9]{12,64}$ ]] &&
+    expected_image=$(docker image inspect --format '{{.Id}}' "$image") &&
+    running_image=$(docker inspect --format '{{.Image}}' "$container") &&
+    test "$running_image" = "$expected_image" &&
+    mount=$(docker inspect --format '{{range .Mounts}}{{if eq .Destination "/data"}}{{.Type}}:{{.Name}}{{end}}{{end}}' "$container") &&
+    test "$mount" = "volume:$BOOKSITE_CHAPTER_VOLUME" &&
+    node "$root/scripts/check-deployed-revision.mjs" "$backend" "$revision" --check-backend
+}
+
+replace_backend() {
+  local image=$1 revision=$2
+  compose "$image" up -d booksite &&
+    curl --fail --silent --show-error --retry 10 --retry-delay 1 --retry-max-time 15 \
+      --retry-all-errors --max-time 2 "$backend/healthz" >/dev/null &&
+    verify_backend "$image" "$revision"
+}
+
+if ! verify_backend "$previous" "$previous_sha"; then
+  printf 'The running Booksite does not match the verified previous release and chapter volume. No replacement was attempted.\n' >&2
+  exit 1
+fi
+
+restore_previous() {
+  if replace_backend "$previous" "$previous_sha"; then
+    printf 'Restored and verified Booksite release %s.\n' "$previous_sha" >&2
+  else
+    printf 'Rollback could not be verified. Check release %s and the original volume.\n' "$previous_sha" >&2
+  fi
+}
+
+trap 'restore_previous; exit 130' INT
+trap 'restore_previous; exit 143' TERM
+if replace_backend "$candidate" "$candidate_sha"; then
+  trap - INT TERM
+  printf 'Verified Booksite release %s on the existing chapter volume.\n' "$candidate_sha"
+else
+  trap - INT TERM
+  restore_previous
+  exit 1
+fi
