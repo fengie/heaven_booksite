@@ -44,22 +44,27 @@ export function createCommunity(directory, ownerToken, secure) {
   const lookup = handle => handle === owner.handle ? owner :
     typeof handle === 'string' && memberHandle.test(handle) ? read(join(accounts, handle + '.json')) : null;
   const publicMember = account => account ? { handle: account.handle, name: account.name } : null;
+  const sessionInput = (value, account) => value + '.' + account.keyHash + (account.sessionEpoch ? '.' + account.sessionEpoch : '');
   const cookie = (value, age) => `${cookieName}=${value}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${age}${secure ? '; Secure' : ''}`;
   const thread = target => join(root, 'comments', sha(target));
   const writes = new Map();
   const isClosed = async dir => (await read(join(dir, 'settings.json')))?.closed === true;
-  function writeThread(target, action) {
-    const previous = writes.get(target) ?? Promise.resolve();
-    const operation = previous.catch(() => {}).then(() => action(thread(target)));
-    writes.set(target, operation);
+  function writeRecord(id, action) {
+    const previous = writes.get(id) ?? Promise.resolve();
+    const operation = previous.catch(() => {}).then(action);
+    writes.set(id, operation);
     return operation.finally(() => {
-      if (writes.get(target) === operation) writes.delete(target);
+      if (writes.get(id) === operation) writes.delete(id);
     });
   }
+  const writeThread = (target, action) => writeRecord('thread:' + target, () => action(thread(target)));
 
   return {
     enabled: Boolean(key),
-    member: async handle => publicMember(await lookup(handle)),
+    async member(handle) {
+      const account = await lookup(handle);
+      return account && !account.suspended ? publicMember(account) : null;
+    },
     async invite(handle, name) {
       if (!key || typeof handle !== 'string' || !memberHandle.test(handle) || handle === owner.handle) return null;
       const accessKey = randomBytes(24).toString('base64url');
@@ -68,20 +73,31 @@ export function createCommunity(directory, ownerToken, secure) {
     },
     async reset(handle) {
       if (!key || handle === owner.handle) return null;
-      const account = await lookup(handle);
-      if (!account) return null;
-      const accessKey = randomBytes(24).toString('base64url');
-      await persist(accounts, handle, { ...account, keyHash: sha(accessKey) }, true);
-      return accessKey;
+      return writeRecord('account:' + handle, async () => {
+        const account = await lookup(handle);
+        if (!account) return null;
+        const accessKey = randomBytes(24).toString('base64url');
+        await persist(accounts, handle, { ...account, keyHash: sha(accessKey) }, true);
+        return accessKey;
+      });
+    },
+    setSuspended(handle, suspended) {
+      if (!key || handle === owner.handle) return false;
+      return writeRecord('account:' + handle, async () => {
+        const account = await lookup(handle);
+        if (!account) return false;
+        if (Boolean(account.suspended) === suspended) return true;
+        return persist(accounts, handle, { ...account, suspended, sessionEpoch: randomBytes(16).toString('hex') }, true);
+      });
     },
     async authenticate(handle, accessKey) {
       if (!key || typeof handle !== 'string' || !memberHandle.test(handle) ||
           typeof accessKey !== 'string' || !/^[a-zA-Z0-9_-]{32,128}$/.test(accessKey)) return null;
       const account = await lookup(handle);
       const expected = account?.keyHash ?? '0'.repeat(64);
-      if (!matches(sha(accessKey), expected) || !account) return null;
+      if (!matches(sha(accessKey), expected) || !account || account.suspended) return null;
       const value = `${handle}.${Math.floor(Date.now() / 1000) + lifespan}`;
-      return cookie(`${value}.${sign(value + '.' + expected)}`, lifespan);
+      return cookie(`${value}.${sign(sessionInput(value, account))}`, lifespan);
     },
     endSession: () => cookie('', 0),
     async session(header) {
@@ -92,7 +108,8 @@ export function createCommunity(directory, ownerToken, secure) {
       if (rest.length || !memberHandle.test(handle) || !/^\d{10}$/.test(expiry) ||
           Number(expiry) <= Date.now() / 1000 || !/^[a-f0-9]{64}$/.test(signature)) return null;
       const account = await lookup(handle);
-      return account && matches(sign(`${handle}.${expiry}.${account.keyHash}`), signature) ? publicMember(account) : null;
+      return account && !account.suspended && matches(sign(sessionInput(`${handle}.${expiry}`, account)), signature) ?
+        publicMember(account) : null;
     },
     async list(target, before) {
       const dir = thread(target);

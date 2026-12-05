@@ -608,6 +608,19 @@ test('the owner can upload, preview, publish and withdraw a chapter from a real 
   await member.goto('/people/test-reader');
   await member.getByRole('link', { name: 'Synthetic Member Novel' }).click();
   assert.equal(await member.getByRole('link', { name: 'Synthetic Reader' }).getAttribute('href'), '/people/test-reader');
+  await page.setViewportSize({ width: 320, height: 840 });
+  await page.goto('/studio/accounts');
+  await page.getByLabel('Member handle').fill('test-reader');
+  await page.getByRole('button', { name: 'Suspend account' }).click();
+  await page.getByRole('status').filter({ hasText: 'Account suspended.' }).waitFor();
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  assert.equal((await member.goto('/people/test-reader')).status(), 404);
+  await page.getByLabel('Member handle').fill('test-reader');
+  await page.getByRole('button', { name: 'Restore account' }).click();
+  await page.getByRole('status').filter({ hasText: 'Account restored.' }).waitFor();
+  assert.equal((await member.goto('/people/test-reader')).status(), 200);
+  await member.goto('/account');
+  await member.getByRole('button', { name: 'Sign in' }).waitFor();
   await member.close();
 });
 
