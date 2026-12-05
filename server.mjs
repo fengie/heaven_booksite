@@ -79,10 +79,10 @@ async function readPost(request) {
   const alt = form.get('alt');
   const image = form.get('image');
   if (typeof body !== 'string' || body.length > 2000 ||
-      typeof alt !== 'string' || alt.length > 300 || !(image instanceof File)) return null;
+      typeof alt !== 'string' || alt.length > 300 || (!(image instanceof File) && image !== '')) return null;
   const text = body.trim();
   const description = alt.trim();
-  if (!image.size) return text ? { body: text, alt: '', media: null } : null;
+  if (image === '' || !image.size) return text ? { body: text, alt: '', media: null } : null;
   if (!description) return null;
   const media = await imageForPost(image);
   return media ? { body: text, alt: description, media } : null;

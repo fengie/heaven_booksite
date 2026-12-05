@@ -59,4 +59,8 @@ test('the owner publishes and withdraws a profile photo with public metadata rem
   assert.equal((await post('withdraw', new URLSearchParams({ id: path.split('/').at(-1) }))).status, 303);
   assert.equal((await fetch(url + path)).status, 404);
   assert.equal((await fetch(url + path + '/image.webp')).status, 404);
+  const textOnly = upload(new File([], ''), '');
+  textOnly.set('body', 'A text-only post.');
+  assert.equal((await post('posts', textOnly)).status, 303);
+  assert.match(await (await fetch(url + '/profile')).text(), /A text-only post/);
 });
