@@ -37,6 +37,7 @@ async function persist(directory, name, value, replace = false) {
 export function createCommunity(directory, ownerToken, secure) {
   const root = join(directory, '.community');
   const accounts = join(root, 'accounts');
+  const revocations = join(root, 'revocations');
   const cookieName = secure ? '__Host-booksite-member' : 'booksite-member';
   const key = ownerToken && createHmac('sha256', ownerToken).update('booksite/session/v1').digest();
   const sign = value => createHmac('sha256', key).update(value).digest('hex');
@@ -58,6 +59,23 @@ export function createCommunity(directory, ownerToken, secure) {
     });
   }
   const writeThread = (target, action) => writeRecord('thread:' + target, () => action(thread(target)));
+
+  async function authenticatedSession(header) {
+    if (!key || !header || header.length > 8192) return null;
+    const values = header.split(';').map(part => part.trim()).filter(part => part.startsWith(cookieName + '='));
+    if (values.length !== 1) return null;
+    const ticket = values[0].slice(cookieName.length + 1);
+    const parts = ticket.split('.');
+    const signature = parts.pop();
+    const [handle, expiry, nonce] = parts;
+    if ((parts.length !== 2 && parts.length !== 3) || !memberHandle.test(handle) ||
+        !/^\d{10}$/.test(expiry) || Number(expiry) <= Date.now() / 1000 ||
+        (nonce !== undefined && !/^[a-f0-9]{32}$/.test(nonce)) || !/^[a-f0-9]{64}$/.test(signature)) return null;
+    const account = await lookup(handle);
+    if (!account || account.suspended || !matches(sign(sessionInput(parts.join('.'), account)), signature)) return null;
+    return { account, handle, digest: sha(ticket), expiry: Number(expiry) };
+  }
+  const revokedFor = handle => read(join(revocations, handle + '.json'));
 
   return {
     enabled: Boolean(key),
@@ -96,20 +114,29 @@ export function createCommunity(directory, ownerToken, secure) {
       const account = await lookup(handle);
       const expected = account?.keyHash ?? '0'.repeat(64);
       if (!matches(sha(accessKey), expected) || !account || account.suspended) return null;
-      const value = `${handle}.${Math.floor(Date.now() / 1000) + lifespan}`;
+      const value = `${handle}.${Math.floor(Date.now() / 1000) + lifespan}.${randomBytes(16).toString('hex')}`;
       return cookie(`${value}.${sign(sessionInput(value, account))}`, lifespan);
     },
-    endSession: () => cookie('', 0),
+    async endSession(header) {
+      const active = await authenticatedSession(header);
+      if (active) {
+        const { handle } = active;
+        await writeRecord('revocations:' + handle, async () => {
+          const now = Date.now() / 1000;
+          const previous = await revokedFor(handle);
+          const current = Object.fromEntries(Object.entries(previous ?? {}).filter(([, expiry]) => expiry > now));
+          if (Object.hasOwn(current, active.digest)) return;
+          current[active.digest] = active.expiry;
+          await persist(revocations, handle, current, true);
+        });
+      }
+      return cookie('', 0);
+    },
     async session(header) {
-      if (!key || !header || header.length > 8192) return null;
-      const values = header.split(';').map(part => part.trim()).filter(part => part.startsWith(cookieName + '='));
-      if (values.length !== 1) return null;
-      const [handle, expiry, signature, ...rest] = values[0].slice(cookieName.length + 1).split('.');
-      if (rest.length || !memberHandle.test(handle) || !/^\d{10}$/.test(expiry) ||
-          Number(expiry) <= Date.now() / 1000 || !/^[a-f0-9]{64}$/.test(signature)) return null;
-      const account = await lookup(handle);
-      return account && !account.suspended && matches(sign(sessionInput(`${handle}.${expiry}`, account)), signature) ?
-        publicMember(account) : null;
+      const active = await authenticatedSession(header);
+      if (!active) return null;
+      const revoked = await revokedFor(active.handle);
+      return revoked && Object.hasOwn(revoked, active.digest) ? null : publicMember(active.account);
     },
     async list(target, before) {
       const dir = thread(target);

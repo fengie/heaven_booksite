@@ -441,7 +441,7 @@ export function createBooksite({ directory, origin, ownerToken, allowLoopbackPre
         if (!writing || !['/account', '/account/sign-out'].includes(route)) return allowRead();
         if (!sameOrigin) return failure(403, 'Request refused', 'Sign in from this site.');
         if (route === '/account/sign-out')
-          return send(303, '', { ...noStore, 'Set-Cookie': community.endSession(), Location: '/account' });
+          return send(303, '', { ...noStore, 'Set-Cookie': await community.endSession(request.headers.cookie), Location: '/account' });
         const form = await readFields(request, 2048);
         const handle = form?.getAll('handle').length === 1 ? form.get('handle') : '';
         const key = form?.getAll('key').length === 1 ? form.get('key') : '';
