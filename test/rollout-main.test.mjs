@@ -67,6 +67,19 @@ test('an unrelated build or a changed main does not reach Compose', linux, async
   assert.equal(moved.calls.some(call => call[0] === 'bash'), false);
 });
 
+test('a deployment selected by the host accepts only its exact main revision', linux, async t => {
+  const { directory, calls, run } = await fixture(t);
+  await assert.rejects(rolloutMain(directory, '--initial', run, undefined,
+    { expectedMain: 'latest' }), /full main revision/);
+  assert.deepEqual(calls, []);
+  await assert.rejects(rolloutMain(directory, '--initial', run, undefined,
+    { expectedMain: previous }), /does not match the host-selected revision/);
+  assert.equal(calls.length, 1);
+  assert.deepEqual(await readdir(directory), []);
+  await rolloutMain(directory, '--initial', run, undefined, { expectedMain: candidate });
+  assert.deepEqual(calls.at(-1).slice(2), ['--verify-https', '--initial', join(directory, archive(candidate)), candidate]);
+});
+
 test('an unchanged main verifies the retained release without downloading or replacing it', linux, async t => {
   const { directory, calls, run } = await fixture(t);
   await assert.rejects(rolloutMain(directory, candidate, run), /previous verified archive is missing/);
