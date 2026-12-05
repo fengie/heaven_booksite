@@ -54,7 +54,13 @@ On a Docker Compose host, set `BOOKSITE_IMAGE` to the imported tag and `BOOKSITE
 docker compose -p heaven-booksite up -d
 ```
 
-Reuse the same Compose project and external chapter volume for replacement. Verify the public origin and served revision after startup. For rollback, select the previous verified tag in `BOOKSITE_IMAGE` and run the same command. The Compose backend uses the locally imported image and binds to loopback.
+Reuse the same Compose project and external chapter volume for replacement. Run the backend check on the host before configuring or testing the proxy. It verifies storage health, the exact revision, and the studio challenge.
+
+```bash
+node scripts/check-deployed-revision.mjs "http://127.0.0.1:${BOOKSITE_PORT:-4173}" "$BOOKSITE_SHA" --check-backend
+```
+
+The backend check uses no credentials. Verify the public HTTPS origin separately after startup. For rollback, select the previous verified tag in `BOOKSITE_IMAGE`, run the same Compose command, and check the backend against the previous revision.
 
 Build the Docker image from the reviewed checkout with `docker build --build-arg "BOOKSITE_SOURCE_SHA=$(git rev-parse HEAD)" -t heaven-booksite .`. The image runs as the unprivileged Node user and carries the built revision in its OCI label and `/version.json`. Set `PORT` to the service port and set `BOOKSITE_ORIGIN` to its exact HTTPS origin. Mount a persistent private directory writable by the app user at `/data`. Provide `BOOKSITE_OWNER_TOKEN` through the host’s secret store. Set `BOOKSITE_AUTHOR_URL` and `BOOKSITE_PATREON_URL` to approved HTTPS links. The Patreon link appears when configured. The `/healthz` endpoint supports the host’s HTTP check.
 

@@ -72,6 +72,10 @@ verify_running_image() {
     docker logs "$container" >&2 || true
     return 1
   fi
+  if [[ ${2-} == compose ]]; then
+    node "$(dirname "$0")/check-deployed-revision.mjs" "$url" "$sha" --check-backend
+    return
+  fi
   curl --fail --silent --show-error --max-time 5 "$url/version.json" |
     python3 -c 'import json, sys
 value = json.load(sys.stdin)
@@ -156,7 +160,7 @@ verify_compose_release() {
   export BOOKSITE_IMAGE="$1"
   "${compose[@]}" up -d
   container=$("${compose[@]}" ps -q booksite)
-  verify_running_image "$2"
+  verify_running_image "$2" compose
   verify_public_chapter
   verify_private_preview
   verify_chapter_permissions
