@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { checkDeployedRevision } from '../scripts/check-deployed-revision.mjs';
+import { checkDeployedRevision, checkHostedRevision } from '../scripts/check-deployed-revision.mjs';
 
 const origin = 'https://booksite.example.test';
 const sha = 'a'.repeat(40);
@@ -37,6 +37,27 @@ test('checks health, verified revision and anonymous studio refusal on the exact
   assert.deepEqual(await checkDeployedRevision(origin, sha, fetchResponse),
     { origin, repository, revision: sha, health: 'ok', anonymousStudio: 'denied' });
   assert.deepEqual(requests, [['/healthz', 'GET'], ['/version.json', 'GET'], ['/studio', 'HEAD']]);
+});
+
+test('managed verification preserves the configured HTTPS origin and reads back the local proxy', async () => {
+  const local = 'https://localhost:14443';
+  const backend = 'http://127.0.0.1:14173';
+  const requested = [];
+  const fetchResponse = async (url, options) => {
+    assert.equal(options.headers, undefined);
+    requested.push(url.origin);
+    return responses()[url.pathname];
+  };
+  const proof = await checkHostedRevision(backend, local, origin, sha, fetchResponse);
+  assert.equal(proof.origin, local);
+  assert.deepEqual(requested, [backend, backend, backend, origin, origin, origin, local, local, local]);
+
+  requested.length = 0;
+  await checkHostedRevision(backend, local, local + '/', sha, fetchResponse);
+  assert.deepEqual(requested, [backend, backend, backend, local, local, local]);
+  requested.length = 0;
+  await assert.rejects(checkHostedRevision(backend, local, origin + '/studio', sha, fetchResponse), /exact public HTTPS origin/);
+  assert.deepEqual(requested, []);
 });
 
 test('rejects unhealthy, stale, cached, redirected and unprotected deployments', async () => {

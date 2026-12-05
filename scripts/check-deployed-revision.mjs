@@ -33,15 +33,19 @@ export async function observeBackendRevision(port, fetchResponse = fetch) {
   return version.sha;
 }
 
+export function httpsOrigin(address) {
+  const origin = URL.parse(address);
+  if (origin?.protocol === 'https:' && origin.href === origin.origin + '/') return origin;
+  throw new Error('Enter the exact public HTTPS origin.');
+}
+
 export async function checkDeployedRevision(address, revision, fetchResponse = fetch, privateDraft, publicChapter,
   { backend = false } = {}) {
-  const origin = new URL(address);
+  const origin = backend ? new URL(address) : httpsOrigin(address);
   if (backend) {
     if (!/^http:\/\/127\.0\.0\.1:[1-9]\d{0,4}\/?$/.test(address) || origin.href !== origin.origin + '/')
       throw new Error('Enter the loopback HTTP backend as http://127.0.0.1:PORT.');
     if (privateDraft || publicChapter !== undefined) throw new Error('Chapter checks require HTTPS.');
-  } else if (origin.protocol !== 'https:' || origin.href !== origin.origin + '/') {
-    throw new Error('Enter the exact public HTTPS origin.');
   }
   if (!fullRevision.test(revision))
     throw new Error('Enter the full verified Booksite source revision.');
@@ -97,19 +101,32 @@ export async function checkDeployedRevision(address, revision, fetchResponse = f
   return report;
 }
 
+export async function checkHostedRevision(backend, localAddress, configuredAddress, revision, fetchResponse = fetch) {
+  const local = httpsOrigin(localAddress).origin;
+  const configured = httpsOrigin(configuredAddress).origin;
+  await checkDeployedRevision(backend, revision, fetchResponse, undefined, undefined, { backend: true });
+  if (configured !== local) await checkDeployedRevision(configured, revision, fetchResponse);
+  return checkDeployedRevision(local, revision, fetchResponse);
+}
+
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   try {
     const [address, revision, ...options] = process.argv.slice(2);
-    if (!address || !revision || options.some(option => !['--check-draft', '--check-public', '--check-backend'].includes(option)) ||
+    if (!address || !revision || options.some(option => !['--check-draft', '--check-public', '--check-backend', '--check-hosted'].includes(option)) ||
         new Set(options).size !== options.length)
-      throw new Error('Usage: node scripts/check-deployed-revision.mjs ORIGIN SOURCE_SHA [--check-public] [--check-draft] [--check-backend]');
+      throw new Error('Usage: node scripts/check-deployed-revision.mjs ORIGIN SOURCE_SHA [--check-public] [--check-draft] [--check-backend | --check-hosted]');
+    const hosted = options.includes('--check-hosted');
+    if (hosted && (options.length !== 1 || !/^[1-9]\d{0,4}$/.test(process.env.BOOKSITE_PORT ?? '')))
+      throw new Error('Use the hosted check with a valid loopback port and no chapter checks.');
     const backend = options.includes('--check-backend');
     const privateDraft = options.includes('--check-draft') ? {
       origin: process.env.BOOKSITE_ORIGIN, slug: process.env.BOOKSITE_PROBE_DRAFT,
       ownerToken: process.env.BOOKSITE_OWNER_TOKEN
     } : undefined;
     const publicChapter = options.includes('--check-public') ? process.env.BOOKSITE_PROBE_PUBLIC ?? '' : undefined;
-    const report = await checkDeployedRevision(address, revision, fetch, privateDraft, publicChapter, { backend });
+    const report = hosted
+      ? await checkHostedRevision(`http://127.0.0.1:${process.env.BOOKSITE_PORT}`, address, process.env.BOOKSITE_ORIGIN, revision)
+      : await checkDeployedRevision(address, revision, fetch, privateDraft, publicChapter, { backend });
     process.stdout.write(JSON.stringify(report) + '\n');
   } catch (error) {
     process.stderr.write(`Booksite deployment check failed: ${error.message}\n`);

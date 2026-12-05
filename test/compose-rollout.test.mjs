@@ -12,7 +12,8 @@ const localOrigin = 'https://localhost:14443';
 const candidateOrigin = 'https://rollout.example.test';
 const command = fileURLToPath(new URL('../scripts/rollout-compose.sh', import.meta.url));
 
-function fixture(t, { initial = false, stopped = false, verifyHttps = false, changeOrigin = false, verifyCurrent = false, backup = false } = {}) {
+function fixture(t, { initial = false, stopped = false, verifyHttps = false, changeOrigin = false, verifyCurrent = false, backup = false,
+  installedOrigin = changeOrigin || verifyCurrent || backup ? localOrigin : candidateOrigin } = {}) {
   const directory = mkdtempSync(join(tmpdir(), 'booksite-compose-rollout-'));
   t.after(() => rmSync(directory, { force: true, recursive: true }));
   const operations = join(directory, 'operations');
@@ -28,7 +29,7 @@ function fixture(t, { initial = false, stopped = false, verifyHttps = false, cha
   mkdirSync(backupDirectory, {mode: 0o700});
   writeFileSync(join(directory, 'synthetic-record'), 'fixture');
   writeFileSync(state, !initial || stopped ? 'heaven-booksite:sha-' + oldSha : '');
-  writeFileSync(configuredOrigin, localOrigin);
+  writeFileSync(configuredOrigin, installedOrigin);
   writeFileSync(appliedOrigins, '');
   writeFileSync(operations, '');
   writeFileSync(httpsChecks, '');
@@ -214,6 +215,14 @@ test('verified rollout replaces only a matching running release and volume', { s
   const applied = rollout.run();
   assert.equal(applied.status, 0, applied.stderr);
   assert.deepEqual(rollout.operations(), ['heaven-booksite:sha-' + newSha]);
+});
+
+test('a normal replacement cannot undo an origin cutover completed before its lock', { skip: process.platform !== 'linux' }, t => {
+  const rollout = fixture(t, { installedOrigin: localOrigin });
+  const rejected = rollout.run();
+  assert.equal(rejected.status, 1, rejected.stderr);
+  assert.match(rejected.stderr, /previous-release verification/);
+  assert.deepEqual(rollout.operations(), []);
 });
 
 test('a failed candidate check restores the verified previous release and returns failure', { skip: process.platform !== 'linux' }, t => {
