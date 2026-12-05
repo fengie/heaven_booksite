@@ -81,6 +81,10 @@ h2{font-size:2rem;margin:.3em 0}
 .post-grid img{inline-size:100%;aspect-ratio:4/3;object-fit:cover;background:var(--paper)}
 .post-caption{max-width:65ch;white-space:pre-wrap;overflow-wrap:anywhere}
 .profile form{margin-block:1.2rem 2rem}
+.discussion{margin-block-start:2.5rem;border-block-start:1px solid var(--line);padding-block-start:1rem}
+.discussion ol{list-style:none;padding:0}
+.discussion li{border-block-start:1px solid var(--line);padding-block:.5rem}
+.discussion time{margin-inline-start:.5rem;color:var(--muted);font-size:.85rem}
 .index-search{margin-block:1.5rem .5rem}
 .index-search label{display:block;margin-bottom:.3rem;font-weight:600}
 .index-search input{width:min(100%,24rem);padding:.55rem .7rem;border:1px solid var(--line);background:var(--paper);color:var(--ink)}
