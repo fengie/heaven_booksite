@@ -124,6 +124,24 @@ test('a competing edit cannot republish a withdrawn member post', async t => {
   assert.deepEqual((await second.list()).items, []);
 });
 
+test('warm photo listings pick up edits and withdrawals from another profile instance', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'booksite-gallery-refresh-'));
+  t.after(() => rm(directory, { recursive: true, force: true, maxRetries: 3 }));
+  const reader = createProfile(directory, 'synthetic-member');
+  const writer = createProfile(directory, 'synthetic-member');
+  const media = { bytes: 'synthetic', width: 6, height: 4 };
+  const id = await writer.publish('First caption', 'A test tile', media);
+  const first = (await reader.list({ photosOnly: true })).items[0];
+  first.media.width = 999;
+  assert.equal((await reader.list({ photosOnly: true })).items[0].media.width, media.width);
+  assert.equal(await writer.edit(id, { body: 'Fresh caption', alt: 'A test tile', revision: '' }), 'saved');
+  assert.equal((await reader.list({ photosOnly: true })).items[0].body, 'Fresh caption');
+  assert.deepEqual((await reader.get(id)).media, media);
+  assert.equal(await writer.withdraw(id), true);
+  assert.deepEqual((await reader.list({ photosOnly: true })).items, []);
+  assert.equal((await reader.list({ includeWithdrawn: true })).items[0].published, false);
+});
+
 test('profile upload capacity rejects extra uploads and releases a disconnected slot', { timeout: 10000 }, async t => {
   const directory = await mkdtemp(join(tmpdir(), 'booksite-upload-capacity-'));
   const ownerToken = 'synthetic-owner-capacity-test-12345';
