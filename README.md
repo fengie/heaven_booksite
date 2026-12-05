@@ -161,6 +161,8 @@ For public readers, use a public hostname that routes to your TLS proxy. Point t
 
 The owner’s local Booksite runs in Ubuntu under WSL2 on Heaven1 (Windows host `HEAVEN`). A host updater that selects a verified source revision can pass `--expected-main "$SELECTED_SHA"` to `scripts/rollout-main.mjs`. The rollout requires that exact GitHub main revision before preparing the signed archive and rechecks main before changing the service. The existing release verification, local HTTPS check, and rollback still apply. The option is also available for an operator-run deployment.
 
+The Toolbox repository updater can call `scripts/Apply-BooksiteH1.ps1` and `scripts/Test-BooksiteH1.ps1` with its checked-out main revision. These entry points use the existing Ubuntu distribution, private release store, volume and local HTTPS proxy. After a signed rollout, the adapter records the verified revision, image and running container in the private host directory. It reuses that receipt only when those identities and both live endpoints still match. The verifier reads both endpoints without the studio credential. Registration is managed by Toolbox. Reconcile this host profile when switching to a public origin.
+
 Once both HTTPS routes reach the running site, switch its configured origin using the already installed signed archive and full revision. Keep the same Compose project, studio credential, backend port and volume.
 
 ```sh
