@@ -46,6 +46,23 @@ test('the owner can upload, preview, publish and withdraw a chapter from a real 
   page.setDefaultTimeout(5000);
   page.setDefaultNavigationTimeout(8000);
 
+  for (const width of [1200, 360]) {
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto('/');
+    await page.getByRole('link', { name: 'Install app' }).click();
+    await page.getByRole('heading', { name: 'Install Heaven Booksite' }).waitFor();
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
+    const cdp = await authorContext.newCDPSession(page);
+    try {
+      const manifest = await cdp.send('Page.getAppManifest');
+      assert.equal(manifest.url, origin + '/app.webmanifest');
+      assert.equal(manifest.errors.length, 0);
+    } finally {
+      await cdp.detach();
+    }
+  }
+  await page.setViewportSize({ width: 1200, height: 900 });
+
   const studio = '/studio?chapter=sample';
   const preview = studio + '&view=preview';
   const chapter = '/read/sample';

@@ -15,13 +15,28 @@ export function layout(page, content, links, studio = false) {
 <meta name="description" content="${safe(links.novel ? 'Read ' + links.novel.title + ' by ' + (links.novel.authorName ?? author) + '.' : 'Read Shattered Dao Heart by YouHui WuGui.')}">
 ${studio ? '<meta name="robots" content="noindex,nofollow">' : ''}
 <title>${safe(page)} · ${title}</title><link rel="stylesheet" href="/site.css">
-<script src="/site.js" defer></script></head>
+<link rel="manifest" href="/app.webmanifest"><link rel="apple-touch-icon" href="/app-icon-180.png">
+<meta name="theme-color" content="#18221c"><script src="/site.js" defer></script></head>
 <body><a class="skip" href="#main">Skip to content</a>
 <header class="mast"><a class="brand" href="/" aria-label="Shattered Dao Heart home"><span lang="zh">心</span> Shattered Dao Heart</a>
 <nav aria-label="Main"><a href="/novels">Novels</a><a href="${bookUrl(links.novel)}">Chapters</a><a href="/profile">Profile</a>${links.accounts ? '<a href="/account">Account</a>' : ''}${link('Patreon', links.patreon)}${link('Author links', links.author)}</nav></header>
 <main id="main">${content}</main>
-<footer class="foot"><a href="/">Shattered Dao Heart</a><span>Written and illustrated by ${author}</span><a href="/studio">Author studio</a></footer>
+<footer class="foot"><a href="/">Shattered Dao Heart</a><span>Written and illustrated by ${author}</span><a href="/install">Install app</a><a href="/studio">Author studio</a></footer>
 </body></html>`;
+}
+
+export function installApp(links) {
+  return layout('Install Booksite', `<section class="catalog">
+<h1>Install Heaven Booksite</h1>
+<p>Open Booksite from your home screen or desktop. The app connects to this site to load books, posts and your account.</p>
+<p><button class="button primary" type="button" data-install-app hidden>Install Booksite</button></p>
+<h2>iPhone and iPad</h2>
+<p>In Safari, open Share, choose Add to Home Screen, then turn on Open as Web App when shown.</p>
+<h2>Android</h2>
+<p>In Chrome, open the menu and choose Install app or Add to Home screen.</p>
+<h2>Computer</h2>
+<p>In Chrome or Edge, use the install icon in the address bar or the browser’s app menu.</p>
+</section>`, links);
 }
 
 export const ordered = chapters => chapters.sort((a, b) => a.number - b.number || a.slug.localeCompare(b.slug));
