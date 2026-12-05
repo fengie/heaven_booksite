@@ -11,6 +11,7 @@ import { draftPreview, editProfilePost, home, index, inviteStudio, layout, novel
   profilePost, profileStudio, reader, signInPage, sitemap, studio, studioConflict } from './view.mjs';
 
 const maxBodyBytes = 2 * 1024 * 1024;
+const maxConcurrentPostUploads = 2;
 const assets = new Map([
   ['/site.css', [new URL('./site.css', import.meta.url), 'text/css; charset=utf-8']],
   ['/site.js', [new URL('./site.js', import.meta.url), 'text/javascript; charset=utf-8']],
@@ -148,6 +149,7 @@ export function createBooksite({ directory, origin, ownerToken, allowLoopbackPre
   if (expected && !originUrl) throw Error('The studio requires an exact HTTPS origin outside a loopback preview.');
   const publicOrigin = originUrl?.protocol === 'https:' ? originUrl : null;
   const community = createCommunity(directory, ownerToken, Boolean(publicOrigin));
+  let activePostUploads = 0;
   const novelVisible = async novel => !novel.owner || Boolean(await community.member(novel.owner));
   const publishedNovels = async owner => (await Promise.all((await novels.list())
     .filter(novel => owner === undefined || (novel.owner ?? 'owner') === owner)
@@ -234,10 +236,17 @@ export function createBooksite({ directory, origin, ownerToken, allowLoopbackPre
           return send(303, '', { ...noStore, Location: prefix + '?status=bio' });
         }
         if (route === prefix + '/posts') {
-          const post = await readPost(request);
-          if (!post) return failure(400, 'Check your post', 'Enter a caption or choose a JPEG, PNG, or WebP image up to 5 MB and describe it.');
-          await active.publish(post.body, post.alt, post.media);
-          return send(303, '', { ...noStore, Location: prefix + '?status=post' });
+          if (activePostUploads >= maxConcurrentPostUploads)
+            return failure(503, 'Uploads are busy', 'Try publishing again when the current uploads finish.', { Connection: 'close' });
+          activePostUploads++;
+          try {
+            const post = await readPost(request);
+            if (!post) return failure(400, 'Check your post', 'Enter a caption or choose a JPEG, PNG, or WebP image up to 5 MB and describe it.');
+            await active.publish(post.body, post.alt, post.media);
+            return send(303, '', { ...noStore, Location: prefix + '?status=post' });
+          } finally {
+            activePostUploads--;
+          }
         }
         if (route === prefix + '/withdraw') {
           const form = await readFields(request, 1024);

@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
+import { once } from 'node:events';
 import { mkdtemp, rm } from 'node:fs/promises';
+import { request } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -120,4 +122,50 @@ test('a competing edit cannot republish a withdrawn member post', async t => {
   assert.deepEqual(await Promise.all([withdrawal, edit]), [true, 'missing']);
   assert.equal((await second.get(id)).published, false);
   assert.deepEqual((await second.list()).items, []);
+});
+
+test('profile upload capacity rejects extra uploads and releases a disconnected slot', { timeout: 10000 }, async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'booksite-upload-capacity-'));
+  const ownerToken = 'synthetic-owner-capacity-test-12345';
+  const authorization = 'Basic ' + Buffer.from('owner:' + ownerToken).toString('base64');
+  const origin = 'https://profile.example.test';
+  const server = createBooksite({ directory, origin, ownerToken });
+  const pending = [];
+  t.after(async () => {
+    for (const client of pending) client.destroy();
+    if (server.listening) await new Promise(resolve => server.close(resolve));
+    await rm(directory, { recursive: true, force: true, maxRetries: 3 });
+  });
+  await once(server.listen(0, '127.0.0.1'), 'listening');
+  const home = 'http://127.0.0.1:' + server.address().port;
+  const url = home + '/studio/profile/posts';
+  const holdUpload = async () => {
+    const received = once(server, 'request');
+    const client = request(url, { method: 'POST', headers: {
+      authorization, origin, 'Content-Type': 'multipart/form-data; boundary=synthetic', 'Content-Length': '64'
+    } });
+    client.on('error', () => {});
+    pending.push(client);
+    client.flushHeaders();
+    const [incoming] = await received;
+    return { client, incoming };
+  };
+  const first = await holdUpload();
+  await holdUpload();
+  const publish = () => {
+    const form = new FormData();
+    form.set('body', 'Synthetic caption after disconnect');
+    form.set('alt', '');
+    form.set('image', new File([], ''));
+    return fetch(url, { method: 'POST', redirect: 'manual', headers: { authorization, origin }, body: form });
+  };
+  const busy = await publish();
+  assert.equal(busy.status, 503);
+  assert.match(await busy.text(), /Uploads are busy/);
+  assert.equal((await fetch(home + '/profile')).status, 200);
+  const closed = new Promise(resolve => first.incoming.once('close', resolve));
+  first.client.destroy();
+  await closed;
+  assert.equal((await publish()).status, 303);
+  assert.match(await (await fetch(home + '/profile')).text(), /Synthetic caption after disconnect/);
 });
