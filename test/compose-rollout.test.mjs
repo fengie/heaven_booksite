@@ -10,20 +10,33 @@ const oldSha = 'a'.repeat(40);
 const newSha = 'b'.repeat(40);
 const command = fileURLToPath(new URL('../scripts/rollout-compose.sh', import.meta.url));
 
-function fixture(t, { initial = false, stopped = false } = {}) {
+function fixture(t, { initial = false, stopped = false, verifyHttps = false } = {}) {
   const directory = mkdtempSync(join(tmpdir(), 'booksite-compose-rollout-'));
   t.after(() => rmSync(directory, { force: true, recursive: true }));
   const operations = join(directory, 'operations');
+  const httpsChecks = join(directory, 'https-checks');
   const state = join(directory, 'state');
   const lockDir = join(directory, 'heaven-booksite');
   mkdirSync(lockDir);
   writeFileSync(state, !initial || stopped ? 'heaven-booksite:sha-' + oldSha : '');
   writeFileSync(operations, '');
+  writeFileSync(httpsChecks, '');
   const stub = (name, body) => writeFileSync(join(directory, name), '#!/bin/bash\nset -euo pipefail\n' + body, { mode: 0o700 });
   stub('node', `
 case "$1" in
   */import-verified-image.mjs) printf 'heaven-booksite:sha-%s\\n' "$3";;
-  */check-deployed-revision.mjs) test "$(cat "$FIXTURE_STATE")" = "heaven-booksite:sha-$3";;
+  */check-deployed-revision.mjs)
+    test "$(cat "$FIXTURE_STATE")" = "heaven-booksite:sha-$3"
+    if [[ "$2" == https://* ]]; then
+      test "$2" = "$BOOKSITE_ORIGIN"
+      test "$#" = 3
+      test -z "$BOOKSITE_OWNER_TOKEN"
+      printf '%s\\n' "$3" >> "$FIXTURE_HTTPS_CHECKS"
+      test "$3" != "$FIXTURE_UNHEALTHY_HTTPS_SHA"
+    else
+      test "$#" = 4
+      test "$4" = --check-backend
+    fi;;
   *) exit 2;;
 esac
 `);
@@ -56,7 +69,7 @@ esac
   stub('curl', `test "$(cat "$FIXTURE_STATE")" != "$FIXTURE_UNHEALTHY_IMAGE"\n`);
   return {
     run(overrides = {}, heldLock = null) {
-      const args = ['bash', command, ...(initial ? ['--initial', 'next.tar.gz', newSha] :
+      const args = ['bash', command, ...(verifyHttps ? ['--verify-https'] : []), ...(initial ? ['--initial', 'next.tar.gz', newSha] :
         ['next.tar.gz', newSha, 'previous.tar.gz', oldSha])];
       const invocation = heldLock ? ['flock', join(lockDir, heldLock), ...args] : args;
       return spawnSync(invocation[0], invocation.slice(1), {
@@ -67,12 +80,14 @@ esac
           BOOKSITE_CHAPTER_VOLUME: 'fixture-chapters', BOOKSITE_COMPOSE_PROJECT: 'fixture',
           XDG_STATE_HOME: directory,
           BOOKSITE_PORT: '4173', FIXTURE_STATE: state, FIXTURE_OPERATIONS: operations,
+          FIXTURE_HTTPS_CHECKS: httpsChecks, FIXTURE_UNHEALTHY_HTTPS_SHA: '',
           FIXTURE_MOUNT: 'volume:fixture-chapters', FIXTURE_UNHEALTHY_IMAGE: '',
           FIXTURE_STOPPED: String(stopped), FIXTURE_VOLUME_EXISTS: 'true', FIXTURE_OTHER_MOUNT: 'false', ...overrides
         }
       });
     },
-    operations: () => readFileSync(operations, 'utf8').trim().split('\n').filter(Boolean)
+    operations: () => readFileSync(operations, 'utf8').trim().split('\n').filter(Boolean),
+    httpsChecks: () => readFileSync(httpsChecks, 'utf8').trim().split('\n').filter(Boolean)
   };
 }
 
@@ -118,6 +133,32 @@ test('a failed candidate check restores the verified previous release and return
   assert.equal(failed.status, 1, failed.stderr);
   assert.match(failed.stderr, /Restored and verified Booksite release/);
   assert.deepEqual(rollout.operations(), ['heaven-booksite:sha-' + newSha, 'heaven-booksite:sha-' + oldSha]);
+});
+
+test('public verification refuses an already-broken route before replacing the service', { skip: process.platform !== 'linux' }, t => {
+  const rollout = fixture(t, { verifyHttps: true });
+  const failed = rollout.run({ FIXTURE_UNHEALTHY_HTTPS_SHA: oldSha });
+  assert.equal(failed.status, 1, failed.stderr);
+  assert.deepEqual(rollout.operations(), []);
+  assert.deepEqual(rollout.httpsChecks(), [oldSha]);
+});
+
+test('public HTTPS failure rolls back an otherwise healthy backend and rechecks the restored route', { skip: process.platform !== 'linux' }, t => {
+  const rollout = fixture(t, { verifyHttps: true });
+  const failed = rollout.run({ FIXTURE_UNHEALTHY_HTTPS_SHA: newSha });
+  assert.equal(failed.status, 1, failed.stderr);
+  assert.match(failed.stderr, /Restored and verified Booksite release/);
+  assert.deepEqual(rollout.operations(), ['heaven-booksite:sha-' + newSha, 'heaven-booksite:sha-' + oldSha]);
+  assert.deepEqual(rollout.httpsChecks(), [oldSha, newSha, oldSha]);
+});
+
+test('initial rollout with a healthy backend still fails if the public route is unhealthy', { skip: process.platform !== 'linux' }, t => {
+  const rollout = fixture(t, { initial: true, verifyHttps: true });
+  const failed = rollout.run({ FIXTURE_UNHEALTHY_HTTPS_SHA: newSha });
+  assert.equal(failed.status, 1, failed.stderr);
+  assert.match(failed.stderr, /Initial Booksite verification failed/);
+  assert.deepEqual(rollout.operations(), ['heaven-booksite:sha-' + newSha]);
+  assert.deepEqual(rollout.httpsChecks(), [newSha]);
 });
 
 test('initial rollout verifies a fresh service on a prepared private chapter volume', { skip: process.platform !== 'linux' }, t => {
