@@ -1,0 +1,80 @@
+import assert from 'node:assert/strict';
+import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import test from 'node:test';
+import { rolloutMain } from '../scripts/rollout-main.mjs';
+
+const candidate = 'b'.repeat(40);
+const previous = 'a'.repeat(40);
+const archive = revision => `booksite-image-${revision}.tar.gz`;
+const build = { databaseId: 1234, headSha: candidate, headBranch: 'main', event: 'push', conclusion: 'success' };
+const linux = { skip: process.platform !== 'linux' };
+
+async function fixture(t, { builds = [build], moveMain = false, relation = 'ahead', downloadFails = false } = {}) {
+  const directory = await mkdtemp(join(tmpdir(), 'booksite-rollout-main-'));
+  t.after(() => rm(directory, { force: true, recursive: true }));
+  const calls = [];
+  let reads = 0;
+  const run = async (command, args) => {
+    calls.push([command, ...args]);
+    let stdout = '';
+    if (command === 'bash') {
+      assert.ok(args[0].endsWith('rollout-compose.sh'));
+      assert.equal(args[1], '--verify-https');
+    } else {
+      assert.equal(command, 'gh');
+      if (args[0] === 'api' && args[1].endsWith('/git/ref/heads/main')) {
+        stdout = moveMain && ++reads > 1 ? 'c'.repeat(40) : candidate;
+      } else if (args[0] === 'api' && args[1].endsWith(`/compare/${previous}...${candidate}`)) {
+        stdout = relation;
+      } else if (args[0] === 'run' && args[1] === 'list') {
+        assert.deepEqual(args.slice(2, 16), ['--repo', 'fengie/heaven_booksite', '--workflow', 'booksite.yml',
+          '--branch', 'main', '--commit', candidate, '--event', 'push', '--status', 'success', '--limit', '1']);
+        stdout = JSON.stringify(builds);
+      } else {
+        assert.deepEqual(args.slice(0, -1), ['run', 'download', '1234', '--repo', 'fengie/heaven_booksite',
+          '--name', `booksite-image-${candidate}`, '--dir']);
+        await writeFile(join(args.at(-1), 'booksite-image.tar.gz'), 'synthetic image');
+        if (downloadFails) throw new Error('Download interrupted.');
+      }
+    }
+    return { stdout, stderr: '' };
+  };
+  return { directory, calls, run };
+}
+
+test('stages an exact successful main build and reuses its private archive on retry', linux, async t => {
+  const { directory, calls, run } = await fixture(t);
+  await rolloutMain(directory, '--initial', run);
+  assert.deepEqual(calls.at(-1).slice(2), ['--verify-https', '--initial', join(directory, archive(candidate)), candidate]);
+  assert.equal(await readFile(join(directory, archive(candidate)), 'utf8'), 'synthetic image');
+  assert.deepEqual(await readdir(directory), [archive(candidate)]);
+  await writeFile(join(directory, archive(previous)), 'previous release');
+  await rolloutMain(directory, previous, run);
+  assert.deepEqual(calls.at(-1).slice(2), ['--verify-https', join(directory, archive(candidate)), candidate,
+    join(directory, archive(previous)), previous]);
+  assert.equal(calls.filter(call => call[1] === 'run' && call[2] === 'download').length, 1);
+  assert.equal(await readFile(join(directory, archive(previous)), 'utf8'), 'previous release');
+});
+
+test('an unrelated build or a changed main does not reach Compose', linux, async t => {
+  const unrelated = await fixture(t, { builds: [{...build, headBranch: 'topic'}] });
+  await assert.rejects(rolloutMain(unrelated.directory, '--initial', unrelated.run), /no successful release build/);
+  assert.equal(unrelated.calls.some(call => call[0] === 'bash' || call[2] === 'download'), false);
+  const moved = await fixture(t, { moveMain: true });
+  await assert.rejects(rolloutMain(moved.directory, '--initial', moved.run), /main changed/);
+  assert.equal(moved.calls.some(call => call[0] === 'bash'), false);
+});
+
+test('missing rollback archive, divergent source, and interrupted downloads stop before replacement', linux, async t => {
+  const missing = await fixture(t);
+  await assert.rejects(rolloutMain(missing.directory, previous, missing.run), /previous verified archive is missing/);
+  assert.equal(missing.calls.some(call => call[1] === 'run' || call[0] === 'bash'), false);
+  const diverged = await fixture(t, { relation: 'diverged' });
+  await assert.rejects(rolloutMain(diverged.directory, previous, diverged.run), /must be ahead/);
+  const interrupted = await fixture(t, { downloadFails: true });
+  await assert.rejects(rolloutMain(interrupted.directory, '--initial', interrupted.run), /interrupted/);
+  assert.deepEqual(await readdir(interrupted.directory), []);
+  assert.equal(interrupted.calls.some(call => call[0] === 'bash'), false);
+});

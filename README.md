@@ -66,6 +66,15 @@ The import command verifies a private staged copy before loading it, then checks
 
 For the first Docker Compose deployment, set `BOOKSITE_CHAPTER_VOLUME` to a prepared private Docker volume writable by the image's Node user (UID and GID 1000). Set `BOOKSITE_ORIGIN` to the public HTTPS origin and inject `BOOKSITE_OWNER_TOKEN` from the host's secret store. Point the host's HTTPS reverse proxy at `127.0.0.1:4173`, or set `BOOKSITE_PORT` to the chosen loopback port and update the proxy.
 
+With authenticated GitHub CLI on the Linux Compose host, resolve and stage the exact successful `main` build and run the HTTPS-verified rollout in one command. Use an archive directory owned by the deployment account with mode `0700`.
+
+```bash
+node scripts/rollout-main.mjs "$BOOKSITE_ARCHIVE_DIRECTORY" --initial
+node scripts/rollout-main.mjs "$BOOKSITE_ARCHIVE_DIRECTORY" "$PREVIOUS_SHA"
+```
+
+Use the first command for a fresh project and the second for a replacement. The second requires the archive retained by the previous rollout. Both keep the selected archive for the next rollout and check its attestation before importing it. A build for an older source never substitutes for a pending or failed build of current `main`. For an explicitly selected archived revision, use the commands below.
+
 ```bash
 bash scripts/rollout-compose.sh --verify-https --initial booksite-image.tar.gz "$BOOKSITE_SHA"
 ```

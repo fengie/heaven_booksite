@@ -32,7 +32,7 @@ test('imports exactly the private file verified for the main workflow and checks
       assert.equal(await readFile(snapshot, 'utf8'), 'signed fixture');
       assert.deepEqual(args.slice(3), [
         '--repo', repository, '--signer-workflow', repository + '/.github/workflows/booksite.yml',
-        '--source-ref', 'refs/heads/main', '--source-digest', revision
+        '--source-ref', 'refs/heads/main', '--source-digest', revision, '--deny-self-hosted-runners'
       ]);
       await writeFile(archive, 'replacement fixture');
     } else if (args[1] === 'load') {
