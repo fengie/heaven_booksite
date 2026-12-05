@@ -551,6 +551,12 @@ test('the owner can upload, preview, publish and withdraw a chapter from a real 
   await page.getByRole('button', { name: 'Publish post' }).click();
   await page.waitForURL('/studio/profile?status=post');
   await page.goto('/profile');
+  await page.getByRole('link', { name: 'Photos', exact: true }).focus();
+  await page.keyboard.press('Enter');
+  await page.waitForURL('/profile?view=photos');
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  assert.equal(await page.getByRole('link', { name: 'Photos', exact: true }).getAttribute('aria-current'), 'page');
+  await page.setViewportSize({ width: 1200, height: 900 });
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   await page.getByRole('link', { name: 'A synthetic gallery post' }).click();
   await page.getByRole('img', { name: 'Small red test tile' }).evaluate(image => image.decode());
@@ -576,6 +582,9 @@ test('the owner can upload, preview, publish and withdraw a chapter from a real 
   await member.getByRole('button', { name: 'Publish post' }).click();
   await member.waitForURL('/account/profile?status=post');
   await member.goto('/people/test-reader');
+  await member.getByRole('link', { name: 'Photos', exact: true }).click();
+  await member.waitForURL('/people/test-reader?view=photos');
+  assert.ok(await member.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   await member.getByRole('link', { name: 'A member’s synthetic photo' }).click();
   await member.getByRole('img', { name: 'Member test tile' }).evaluate(image => image.decode());
   await member.getByLabel('Comment', { exact: true }).fill('A browser comment from an invited reader.');

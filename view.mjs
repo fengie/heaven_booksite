@@ -104,7 +104,7 @@ const postDate = post => `<time datetime="${safe(post.created)}">${safe(post.cre
 const postImage = (post, base) => post.media ? `<img src="${postUrl(post, base)}/image.webp" alt="${safe(post.alt)}"
  width="${post.media.width}" height="${post.media.height}" loading="lazy" decoding="async">` : '';
 
-export function profilePage(bio, posts, links, person, novels = []) {
+export function profilePage(bio, posts, links, person, novels = [], photosOnly = false) {
   const name = person?.name ?? author;
   const base = person ? memberUrl(person.handle) : '/profile';
   return layout(name, `<section class="catalog profile"><h1>${safe(name)}</h1>
@@ -112,11 +112,15 @@ ${person ? `<p>@${safe(person.handle)}</p>` : '<p><a href="/novels">Browse novel
 ${bio ? `<p class="synopsis">${safe(bio)}</p>` : ''}
 ${novels.length ? `<h2>Novels</h2><ul>${novels.map(({ novel }) =>
     `<li><a href="${bookUrl(novel)}">${safe(novel.title)}</a></li>`).join('')}</ul>` : ''}
-<h2>Posts</h2>${posts.items.length ? `<ol class="post-grid">${posts.items.map(post =>
+<nav class="profile-views" aria-label="Profile posts">
+<a href="${base}"${photosOnly ? '' : ' aria-current="page"'}>All posts</a>
+<a href="${base}?view=photos"${photosOnly ? ' aria-current="page"' : ''}>Photos</a>
+</nav>
+<h2>${photosOnly ? 'Photos' : 'Posts'}</h2>${posts.items.length ? `<ol class="post-grid${photosOnly ? ' photo-grid' : ''}">${posts.items.map(post =>
     `<li><a href="${postUrl(post, base)}" aria-label="${safe((post.body || post.alt).slice(0, 120))}">${postImage(post, base)}
 <span>${safe((post.body || post.alt).slice(0, 160))}</span></a>${postDate(post)}</li>`).join('')}</ol>` :
-    '<p class="empty">Posts will appear here when published.</p>'}
-${posts.next ? `<a href="${base}?before=${posts.next}">Older posts</a>` : ''}</section>`, links);
+    `<p class="empty">${photosOnly ? 'No photos published yet.' : 'Posts will appear here when published.'}</p>`}
+${posts.next ? `<a href="${base}?${photosOnly ? 'view=photos&amp;' : ''}before=${posts.next}">${photosOnly ? 'Older photos' : 'Older posts'}</a>` : ''}</section>`, links);
 }
 
 export function profilePost(post, links, person) {
