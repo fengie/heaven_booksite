@@ -117,21 +117,21 @@ verify_backend() {
 
 verify_release() {
   local image=$1 revision=$2
+  shift 2
   verify_backend "$image" "$revision" || return 1
   if "$verify_https"; then
-    BOOKSITE_OWNER_TOKEN= node "$root/scripts/check-deployed-revision.mjs" "$BOOKSITE_ORIGIN" "$revision" || return 1
+    BOOKSITE_OWNER_TOKEN= node "$root/scripts/check-deployed-revision.mjs" "$BOOKSITE_ORIGIN" "$revision" "$@" || return 1
   fi
 }
 
 wait_for_release() {
-  local image=$1 revision=$2
   curl --fail --silent --show-error --retry 10 --retry-delay 1 --retry-max-time 15 \
       --retry-all-errors --max-time 2 "$backend/healthz" >/dev/null &&
-    verify_release "$image" "$revision"
+    verify_release "$@"
 }
 
 replace_release() {
-  compose "$1" up -d booksite && wait_for_release "$1" "$2"
+  compose "$1" up -d booksite && wait_for_release "$@"
 }
 
 backup_volume() (
@@ -229,12 +229,14 @@ if ! BOOKSITE_ORIGIN="$previous_origin" verify_release "$previous" "$previous_sh
   exit 1
 fi
 check_volume_owner "$previous" || exit 1
+origin_check=()
 if "$change_origin"; then
   BOOKSITE_OWNER_TOKEN= node "$root/scripts/check-deployed-revision.mjs" "$candidate_origin" "$candidate_sha" || exit 1
+  origin_check=(--check-canonical)
 fi
 
 restore_previous() {
-  if check_volume_owner "$previous" && BOOKSITE_ORIGIN="$previous_origin" replace_release "$previous" "$previous_sha"; then
+  if check_volume_owner "$previous" && BOOKSITE_ORIGIN="$previous_origin" replace_release "$previous" "$previous_sha" "${origin_check[@]}"; then
     printf 'Restored and verified Booksite release %s.\n' "$previous_sha" >&2
   else
     printf 'Rollback could not be verified. Check release %s and the original volume.\n' "$previous_sha" >&2
@@ -243,7 +245,7 @@ restore_previous() {
 
 trap 'restore_previous; exit 130' INT
 trap 'restore_previous; exit 143' TERM
-if replace_release "$candidate" "$candidate_sha"; then
+if replace_release "$candidate" "$candidate_sha" "${origin_check[@]}"; then
   trap - INT TERM
   printf 'Verified Booksite release %s on the existing chapter volume.\n' "$candidate_sha"
 else

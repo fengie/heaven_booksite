@@ -172,7 +172,7 @@ BOOKSITE_ORIGIN=https://books.example.com bash scripts/rollout-compose.sh --chan
   "$ARCHIVE_DIRECTORY/booksite-image-$INSTALLED_SHA.tar.gz" "$INSTALLED_SHA" https://localhost:14443
 ```
 
-The command authenticates the archive, checks both routes, and verifies the container’s configured origin after replacement. It restores the previous origin if the new configuration fails verification. Keep certificate verification enabled for both routes. After a successful switch, verify the new hostname from outside your network and check account and studio access over the new origin. Users may need to sign in again because cookies are scoped to the hostname.
+The command authenticates the archive and checks both routes before changing the origin. After replacement it verifies the container configuration and the sitemap address advertised in `/robots.txt`. If verification fails, it restores and verifies the previous origin. Keep certificate verification enabled for both routes. From outside your network, run the HTTPS revision check with `--check-canonical` and check account and studio access on the new hostname. Users may need to sign in again because cookies are scoped to the hostname.
 
 ## Toolbox inheritance
 

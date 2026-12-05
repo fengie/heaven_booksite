@@ -40,12 +40,13 @@ export function httpsOrigin(address) {
 }
 
 export async function checkDeployedRevision(address, revision, fetchResponse = fetch, privateDraft, publicChapter,
-  { backend = false } = {}) {
+  { backend = false, canonical = false } = {}) {
   const origin = backend ? new URL(address) : httpsOrigin(address);
   if (backend) {
     if (!/^http:\/\/127\.0\.0\.1:[1-9]\d{0,4}\/?$/.test(address) || origin.href !== origin.origin + '/')
       throw new Error('Enter the loopback HTTP backend as http://127.0.0.1:PORT.');
     if (privateDraft || publicChapter !== undefined) throw new Error('Chapter checks require HTTPS.');
+    if (canonical) throw new Error('Canonical checks require HTTPS.');
   }
   if (!fullRevision.test(revision))
     throw new Error('Enter the full verified Booksite source revision.');
@@ -82,6 +83,13 @@ export async function checkDeployedRevision(address, revision, fetchResponse = f
 
   const report = { origin: origin.origin, repository, revision, health: 'ok', anonymousStudio: 'denied' };
   if (backend) report.scope = 'local-backend';
+  if (canonical) {
+    const robots = await request('/robots.txt', 200).then(readSmallResponse);
+    const sitemap = robots.split(/\r?\n/).filter(line => /^\s*sitemap\s*:/i.test(line));
+    if (sitemap.length !== 1 || sitemap[0] !== `Sitemap: ${new URL('/sitemap.xml', origin).href}`)
+      throw new Error('The deployed Booksite advertises a different sitemap origin.');
+    report.canonicalOrigin = 'verified';
+  }
   if (publicChapter !== undefined) {
     const page = await request('/read/' + publicChapter, 200, 'HEAD', { label: 'Published chapter' });
     if (!/^text\/html(?:\s*;|$)/i.test(page.headers.get('content-type') ?? ''))
@@ -112,9 +120,9 @@ export async function checkHostedRevision(backend, localAddress, configuredAddre
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   try {
     const [address, revision, ...options] = process.argv.slice(2);
-    if (!address || !revision || options.some(option => !['--check-draft', '--check-public', '--check-backend', '--check-hosted'].includes(option)) ||
+    if (!address || !revision || options.some(option => !['--check-draft', '--check-public', '--check-backend', '--check-hosted', '--check-canonical'].includes(option)) ||
         new Set(options).size !== options.length)
-      throw new Error('Usage: node scripts/check-deployed-revision.mjs ORIGIN SOURCE_SHA [--check-public] [--check-draft] [--check-backend | --check-hosted]');
+      throw new Error('Usage: node scripts/check-deployed-revision.mjs ORIGIN SOURCE_SHA [--check-public] [--check-draft] [--check-canonical] [--check-backend | --check-hosted]');
     const hosted = options.includes('--check-hosted');
     if (hosted && (options.length !== 1 || !/^[1-9]\d{0,4}$/.test(process.env.BOOKSITE_PORT ?? '')))
       throw new Error('Use the hosted check with a valid loopback port and no chapter checks.');
@@ -126,7 +134,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     const publicChapter = options.includes('--check-public') ? process.env.BOOKSITE_PROBE_PUBLIC ?? '' : undefined;
     const report = hosted
       ? await checkHostedRevision(`http://127.0.0.1:${process.env.BOOKSITE_PORT}`, address, process.env.BOOKSITE_ORIGIN, revision)
-      : await checkDeployedRevision(address, revision, fetch, privateDraft, publicChapter, { backend });
+      : await checkDeployedRevision(address, revision, fetch, privateDraft, publicChapter,
+          { backend, canonical: options.includes('--check-canonical') });
     process.stdout.write(JSON.stringify(report) + '\n');
   } catch (error) {
     process.stderr.write(`Booksite deployment check failed: ${error.message}\n`);
