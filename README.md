@@ -14,6 +14,12 @@ Run `npm test` to verify authenticated draft and publish, safe rendering, persis
 
 Run `npm ci`, `npx playwright install chromium --only-shell`, and `npm run test:browser` to exercise the browser file picker, draft preview, publication, and withdrawal with synthetic text. The verification workflow runs the same check with its pinned Playwright image. The serving image does not include Playwright or test data.
 
+## Publishing multiple novels
+
+Open **Manage novels** in the author studio to create a novel, then save or publish chapters from that novel’s editor. The public **Novels** shelf lists a novel after a chapter is published. New novels keep their own chapter addresses and drafts. Shattered Dao Heart continues to use its original chapter addresses and storage.
+
+The [publishing and community research](PUBLISHING_RESEARCH.md) records platform comparisons, design and hosting decisions, and the implementation status for accounts, profiles, posts, artwork, and comments.
+
 ## Book design review
 
 The reader and private preview offer Regular, Large, and Largest text. Choose Paper or Ink, or follow the device’s light or dark setting. Both choices carry across chapter navigation. With JavaScript disabled, the reader uses the regular size and follows the device’s palette.

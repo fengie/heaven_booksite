@@ -1,10 +1,64 @@
 import { randomUUID } from 'node:crypto';
 import { constants } from 'node:fs';
-import { access, mkdir, open, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises';
+import { access, link, mkdir, open, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 export const slugPattern = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 export const validSlug = slug => typeof slug === 'string' && slug.length <= 96 && slugPattern.test(slug);
+
+export function createNovelCatalog(directory) {
+  const root = join(directory, '.novels');
+  const libraries = new Map();
+  const folder = slug => join(root, slug);
+  async function read(slug) {
+    if (!validSlug(slug)) return null;
+    try {
+      const novel = JSON.parse(await readFile(join(folder(slug), 'novel.json'), 'utf8'));
+      if (novel.slug !== slug || typeof novel.title !== 'string' || !novel.title ||
+          typeof novel.synopsis !== 'string') throw new Error('Invalid saved novel.');
+      return novel;
+    } catch (error) {
+      if (error.code === 'ENOENT') return null;
+      throw error;
+    }
+  }
+  async function list() {
+    const entries = await readdir(root, { withFileTypes: true }).catch(error => {
+      if (error.code === 'ENOENT') return [];
+      throw error;
+    });
+    return (await Promise.all(entries.filter(entry => entry.isDirectory() && validSlug(entry.name))
+      .map(entry => read(entry.name)))).filter(Boolean).sort((a, b) => a.slug.localeCompare(b.slug));
+  }
+  async function create(novel) {
+    if (!validSlug(novel.slug)) throw new Error('Invalid novel address.');
+    const dir = folder(novel.slug);
+    await mkdir(dir, { recursive: true, mode: 0o700 });
+    const temp = join(dir, '.' + randomUUID() + '.tmp');
+    try {
+      await writeFile(temp, JSON.stringify(novel) + '\n', { flag: 'wx', mode: 0o600, flush: true });
+      await link(temp, join(dir, 'novel.json'));
+      if (process.platform === 'linux') {
+        for (const path of [dir, root, directory]) {
+          const handle = await open(path, 'r');
+          try { await handle.sync(); } finally { await handle.close(); }
+        }
+      }
+      return true;
+    } catch (error) {
+      if (error.code === 'EEXIST') return false;
+      throw error;
+    } finally {
+      await rm(temp, { force: true });
+    }
+  }
+  function chapters(slug) {
+    if (!validSlug(slug)) throw new Error('Invalid novel address.');
+    if (!libraries.has(slug)) libraries.set(slug, createLibrary(join(folder(slug), 'chapters')));
+    return libraries.get(slug);
+  }
+  return { read, list, create, chapters };
+}
 
 const validStoredChapter = (chapter, slug) => chapter?.slug === slug &&
   Number.isInteger(chapter.number) && chapter.number >= 0 && chapter.number <= 10000 &&

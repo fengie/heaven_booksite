@@ -512,6 +512,35 @@ test('the owner can upload, preview, publish and withdraw a chapter from a real 
   assert.equal(await resume.count(), 0);
   await page.goto('/chapters');
   assert.equal(await page.getByRole('link', { name: /Continue reading/ }).count(), 0);
+
+  await page.setViewportSize({ width: 320, height: 840 });
+  await page.goto('/studio');
+  await page.getByRole('link', { name: 'Manage novels' }).click();
+  await page.getByLabel('Novel URL slug').fill('another-novel');
+  await page.getByLabel('Novel title').fill('Another Novel');
+  await page.getByLabel('Synopsis').fill('Synthetic synopsis for the novel shelf.');
+  await page.getByRole('button', { name: 'Create novel' }).click();
+  await page.waitForURL('/studio/novels/another-novel');
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  await page.getByLabel('Chapter number').fill('1');
+  await page.getByLabel('Chapter URL slug').fill('second');
+  await page.getByLabel('Title').fill('Another Novel opening');
+  await page.getByLabel('Chapter text').fill(prose);
+  await page.getByRole('button', { name: 'Publish chapter', exact: true }).click();
+  await page.waitForURL('/studio/novels/another-novel?chapter=second&status=publish');
+  await publishedLink.click();
+  await page.waitForURL('/novels/another-novel/read/second');
+  assert.equal(await page.evaluate(() => localStorage.getItem('sdh-last-chapter')), 'another-novel/second');
+  await page.getByRole('navigation', { name: 'Chapter navigation' }).getByRole('link', { name: 'Chapter index' }).click();
+  assert.equal(await page.getByRole('link', { name: 'Continue reading Another Novel opening' }).getAttribute('href'),
+    '/novels/another-novel/read/second');
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  await page.setViewportSize({ width: 1200, height: 900 });
+  await page.getByRole('link', { name: 'All novels' }).click();
+  assert.equal(await page.getByRole('heading', { name: 'Novels' }).count(), 1);
+  assert.equal(await page.getByRole('link', { name: 'Another Novel', exact: true }).getAttribute('href'), '/novels/another-novel');
+  await page.goto('/chapters');
+  assert.equal(await page.getByRole('link', { name: /Continue reading/ }).count(), 0);
 });
 
 test('authored cover and chapter layouts stay distinct and usable on narrow screens', { timeout: 15000 }, async t => {

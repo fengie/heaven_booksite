@@ -68,6 +68,10 @@ h2{font-size:2rem;margin:.3em 0}
 .chapter-list strong{font:1.25rem var(--serif)}
 .chapter-list span{color:var(--muted);font-size:.88rem}
 .chapter-index{max-width:56rem}
+.novel-shelf{list-style:none;padding:0;max-width:50rem;border-block-start:1px solid var(--line)}
+.novel-shelf li{padding:1.25rem 0;border-block-end:1px solid var(--line)}
+.novel-shelf strong{font:1.65rem var(--serif);overflow-wrap:anywhere}
+.synopsis{max-width:58ch;color:var(--muted);white-space:pre-line;overflow-wrap:anywhere}
 .index-search{margin-block:1.5rem .5rem}
 .index-search label{display:block;margin-bottom:.3rem;font-weight:600}
 .index-search input{width:min(100%,24rem);padding:.55rem .7rem;border:1px solid var(--line);background:var(--paper);color:var(--ink)}
