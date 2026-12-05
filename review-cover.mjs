@@ -17,7 +17,7 @@ const css = stylesheet.replace('url(/newsreader-16pt-regular.woff2)', 'url(data:
 const escapeAttribute = html => html.replaceAll('&', '&amp;').replaceAll('"', '&quot;')
   .replaceAll('<', '&lt;').replaceAll('>', '&gt;');
 const chapters = [{ slug: 'preview', number: 0, title: 'Synthetic chapter for layout review' }];
-const sample = { slug: 'courtyard-at-dusk', number: 4, title: 'The Courtyard at Dusk',
+const sample = { slug: 'courtyard-at-dusk', number: 4, title: 'The Courtyard at Dusk', illustration: true,
   body: 'The last light rested on the stone steps. Beyond the courtyard wall, the wind moved through the trees.\n\n***\n\nWhen the lamp was lit, the stones held a little of the day’s warmth.' };
 function comparison(variant, description, html, selected) {
   const page = html

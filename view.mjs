@@ -108,6 +108,12 @@ const readingControls = `<div class="reading-controls" role="group" aria-label="
 <option value="device">Follow device</option><option value="paper">Paper</option><option value="ink">Ink</option>
 </select></label></div>`;
 
+function chapterIllustration(chapter, opening) {
+  return chapter.illustration === true ? `<figure class="chapter-illustration">
+<div class="chapter-art-well" aria-hidden="true">${folioMark(opening)}</div>
+<figcaption>Chapter illustration placeholder</figcaption></figure>` : '';
+}
+
 function chapterTurn(chapter, direction) {
   return `<a class="chapter-turn" rel="${direction}" href="${chapterUrl(chapter)}">
 ${folioMark(selectChapterOpening(chapter))}<span class="chapter-turn-copy"><span class="edition">${direction === 'prev' ? 'Previous chapter' : 'Next chapter'}</span>
@@ -124,7 +130,7 @@ ${before || after ? `<div class="chapter-turn-list">${before ? chapterTurn(befor
 ${after ? chapterTurn(after, 'next') : ''}</div>` : ''}<a href="/chapters">Chapter index</a></nav>`;
   return layout(chapter.title, `<article class="reader" data-reader data-chapter="${chapter.slug}">
 ${chapterHeading(chapter, opening)}${readingControls}
-${navigation}${chapterProse(chapter, opening, true)}${chapterTurns}</article>`, links);
+${navigation}${chapterIllustration(chapter, opening)}${chapterProse(chapter, opening, true)}${chapterTurns}</article>`, links);
 }
 
 export function draftPreview(chapter, links, { unsaved = false } = {}) {
@@ -134,13 +140,14 @@ export function draftPreview(chapter, links, { unsaved = false } = {}) {
   return layout('Draft preview', `<article class="reader" data-reading-preview>
 <p class="notice">${notice}</p>
 ${chapterHeading(chapter, opening)}${readingControls}
-${chapterProse(chapter, opening)}</article>`, links, true);
+${chapterIllustration(chapter, opening)}${chapterProse(chapter, opening)}</article>`, links, true);
 }
 
 export function studioConflict(slug, submitted, links) {
   const copy = submitted ? `<p>Copy your unsaved text before leaving this page. The latest saved chapter is unchanged.</p>
 <h2>${safe(submitted.title)}</h2>
 <p>${chapterName(submitted)} · ${safe(submitted.opening ?? 'automatic')} opening</p>
+${submitted.illustration === true ? '<p>Illustration space selected.</p>' : ''}
 <label>Unsaved chapter text<textarea rows="14" readonly>${safe(submitted.body)}</textarea></label>` :
     '<p>Review the latest saved chapter before trying again.</p>';
   return layout('Chapter changed', `<section class="studio"><h1>Chapter changed</h1>
@@ -176,6 +183,7 @@ ${records.length ? `<ul>${chapterList}</ul>` : '<p>No chapters yet.</p>'}</aside
 <label>Chapter opening<select name="opening"><option value="">Automatic</option>${openingOptions}</select></label>
 <details class="opening-comparison" data-opening-comparison>
 <summary>Compare chapter openings</summary>${openingExamples}</details>
+<label class="illustration-option"><input type="checkbox" name="illustration" value="yes"${chapter?.illustration === true ? ' checked' : ''}> Reserve space for a chapter illustration</label>
 <label>Load manuscript file<input type="file" accept=".txt,.md,text/plain,text/markdown" data-import></label>
 <p data-file-status role="status"></p>
 <label>Chapter text<textarea name="body" rows="16" required maxlength="180000">${safe(chapter?.body)}</textarea></label>

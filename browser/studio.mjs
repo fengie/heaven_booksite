@@ -108,6 +108,9 @@ test('the owner can upload, preview, publish and withdraw a chapter from a real 
   });
   await page.getByRole('status').filter({ hasText: 'File loaded' }).waitFor();
   await page.getByLabel('Chapter opening').selectOption('inscription');
+  const illustration = page.getByRole('checkbox', { name: 'Reserve space for a chapter illustration' });
+  assert.equal(await illustration.isChecked(), false);
+  await illustration.check();
   await page.setViewportSize({ width: 320, height: 720 });
   const [unsavedPreview] = await Promise.all([
     authorContext.waitForEvent('page'), page.getByRole('button', { name: 'Preview unsaved chapter' }).click()
@@ -115,9 +118,13 @@ test('the owner can upload, preview, publish and withdraw a chapter from a real 
   await unsavedPreview.getByRole('heading', { name: 'Synthetic Chapter' }).waitFor();
   assert.equal(await unsavedPreview.locator('.chapter-opening').getAttribute('data-opening'), 'inscription');
   assert.equal(await divider(unsavedPreview).count(), 1);
+  const illustrationPlacement = unsavedPreview.locator('.chapter-illustration');
+  assert.equal(await illustrationPlacement.locator('.folio-mark').getAttribute('data-opening'), 'inscription');
   for (const width of [320, 1200]) {
     await unsavedPreview.setViewportSize({ width, height: 720 });
     assert.ok(await unsavedPreview.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    const box = await illustrationPlacement.boundingBox();
+    assert.ok(box.width > box.height && box.x >= 0 && box.x + box.width <= width);
   }
   assert.equal(await unsavedPreview.evaluate(() => localStorage.getItem('sdh-reading-position')), null);
   assert.equal(await unsavedPreview.evaluate(() => window.opener === null), true);
@@ -128,6 +135,7 @@ test('the owner can upload, preview, publish and withdraw a chapter from a real 
   await page.getByLabel('Chapter opening').selectOption('');
   await page.setViewportSize({ width: 1200, height: 900 });
   await submit('Save draft', 'draft');
+  assert.equal(await illustration.isChecked(), true);
   assert.equal(await publicationState.textContent(), 'Private draft');
   assert.equal(await publishedLink.count(), 0);
   assert.equal((await fetch(origin + preview)).status, 401);
@@ -137,6 +145,7 @@ test('the owner can upload, preview, publish and withdraw a chapter from a real 
   await page.waitForURL(preview);
   await page.getByText(prose, { exact: true }).waitFor();
   assert.equal(await divider(page).count(), 1);
+  assert.equal(await page.locator('.chapter-illustration').count(), 1);
   const automaticOpening = await page.locator('.chapter-opening').getAttribute('data-opening');
   const opening = automaticOpening === 'register' ? 'margin' : 'register';
   const themePicker = page.getByLabel('Reading theme');
@@ -212,10 +221,18 @@ test('the owner can upload, preview, publish and withdraw a chapter from a real 
   assert.equal(await publicationState.textContent(), 'Published');
   await submit('Save draft', 'draft');
   assert.equal(await publicationState.textContent(), 'Published');
+  await illustration.uncheck();
+  await submit('Save draft', 'draft');
+  assert.equal(await publicationState.textContent(), 'Published · unpublished changes');
+  assert.match(await (await fetch(origin + chapter)).text(), /Chapter illustration placeholder/);
+  await illustration.check();
+  await submit('Save draft', 'draft');
+  assert.equal(await publicationState.textContent(), 'Published');
   await publishedLink.click();
   await page.waitForURL(chapter);
   await page.getByText(prose, { exact: true }).waitFor();
   assert.equal(await page.locator('.chapter-opening').getAttribute('data-opening'), opening);
+  assert.equal(await page.locator('.chapter-illustration .folio-mark').getAttribute('data-opening'), opening);
   assert.deepEqual(await dividerShape(divider(page)), previewDivider);
   assert.equal(await page.locator('html').getAttribute('data-theme'), 'ink');
   assert.equal(await themePicker.inputValue(), 'ink');
@@ -282,6 +299,7 @@ test('the owner can upload, preview, publish and withdraw a chapter from a real 
   assert.ok(await plainPage.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   await next.click();
   await plainPage.waitForURL('/read/second');
+  assert.equal(await plainPage.locator('.chapter-illustration').count(), 0);
   assert.equal(await turns.getByRole('link', {name:'Previous chapter Synthetic Chapter'}).getAttribute('href'), chapter);
   assert.equal(await turns.getByRole('link', {name:/Next chapter/}).count(), 0);
   assert.equal(await plainPage.locator('.scene-index').count(), 0);
@@ -501,6 +519,7 @@ test('authored cover and chapter layouts stay distinct and usable on narrow scre
         };
       });
       assert.ok(layout.fits, `${opening} must fit on ${width}`);
+      assert.equal(await frame.locator('.chapter-illustration .folio-mark').getAttribute('data-opening'), opening);
       const shape = await dividerShape(divider(frame));
       assert.deepEqual(shape.slice(0, 2), {
         margin: ['none', '2px'], inscription: ['solid', '1px'], register: ['double', '3px']
