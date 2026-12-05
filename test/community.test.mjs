@@ -116,6 +116,28 @@ test('invited accounts can discuss published chapters and posts within their own
   const owner = await login('owner', ownerToken);
   assert.equal((await post(path, { intent: 'remove', id }, { cookie: owner })).status, 303);
   assert.doesNotMatch(await (await fetch(url + path)).text(), /A &lt;synthetic&gt; comment/);
+  for (let index = 0; index < 32; index++) {
+    assert.equal((await post(path, { intent: 'comment', body: 'Pagination sample ' + index }, { cookie })).status, 303);
+  }
+  const latest = await (await fetch(url + path)).text();
+  const olderPath = latest.match(/href="([^"]+)#discussion">Older comments/)[1];
+  const olderPage = () => fetch(url + olderPath, { headers: { cookie: owner } }).then(response => response.text());
+  const older = await olderPage();
+  assert.ok(older.includes(`action="${olderPath}#discussion"`));
+  assert.ok(older.includes(`href="${path}#discussion">Newest comments`));
+  const olderIds = [...older.matchAll(/name="id" value="([^"]+)"/g)].map(match => match[1]);
+  assert.equal(olderIds.length, 2);
+  const removeOlder = { intent: 'remove', id: olderIds[0] };
+  assert.equal((await post(olderPath, removeOlder, { cookie: secondCookie })).status, 404);
+  assert.equal((await post(olderPath, removeOlder, { cookie: owner })).headers.get('location'), olderPath + '#discussion');
+  assert.ok(!(await olderPage()).includes(olderIds[0]));
+  assert.ok((await olderPage()).includes(olderIds[1]));
+  for (const intent of ['close', 'reopen']) {
+    assert.equal((await post(olderPath, { intent }, { cookie: owner })).headers.get('location'), olderPath + '#discussion');
+  }
+  assert.equal((await post(olderPath, comment, { cookie })).headers.get('location'), path + '#discussion');
+  assert.equal((await post(path + '?beforeComment=%2F%2Fother.test', { intent: 'close' }, { cookie: owner })).headers.get('location'), path + '#discussion');
+  assert.equal((await post(path, { intent: 'reopen' }, { cookie: owner })).status, 303);
   assert.match((await post('/account/sign-out', {}, { cookie })).headers.get('set-cookie'), /Max-Age=0/);
   const suspension = { intent: 'suspend', handle: 'reader-one' };
   assert.equal((await post('/studio/accounts', suspension, { cookie: secondCookie })).status, 401);

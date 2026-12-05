@@ -4,7 +4,7 @@ import { createServer } from 'node:http';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { chapterOpenings } from './chapter-design.mjs';
-import { createCommunity, memberHandle } from './community.mjs';
+import { commentId, createCommunity, memberHandle } from './community.mjs';
 import { createProfile, imageForPost, maxImageBytes, postId } from './profile.mjs';
 import { createLibrary, createNovelCatalog, validSlug } from './store.mjs';
 import { draftPreview, editProfilePost, home, index, inviteStudio, layout, novelShelf, novelStudio, ordered, profilePage,
@@ -175,9 +175,11 @@ export function createBooksite({ directory, origin, ownerToken, allowLoopbackPre
       const allowRead = () => failure(405, 'Method unavailable', 'Open the page to read.', { Allow: 'GET, HEAD' });
       const discuss = async (links, render, targetOwner = 'owner') => {
         if (!community.enabled) return reading ? send(200, render(links), noStore) : allowRead();
+        const cursor = url.searchParams.get('beforeComment');
+        const before = commentId.test(cursor) ? cursor : null;
         if (reading) {
-          const comments = await community.list(route, url.searchParams.get('beforeComment'));
-          return send(200, render({ ...links, discussion: { target: route, targetOwner, member: await member(), ...comments } }), noStore);
+          const comments = await community.list(route, before);
+          return send(200, render({ ...links, discussion: { target: route, targetOwner, member: await member(), before, ...comments } }), noStore);
         }
         if (!writing) return allowRead();
         if (!sameOrigin) return failure(403, 'Request refused', 'Post from the discussion on this site.');
@@ -197,7 +199,8 @@ export function createBooksite({ directory, origin, ownerToken, allowLoopbackPre
           if (form.getAll('id').length !== 1 || !await community.remove(route, signedIn, form.get('id'), targetOwner))
             return failure(404, 'Comment not found', 'Choose a comment you can remove.');
         } else return failure(400, 'Check your comment', 'Use the discussion form to make changes.');
-        return send(303, '', { ...noStore, Location: route + '#discussion' });
+        const page = intent !== 'comment' && before ? '?beforeComment=' + before : '';
+        return send(303, '', { ...noStore, Location: route + page + '#discussion' });
       };
       const profileEditor = async (active, prefix, person) => {
         if (route === prefix && reading) {

@@ -3,7 +3,7 @@ import { link, mkdir, readFile, readdir, rename, rm, unlink, writeFile } from 'n
 import { join } from 'node:path';
 
 export const memberHandle = /^[a-z][a-z0-9-]{2,31}$/;
-const commentId = /^[0-9]{13}-[a-f0-9]{16}$/;
+export const commentId = /^[0-9]{13}-[a-f0-9]{16}$/;
 const sha = value => createHash('sha256').update(value).digest('hex');
 const lifespan = 12 * 60 * 60;
 const matches = (left, right) => typeof right === 'string' && left.length === right.length &&
