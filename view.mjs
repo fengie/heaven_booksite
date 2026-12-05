@@ -74,13 +74,16 @@ ${cover ? `<figure class="novel-frontispiece">${postImage(cover, memberUrl(novel
 <div>
 <p>By <a href="${memberUrl(novel.owner ?? 'owner')}">${safe(novel.authorName ?? author)}</a></p>
 <p class="synopsis">${safe(novel.synopsis)}</p></div></div><h2>Chapters</h2>` : '<h1>Chapters</h1>'}
-${chapters.length ? `<a class="chapter-turn index-resume" data-index-resume hidden>
+${chapters.length ? `<div class="chapter-index-body">
+<aside class="chapter-index-tools" aria-label="Chapter tools">
+<a class="chapter-turn index-resume" data-index-resume hidden>
 <span class="folio-mark" aria-hidden="true"></span><span class="chapter-turn-copy">
 <span class="edition">Continue reading</span><strong data-resume-title></strong></span></a>
 <div class="index-search" data-index-search hidden>
 <label for="chapter-search">Find a chapter</label><input type="search" id="chapter-search" placeholder="Title or chapter number" autocomplete="off">
 </div><p class="index-status" role="status" data-index-status></p>
-<ol class="chapter-list" data-chapter-index>${chapters.map(chapter => chapterCard(chapter, novel)).join('')}</ol>` : '<p class="empty">Chapters will appear here as they’re published.</p>'}</section>`, links);
+</aside>
+<ol class="chapter-list" data-chapter-index>${chapters.map(chapter => chapterCard(chapter, novel)).join('')}</ol></div>` : '<p class="empty">Chapters will appear here as they’re published.</p>'}</section>`, links);
 }
 
 export function novelShelf(novels, links) {

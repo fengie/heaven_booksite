@@ -22,3 +22,12 @@ The reader’s top chapter controls use fixed previous, contents and next positi
 
 - [W3C guidance on reflow](https://www.w3.org/WAI/WCAG22/Understanding/reflow.html)
 - [W3C enhanced target size guidance](https://www.w3.org/WAI/WCAG22/Understanding/target-size-enhanced.html)
+
+## Chapter tools in the margin
+
+At 62 rem and above, search and the last reading position occupy a fixed 12 rem margin next to the chapter list. The printed contents retain the full line for each title. At narrower widths the tools precede the chapters in the same DOM order. With scripts disabled the margin disappears and the contents fill the available width. The width and visible features determine the layout. Chapter identity still comes from the existing edition seed and the public address.
+
+An inline search keeps desktop titles wider at the cost of pushing the first chapter down. A persistent floating search keeps it close during scrolling but interrupts the reading surface and can obscure keyboard focus. The ruled margin keeps the tools with the contents and avoids overlays. Browser checks compare repeat renders, widths and no-script geometry with the same chapter fixtures.
+
+- [Eye Magazine on modular editorial layouts](https://www.eyemagazine.com/feature/article/news-cycle)
+- [NN/g on testing usability alongside visual appeal](https://www.nngroup.com/articles/aesthetic-usability-effect/)
