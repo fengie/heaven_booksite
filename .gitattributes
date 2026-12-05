@@ -3,3 +3,4 @@
 /scripts/smoke-image.sh text eol=lf
 /scripts/build-verified-image.sh text eol=lf
 /scripts/rollout-compose.sh text eol=lf
+/scripts/h1-runtime.sh text eol=lf
