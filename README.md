@@ -70,10 +70,10 @@ With authenticated GitHub CLI on the Linux Compose host, resolve and stage the e
 
 ```bash
 node scripts/rollout-main.mjs "$BOOKSITE_ARCHIVE_DIRECTORY" --initial
-node scripts/rollout-main.mjs "$BOOKSITE_ARCHIVE_DIRECTORY" "$PREVIOUS_SHA"
+node scripts/rollout-main.mjs "$BOOKSITE_ARCHIVE_DIRECTORY"
 ```
 
-Use the first command for a fresh project and the second for a replacement. The second requires the archive retained by the previous rollout. Both keep the selected archive for the next rollout and check its attestation before importing it. A build for an older source never substitutes for a pending or failed build of current `main`. For an explicitly selected archived revision, use the commands below.
+Use the first command for a fresh project and the second for a replacement. The second reads the installed revision from the configured loopback backend and requires the archive retained by that rollout. You can also pass the expected previous revision explicitly as the second argument. Compose still verifies the previous archive, running image, health, and volume before replacing the container. Both commands keep the selected archive for the next rollout and check its attestation before importing it. A build for an older source never substitutes for a pending or failed build of current `main`. For an explicitly selected archived revision, use the commands below.
 
 ```bash
 bash scripts/rollout-compose.sh --verify-https --initial booksite-image.tar.gz "$BOOKSITE_SHA"

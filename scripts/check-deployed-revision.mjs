@@ -2,6 +2,8 @@ import { pathToFileURL } from 'node:url';
 import { validSlug } from '../store.mjs';
 
 const repository = 'fengie/heaven_booksite';
+const fullRevision = /^[a-f0-9]{40}$/;
+const uncached = response => /(?:^|,)\s*no-store\s*(?:,|$)/i.test(response.headers.get('cache-control') ?? '');
 
 async function readSmallResponse(response) {
   let remaining = 1024;
@@ -15,6 +17,22 @@ async function readSmallResponse(response) {
   return body + decoder.decode();
 }
 
+export async function observeBackendRevision(port, fetchResponse = fetch) {
+  if (!/^[1-9]\d{0,4}$/.test(port) || Number(port) > 65535)
+    throw new Error('Set a valid Booksite loopback port.');
+  const response = await fetchResponse(new URL(`http://127.0.0.1:${port}/version.json`), {
+    redirect: 'error', signal: AbortSignal.timeout(5000)
+  });
+  if (response.status !== 200 || !uncached(response)) {
+    await response.body?.cancel();
+    throw new Error('The installed Booksite revision is unavailable.');
+  }
+  const version = JSON.parse(await readSmallResponse(response));
+  if (version?.repository !== repository || typeof version.sha !== 'string' || !fullRevision.test(version.sha))
+    throw new Error('The loopback backend did not report a Booksite source revision.');
+  return version.sha;
+}
+
 export async function checkDeployedRevision(address, revision, fetchResponse = fetch, privateDraft, publicChapter,
   { backend = false } = {}) {
   const origin = new URL(address);
@@ -25,7 +43,7 @@ export async function checkDeployedRevision(address, revision, fetchResponse = f
   } else if (origin.protocol !== 'https:' || origin.href !== origin.origin + '/') {
     throw new Error('Enter the exact public HTTPS origin.');
   }
-  if (!/^[a-f0-9]{40}$/.test(revision))
+  if (!fullRevision.test(revision))
     throw new Error('Enter the full verified Booksite source revision.');
   if (!backend && process.env.NODE_TLS_REJECT_UNAUTHORIZED === '0') throw new Error('Enable TLS verification for the deployment check.');
   if (publicChapter !== undefined && (!validSlug(publicChapter) || publicChapter === privateDraft?.slug))
@@ -39,7 +57,7 @@ export async function checkDeployedRevision(address, revision, fetchResponse = f
       method, redirect: 'error', signal: AbortSignal.timeout(5000),
       ...(authorization ? { headers: { authorization } } : {})
     });
-    if (response.status !== status || !/(?:^|,)\s*no-store\s*(?:,|$)/i.test(response.headers.get('cache-control') ?? '')) {
+    if (response.status !== status || !uncached(response)) {
       await response.body?.cancel();
       throw new Error(`${label} did not return uncached HTTP ${status}.`);
     }

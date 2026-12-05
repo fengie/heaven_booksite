@@ -78,3 +78,31 @@ test('missing rollback archive, divergent source, and interrupted downloads stop
   assert.deepEqual(await readdir(interrupted.directory), []);
   assert.equal(interrupted.calls.some(call => call[0] === 'bash'), false);
 });
+
+test('takes the rollback revision from the fixed loopback backend when it is omitted', linux, async t => {
+  const { directory, calls, run } = await fixture(t);
+  await writeFile(join(directory, archive(previous)), 'previous release');
+  await rolloutMain(directory, undefined, run, async (url, options) => {
+    assert.equal(url.href, `http://127.0.0.1:${process.env.BOOKSITE_PORT || '4173'}/version.json`);
+    assert.equal(options.redirect, 'error');
+    assert.equal(options.headers, undefined);
+    return Response.json({ repository: 'fengie/heaven_booksite', sha: previous }, {
+      headers: { 'Cache-Control': 'no-store' }
+    });
+  });
+  assert.deepEqual(calls.at(-1).slice(2), ['--verify-https', join(directory, archive(candidate)), candidate,
+    join(directory, archive(previous)), previous]);
+});
+
+test('cached, malformed, and unrelated backend versions stop before GitHub or Compose', linux, async t => {
+  const { directory, calls, run } = await fixture(t);
+  for (const [payload, cache] of [
+    [{ repository: 'fengie/heaven_booksite', sha: previous }, 'max-age=60'],
+    [{ repository: 'fengie/heaven_booksite', sha: [previous] }, 'no-store'],
+    [{ repository: 'fengie/unrelated', sha: previous }, 'no-store']
+  ]) {
+    await assert.rejects(rolloutMain(directory, undefined, run, async () =>
+      Response.json(payload, { headers: { 'Cache-Control': cache } })), /installed Booksite revision|Booksite source revision/);
+  }
+  assert.deepEqual(calls, []);
+});
