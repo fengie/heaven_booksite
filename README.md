@@ -18,6 +18,8 @@ Run `npm ci`, `npx playwright install chromium --only-shell`, and `npm run test:
 
 Open **Manage novels** in the author studio to create a novel, then save or publish chapters from that novel’s editor. The public **Novels** shelf lists a novel after a chapter is published. New novels keep their own chapter addresses and drafts. Shattered Dao Heart continues to use its original chapter addresses and storage.
 
+Open **Novel settings** from a novel’s chapter studio to correct its title or synopsis. Readers see the new details once the novel is on the shelf. Existing chapter links and discussions keep their addresses.
+
 The [publishing and community research](PUBLISHING_RESEARCH.md) records platform comparisons, design and hosting decisions, and the implementation status for accounts, profiles, posts, artwork, and comments.
 
 Open **Profile studio** to update the public bio or publish a caption or image. Upload a JPEG, PNG, or WebP up to 5 MB and describe it for readers using assistive technology. The studio converts it to a WebP up to 1,600 pixels per side without metadata. Visitors can select **Photos** on a profile to browse image posts and open each post’s discussion. Use **Edit post** to update a caption or image description while keeping the same image, link, and discussion. Withdrawing a post removes it from the gallery and removes its public page and image.

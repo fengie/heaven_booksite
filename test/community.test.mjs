@@ -67,6 +67,13 @@ test('invited accounts can discuss published chapters and posts within their own
   assert.match(await (await fetch(url + novelPage)).text(), /href="\/people\/reader-one">Reader &lt;one&gt;/);
   assert.match(await (await fetch(url + novelPage + '/read/sample')).text(), /Independent member chapter/);
   assert.match(await (await fetch(url + '/people/reader-one')).text(), /An invited novel/);
+  const details = { title: 'Revised member novel', synopsis: 'A new summary.', revision: '' };
+  const settings = novelEditor + '/settings';
+  assert.equal((await post(settings, details, { cookie: secondCookie })).status, 404);
+  assert.equal((await post('/studio/novels/reader-story/settings', details, { authorization })).status, 404);
+  assert.equal((await post(settings, details, { cookie })).status, 303);
+  assert.match(await (await fetch(url + '/people/reader-one')).text(), /Revised member novel/);
+  assert.match(await (await fetch(url + novelPage + '/read/sample')).text(), /Independent member chapter/);
   const path = '/read/sample';
   const comment = { intent: 'comment', body: 'A <synthetic> comment.' };
   assert.equal((await post(path, comment)).status, 401);
