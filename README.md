@@ -50,19 +50,19 @@ node scripts/import-verified-image.mjs booksite-image.tar.gz "$BOOKSITE_SHA"
 
 The import command verifies a private staged copy before loading it, then checks the loaded image's source labels. Deploy the printed tag `heaven-booksite:sha-$BOOKSITE_SHA`. Preserve the previous verified archive for rollback before the Actions artifact expires. The workflow never receives chapter data or the studio token.
 
-On a Docker Compose host, set `BOOKSITE_IMAGE` to the imported tag and `BOOKSITE_CHAPTER_VOLUME` to the existing dedicated Docker volume. The volume must be writable by the image's Node user (UID and GID 1000). Set `BOOKSITE_ORIGIN` to the public HTTPS origin and inject `BOOKSITE_OWNER_TOKEN` from the host's secret store. Point the host's HTTPS reverse proxy at `127.0.0.1:4173`, or set `BOOKSITE_PORT` to the chosen loopback port and update the proxy.
+For the first Docker Compose deployment, set `BOOKSITE_CHAPTER_VOLUME` to a prepared private Docker volume writable by the image's Node user (UID and GID 1000). Set `BOOKSITE_ORIGIN` to the public HTTPS origin and inject `BOOKSITE_OWNER_TOKEN` from the host's secret store. Point the host's HTTPS reverse proxy at `127.0.0.1:4173`, or set `BOOKSITE_PORT` to the chosen loopback port and update the proxy.
 
 ```bash
-docker compose -p heaven-booksite up -d
+bash scripts/rollout-compose.sh --initial booksite-image.tar.gz "$BOOKSITE_SHA"
 ```
 
-Reuse the same Compose project and external chapter volume for replacement. Run the backend check on the host before configuring or testing the proxy. It verifies storage health, the exact revision, and the studio challenge.
+The initial deployment verifies and imports the signed archive, refuses a project that already has a Booksite container, and verifies the running image, chapter volume, health, exact revision, and studio challenge on loopback. If backend verification fails, inspect the project and preserve the chapter volume. Reuse the same project and external volume for subsequent rollouts. The standalone backend check is also available on the host.
 
 ```bash
 node scripts/check-deployed-revision.mjs "http://127.0.0.1:${BOOKSITE_PORT:-4173}" "$BOOKSITE_SHA" --check-backend
 ```
 
-The backend check uses no credentials. Verify the public HTTPS origin separately after startup. For rollback, select the previous verified tag in `BOOKSITE_IMAGE`, run the same Compose command, and check the backend against the previous revision.
+The backend check uses no credentials. Verify the public HTTPS origin separately after startup.
 
 For a version-only rollout of an existing Compose installation, keep both signed archives and run the replacement from the host checkout. Use the same configured origin, secret, loopback port, and chapter volume as the running service. Set `BOOKSITE_COMPOSE_PROJECT` only if that service uses a Compose project name other than `heaven-booksite`.
 
