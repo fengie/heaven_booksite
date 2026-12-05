@@ -11,6 +11,8 @@ import { chromium } from 'playwright';
 import { createBooksite } from '../server.mjs';
 
 const divider = scope => scope.locator('.prose').getByRole('separator');
+const sealPattern = scope => scope.locator('.chapter-seal').evaluate(node =>
+  Array.from(node.children, cell => cell.tagName === 'B' ? '1' : '0').join(''));
 const dividerShape = locator => locator.evaluate(node => {
   const mark = getComputedStyle(node, '::after');
   return [mark.borderTopStyle, mark.borderLeftWidth, mark.transform];
@@ -128,6 +130,7 @@ test('the owner can upload, preview, publish and withdraw a chapter from a real 
   ]);
   await unsavedPreview.getByRole('heading', { name: 'Synthetic Chapter' }).waitFor();
   assert.equal(await unsavedPreview.locator('.chapter-opening').getAttribute('data-opening'), 'inscription');
+  const previewSeal = await sealPattern(unsavedPreview.locator('.chapter-opening'));
   assert.equal(await divider(unsavedPreview).count(), 1);
   const illustrationPlacement = unsavedPreview.locator('.chapter-illustration');
   assert.equal(await illustrationPlacement.locator('.folio-mark').getAttribute('data-opening'), 'inscription');
@@ -284,6 +287,11 @@ test('the owner can upload, preview, publish and withdraw a chapter from a real 
   assert.equal(await plainPage.locator('[data-chapter-index]').getByRole('link').count(), 2);
   assert.equal(await plainPage.getByRole('searchbox').count(), 0);
   assert.equal(await plainPage.getByRole('link', {name:/Continue reading/}).count(), 0);
+  const chapterEntry = plainPage.locator(`[data-chapter-index] a[href="${chapter}"]`);
+  const nextEntry = plainPage.locator('[data-chapter-index] a[href="/read/second"]');
+  assert.equal(await sealPattern(chapterEntry), previewSeal);
+  const nextSeal = await sealPattern(nextEntry);
+  assert.notEqual(nextSeal, previewSeal);
   const nextOpening = await plainPage.locator('a[href="/read/second"] .folio-mark').getAttribute('data-opening');
   await plainPage.setViewportSize({width:320,height:840});
   await plainPage.goto(chapter);
@@ -293,6 +301,16 @@ test('the owner can upload, preview, publish and withdraw a chapter from a real 
   const turns = plainPage.getByRole('navigation', {name:'Continue through the book'});
   const next = turns.getByRole('link', {name:'Next chapter Another published chapter'});
   assert.equal(await next.locator('.folio-mark').getAttribute('data-opening'), nextOpening);
+  assert.equal(await sealPattern(next), nextSeal);
+  const openingSeal = plainPage.locator('.chapter-opening');
+  assert.equal(await sealPattern(openingSeal), previewSeal);
+  const paintedCell = openingSeal.locator('.chapter-seal b').first();
+  const painted = await paintedCell.evaluate(cell => {
+    const style = getComputedStyle(cell);
+    const box = cell.getBoundingClientRect();
+    return style.backgroundColor === style.color && box.width > 0 && box.height > 0;
+  });
+  assert.ok(painted, 'The sealed impression is visible with JavaScript disabled');
   assert.equal(await turns.getByRole('link', {name:/Previous chapter/}).count(), 0);
   assert.ok(await plainPage.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   const sceneIndex = plainPage.locator('.scene-index');
@@ -370,9 +388,11 @@ test('the owner can upload, preview, publish and withdraw a chapter from a real 
     const indexResume = page.getByRole('link', { name: 'Continue reading Synthetic Chapter' });
     assert.equal(await indexResume.getAttribute('href'), chapter + '#' + passage);
     assert.equal(await indexResume.locator('.folio-mark').getAttribute('data-opening'), opening);
+    assert.equal(await sealPattern(indexResume), previewSeal);
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
     await page.evaluate(restoreAfterReadingSecond);
     const secondResume = page.getByRole('link', { name: 'Continue reading Another published chapter' });
+    assert.equal(await sealPattern(secondResume), nextSeal);
     assert.equal(await secondResume.getAttribute('href'), '/read/second');
     await page.evaluate(bookmark => {
       localStorage.setItem('sdh-last-chapter', 'sample');

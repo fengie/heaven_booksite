@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { coverDesigns, publishedCover } from './cover-design.mjs';
-import { chapterOpenings, selectChapterOpening } from './chapter-design.mjs';
+import { chapterOpenings, chapterSeal, selectChapterOpening } from './chapter-design.mjs';
 
 export const title = 'Shattered Dao Heart';
 const author = 'YouHui WuGui';
@@ -27,9 +27,13 @@ ${studio ? '<meta name="robots" content="noindex,nofollow">' : ''}
 export const ordered = chapters => chapters.sort((a, b) => a.number - b.number || a.slug.localeCompare(b.slug));
 const chapterName = chapter => chapter.number === 0 ? 'Prologue' : `Chapter ${chapter.number}`;
 const chapterUrl = chapter => '/read/' + chapter.slug;
-const folioMark = opening => `<span class="folio-mark" data-opening="${opening}" aria-hidden="true"></span>`;
+function folioMark(opening, slug) {
+  const seal = slug ? `<span class="chapter-seal">${Array.from(chapterSeal(slug), cell =>
+    cell === '1' ? '<b></b>' : '<i></i>').join('')}</span>` : '';
+  return `<span class="folio-mark" data-opening="${opening}" aria-hidden="true">${seal}</span>`;
+}
 const chapterCard = chapter => `<li data-chapter-number="${chapter.number}"><a href="${chapterUrl(chapter)}">
-${folioMark(selectChapterOpening(chapter))}
+${folioMark(selectChapterOpening(chapter), chapter.slug)}
 <span class="index-entry"><span>${chapterName(chapter)}</span><strong>${safe(chapter.title)}</strong></span>
 <span aria-hidden="true">→</span></a></li>`;
 
@@ -96,7 +100,7 @@ function chapterProse(chapter, opening, trackPosition = false) {
 function chapterHeading(chapter, opening, heading = 'h1') {
   if (!Object.hasOwn(chapterOpenings, opening)) throw new TypeError('Unknown Booksite chapter opening.');
   return `<header class="chapter-opening" data-opening="${opening}">
-<p class="edition">${chapter.number === null ? 'Chapter' : chapterName(chapter)}</p>
+<p class="edition">${heading === 'h1' ? folioMark(opening, chapter.slug) : ''}${chapter.number === null ? 'Chapter' : chapterName(chapter)}</p>
 <${heading} class="opening-title">${safe(chapter.title)}</${heading}></header>`;
 }
 
@@ -116,7 +120,7 @@ function chapterIllustration(chapter, opening) {
 
 function chapterTurn(chapter, direction) {
   return `<a class="chapter-turn" rel="${direction}" href="${chapterUrl(chapter)}">
-${folioMark(selectChapterOpening(chapter))}<span class="chapter-turn-copy"><span class="edition">${direction === 'prev' ? 'Previous chapter' : 'Next chapter'}</span>
+${folioMark(selectChapterOpening(chapter), chapter.slug)}<span class="chapter-turn-copy"><span class="edition">${direction === 'prev' ? 'Previous chapter' : 'Next chapter'}</span>
 <strong>${safe(chapter.title)}</strong></span></a>`;
 }
 

@@ -42,7 +42,7 @@ const indexSample = [
 ];
 const openings = Object.entries(chapterOpenings).map(([variant, description]) =>
   comparison(variant, description, reader(sample, indexSample[2], indexSample[4], {}, variant), variant === selectChapterOpening(sample)));
-const chapterIndex = comparison('Chapter index', 'The chapter marks echo their opening layouts.', index(indexSample, {}), false);
+const chapterIndex = comparison('Chapter index', 'Each chapter’s seal is repeated on its opening and navigation links.', index(indexSample, {}), false);
 
 process.stdout.write(`<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">

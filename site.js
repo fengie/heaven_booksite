@@ -127,7 +127,7 @@ if (resume) {
     resume.href = lastChapterUrl + (savedChapter === lastChapter ? passageFragment(savedPassage) : '');
     if (indexEntry) {
       indexResume.querySelector('[data-resume-title]').textContent = indexEntry.querySelector('.index-entry strong').textContent;
-      indexResume.querySelector('.folio-mark').dataset.opening = indexEntry.querySelector('.folio-mark').dataset.opening;
+      indexResume.querySelector('.folio-mark').replaceWith(indexEntry.querySelector('.folio-mark').cloneNode(true));
     }
     resume.hidden = false;
   };
