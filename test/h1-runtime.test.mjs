@@ -19,7 +19,7 @@ test('H1 runtime refuses unknown modes and unpinned revisions before reading the
   }
 });
 
-test('H1 apply prints one Toolbox receipt for a replacement and its unchanged repeat', linux, t => {
+test('H1 apply prints one Toolbox receipt for a pending release, replacement, or unchanged repeat', linux, t => {
   const directory = mkdtempSync(join(tmpdir(), 'booksite-h1-receipt-'));
   t.after(() => rmSync(directory, { recursive: true, force: true }));
   const script = join(directory, 'runtime.sh');
@@ -48,6 +48,7 @@ case "$1" in
   --input-type=module)
     if [[ "$3" == *observeBackendRevision* ]]; then cat installed; fi;;
   scripts/rollout-main.mjs)
+    if [[ "$FIXTURE_PENDING" == true ]]; then exit 75; fi
     if [[ "$3" == --expected-main ]]; then
       printf '%s' "$4" > installed
     else
@@ -57,16 +58,26 @@ case "$1" in
     fi
     printf 'old revision verified\\nnew revision verified\\n';;
   scripts/check-deployed-revision.mjs)
+    if [[ "$FIXTURE_READBACK_FAIL" == true ]]; then exit 1; fi
     test "$3" = "$(cat installed)"
     printf '{"origin":"https://localhost:14443","revision":"%s"}\\n' "$3";;
   *) exit 2;;
 esac
 `);
-  for (const status of ['DEPLOYED', 'CURRENT']) {
+  for (const status of ['RELEASE_PENDING', 'DEPLOYED', 'CURRENT']) {
     const result = spawnSync('/bin/bash', [script, 'apply', revision], {
-      cwd: directory, encoding: 'utf8', env: { ...process.env, FIXTURE_HOST: directory }
+      cwd: directory, encoding: 'utf8', env: { ...process.env, FIXTURE_HOST: directory,
+        FIXTURE_PENDING: String(status === 'RELEASE_PENDING'), FIXTURE_READBACK_FAIL: 'false' }
     });
     assert.equal(result.status, 0, result.stderr);
-    assert.deepEqual(JSON.parse(result.stdout), { host: 'HEAVEN', status, source_sha: revision, installed_sha: revision });
+    assert.deepEqual(JSON.parse(result.stdout), { host: 'HEAVEN', status, source_sha: revision,
+      installed_sha: status === 'RELEASE_PENDING' ? previous : revision });
   }
+  writeFileSync(join(directory, 'installed'), previous);
+  const unhealthy = spawnSync('/bin/bash', [script, 'apply', revision], {
+    cwd: directory, encoding: 'utf8', env: { ...process.env, FIXTURE_HOST: directory,
+      FIXTURE_PENDING: 'true', FIXTURE_READBACK_FAIL: 'true' }
+  });
+  assert.equal(unhealthy.status, 1);
+  assert.equal(unhealthy.stdout, '');
 });

@@ -11,7 +11,7 @@ const archive = revision => `booksite-image-${revision}.tar.gz`;
 const build = { databaseId: 1234, headSha: candidate, headBranch: 'main', event: 'push', conclusion: 'success' };
 const linux = { skip: process.platform !== 'linux' };
 
-async function fixture(t, { builds = [build], moveMain = false, relation = 'ahead', downloadFails = false } = {}) {
+async function fixture(t, { builds = [build], observedBuilds = [], moveMain = false, relation = 'ahead', downloadFails = false } = {}) {
   const directory = await mkdtemp(join(tmpdir(), 'booksite-rollout-main-'));
   t.after(() => rm(directory, { force: true, recursive: true }));
   const calls = [];
@@ -29,9 +29,9 @@ async function fixture(t, { builds = [build], moveMain = false, relation = 'ahea
       } else if (args[0] === 'api' && args[1].endsWith(`/compare/${previous}...${candidate}`)) {
         stdout = relation;
       } else if (args[0] === 'run' && args[1] === 'list') {
-        assert.deepEqual(args.slice(2, 16), ['--repo', 'fengie/heaven_booksite', '--workflow', 'booksite.yml',
-          '--branch', 'main', '--commit', candidate, '--event', 'push', '--status', 'success', '--limit', '1']);
-        stdout = JSON.stringify(builds);
+        assert.deepEqual(args.slice(2, 12), ['--repo', 'fengie/heaven_booksite', '--workflow', 'booksite.yml',
+          '--branch', 'main', '--commit', candidate, '--event', 'push']);
+        stdout = JSON.stringify(args.includes('--status') ? builds : observedBuilds);
       } else {
         assert.deepEqual(args.slice(0, -1), ['run', 'download', '1234', '--repo', 'fengie/heaven_booksite',
           '--name', `booksite-image-${candidate}`, '--dir']);
@@ -78,6 +78,23 @@ test('a deployment selected by the host accepts only its exact main revision', l
   assert.deepEqual(await readdir(directory), []);
   await rolloutMain(directory, '--initial', run, undefined, { expectedMain: candidate });
   assert.deepEqual(calls.at(-1).slice(2), ['--verify-https', '--initial', join(directory, archive(candidate)), candidate]);
+});
+
+test('host-selected rollout distinguishes an exact active release build from failure or absence', linux, async t => {
+  const building = { ...build, status: 'in_progress', conclusion: '' };
+  const options = { expectedMain: candidate };
+  for (const observed of [building, { ...building, status: 'queued' }]) {
+    const fixtureRun = await fixture(t, { builds: [], observedBuilds: [observed] });
+    await writeFile(join(fixtureRun.directory, archive(previous)), 'rollback image');
+    await assert.rejects(rolloutMain(fixtureRun.directory, previous, fixtureRun.run, undefined, options),
+      { code: 'BOOKSITE_RELEASE_PENDING' });
+    assert.equal(fixtureRun.calls.some(call => call[0] === 'bash' || call[2] === 'download'), false);
+  }
+  for (const observedBuilds of [[], [{ ...building, headSha: previous }], [{ ...building, status: 'completed', conclusion: 'failure' }]]) {
+    const fixtureRun = await fixture(t, { builds: [], observedBuilds });
+    await writeFile(join(fixtureRun.directory, archive(previous)), 'rollback image');
+    await assert.rejects(rolloutMain(fixtureRun.directory, previous, fixtureRun.run, undefined, options), /no successful release build/);
+  }
 });
 
 test('an unchanged main verifies the retained release without downloading or replacing it', linux, async t => {
