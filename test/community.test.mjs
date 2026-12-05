@@ -193,7 +193,16 @@ test('invited accounts can discuss published chapters and posts within their own
   assert.equal((await post(olderPath, comment, { cookie })).headers.get('location'), path + '#discussion');
   assert.equal((await post(path + '?beforeComment=%2F%2Fother.test', { intent: 'close' }, { cookie: owner })).headers.get('location'), path + '#discussion');
   assert.equal((await post(path, { intent: 'reopen' }, { cookie: owner })).status, 303);
+  const otherSession = await login('reader-one', key);
+  assert.notEqual(otherSession, cookie);
+  assert.equal((await post('/account/sign-out', {}, { cookie, origin: 'https://other.test' })).status, 403);
+  assert.equal((await fetch(url + '/account/profile', { headers: { cookie } })).status, 200);
   assert.match((await post('/account/sign-out', {}, { cookie })).headers.get('set-cookie'), /Max-Age=0/);
+  assert.equal((await fetch(url + '/account/profile', { headers: { cookie } })).status, 401);
+  await stop();
+  await start();
+  assert.equal((await fetch(url + '/account/profile', { headers: { cookie } })).status, 401);
+  assert.equal((await fetch(url + '/account/profile', { headers: { cookie: otherSession } })).status, 200);
   const suspension = { intent: 'suspend', handle: 'reader-one' };
   assert.equal((await post('/studio/accounts', suspension, { cookie: secondCookie })).status, 401);
   assert.equal((await post('/studio/accounts', suspension, { authorization })).status, 200);
