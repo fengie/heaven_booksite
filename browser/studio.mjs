@@ -318,6 +318,23 @@ test('the owner can upload, preview, publish and withdraw a chapter from a real 
   await resume.click();
   await page.waitForURL(chapter + '#' + passage);
   assert.ok(await marker.evaluate(node => Math.abs(node.getBoundingClientRect().top) <= 16));
+  // Simulate a retained reader document after another chapter changed the shared bookmark.
+  const laterMarker = page.getByText(paragraphs[20], { exact: true });
+  await laterMarker.evaluate(node => node.scrollIntoView({ block: 'start' }));
+  const laterBookmark = await laterMarker.evaluate(node => `sample#${node.id}#${node.dataset.passage}`);
+  await page.waitForFunction(expected => localStorage.getItem('sdh-reading-position') === expected, laterBookmark);
+  assert.equal(new URL(page.url()).hash, '#' + passage);
+  const restoreAfterReadingSecond = () => {
+    localStorage.setItem('sdh-last-chapter', 'second');
+    localStorage.setItem('sdh-reading-position', 'second##');
+    window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }));
+  };
+  await page.evaluate(restoreAfterReadingSecond);
+  assert.deepEqual(await page.evaluate(() => [
+    localStorage.getItem('sdh-last-chapter'), localStorage.getItem('sdh-reading-position')
+  ]), ['sample', laterBookmark]);
+  await marker.evaluate(node => node.scrollIntoView({ block: 'start' }));
+  await page.waitForFunction(expected => localStorage.getItem('sdh-reading-position') === expected, `sample#${passage}#${fingerprint}`);
   for (const width of [1200, 320]) {
     await page.setViewportSize({ width, height: 840 });
     await page.goto('/chapters');
@@ -325,6 +342,14 @@ test('the owner can upload, preview, publish and withdraw a chapter from a real 
     assert.equal(await indexResume.getAttribute('href'), chapter + '#' + passage);
     assert.equal(await indexResume.locator('.folio-mark').getAttribute('data-opening'), opening);
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    await page.evaluate(restoreAfterReadingSecond);
+    const secondResume = page.getByRole('link', { name: 'Continue reading Another published chapter' });
+    assert.equal(await secondResume.getAttribute('href'), '/read/second');
+    await page.evaluate(bookmark => {
+      localStorage.setItem('sdh-last-chapter', 'sample');
+      localStorage.setItem('sdh-reading-position', bookmark);
+      window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }));
+    }, `sample#${passage}#${fingerprint}`);
     await indexResume.click();
     await page.waitForURL(chapter + '#' + passage);
     assert.ok(await marker.evaluate(node => Math.abs(node.getBoundingClientRect().top) <= 16));

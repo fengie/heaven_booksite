@@ -106,24 +106,35 @@ if (theme) {
 }
 const homeResume = document.querySelector('[data-resume]');
 const indexResume = document.querySelector('[data-index-resume]');
-const lastChapter = prefs.get('sdh-last-chapter');
-const [savedChapter, savedPassage, savedFingerprint] = (prefs.get('sdh-reading-position') || '').split('#');
-const savedFragment = /^passage-[0-9a-f]{12}-[1-9][0-9]{0,5}$/.test(savedPassage) ? '#' + savedPassage : '';
-const lastChapterUrl = '/read/' + lastChapter;
-const indexEntry = indexResume && lastChapter && Array.from(chapterIndex.children, row => row.firstElementChild)
-  .find(link => link.getAttribute('href') === lastChapterUrl);
-const resume = indexEntry ? indexResume : homeResume;
-if (indexEntry || homeResume?.dataset.resume.split(' ').includes(lastChapter)) {
-  resume.href = lastChapterUrl + (savedChapter === lastChapter ? savedFragment : '');
-  if (indexEntry) {
-    indexResume.querySelector('[data-resume-title]').textContent = indexEntry.querySelector('.index-entry strong').textContent;
-    indexResume.querySelector('.folio-mark').dataset.opening = indexEntry.querySelector('.folio-mark').dataset.opening;
-  }
-  resume.hidden = false;
+const passageFragment = passage => /^passage-[0-9a-f]{12}-[1-9][0-9]{0,5}$/.test(passage) ? '#' + passage : '';
+const resume = indexResume ?? homeResume;
+if (resume) {
+  const syncResume = () => {
+    const lastChapter = prefs.get('sdh-last-chapter');
+    const lastChapterUrl = '/read/' + lastChapter;
+    const indexEntry = indexResume && lastChapter && Array.from(chapterIndex.children, row => row.firstElementChild)
+      .find(link => link.getAttribute('href') === lastChapterUrl);
+    if (!indexEntry && !homeResume?.dataset.resume.split(' ').includes(lastChapter)) {
+      resume.hidden = true;
+      resume.removeAttribute('href');
+      return;
+    }
+    const [savedChapter, savedPassage] = (prefs.get('sdh-reading-position') || '').split('#');
+    resume.href = lastChapterUrl + (savedChapter === lastChapter ? passageFragment(savedPassage) : '');
+    if (indexEntry) {
+      indexResume.querySelector('[data-resume-title]').textContent = indexEntry.querySelector('.index-entry strong').textContent;
+      indexResume.querySelector('.folio-mark').dataset.opening = indexEntry.querySelector('.folio-mark').dataset.opening;
+    }
+    resume.hidden = false;
+  };
+  syncResume();
+  window.addEventListener('pageshow', event => { if (event.persisted) syncResume(); });
 }
 const publishedReader = document.querySelector('[data-reader]');
 if (publishedReader) {
   const chapter = publishedReader.dataset.chapter;
+  const [savedChapter, savedPassage, savedFingerprint] = (prefs.get('sdh-reading-position') || '').split('#');
+  const savedFragment = passageFragment(savedPassage);
   prefs.set('sdh-last-chapter', chapter);
   const passages = publishedReader.querySelectorAll('.prose p[id]');
   let previous;
@@ -140,7 +151,16 @@ if (publishedReader) {
     jumpScrollY = window.scrollY;
     remember(passage);
   };
-  window.addEventListener('pageshow', rememberJump);
+  window.addEventListener('pageshow', event => {
+    if (!event.persisted) {
+      rememberJump();
+      return;
+    }
+    prefs.set('sdh-last-chapter', chapter);
+    // Back/Forward can restore a scroll position that has moved beyond the URL fragment.
+    jumpScrollY = window.scrollY;
+    remember(document.getElementById(previous || ''));
+  });
   window.addEventListener('hashchange', rememberJump);
   // Old exact anchors still belong to their original revision. Only the
   // reader's own bookmark can move to a uniquely matching published passage.
