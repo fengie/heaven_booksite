@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 
@@ -13,5 +16,57 @@ test('H1 runtime refuses unknown modes and unpinned revisions before reading the
     assert.equal(result.status, 2);
     assert.equal(result.stdout, '');
     assert.equal(result.stderr, '');
+  }
+});
+
+test('H1 apply prints one Toolbox receipt for a replacement and its unchanged repeat', linux, t => {
+  const directory = mkdtempSync(join(tmpdir(), 'booksite-h1-receipt-'));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const script = join(directory, 'runtime.sh');
+  const production = readFileSync(runtime, 'utf8');
+  const fixture = production.replace('host=/var/lib/heaven-booksite', 'host="$FIXTURE_HOST"');
+  assert.notEqual(fixture, production);
+  writeFileSync(script, fixture);
+  mkdirSync(join(directory, 'deploy'));
+  mkdirSync(join(directory, 'bin'));
+  writeFileSync(join(directory, 'Caddyfile'), 'fixture');
+  copyFileSync(join(directory, 'Caddyfile'), join(directory, 'deploy/Caddyfile.local'));
+  writeFileSync(join(directory, 'local-ca.crt'), 'fixture');
+  writeFileSync(join(directory, 'owner-token'), 'x'.repeat(40), { mode: 0o600 });
+  const previous = 'a'.repeat(40);
+  const revision = 'b'.repeat(40);
+  writeFileSync(join(directory, 'installed'), previous);
+  const stub = (name, content) => writeFileSync(join(directory, 'bin', name), '#!/bin/bash\nset -euo pipefail\n' + content, { mode: 0o700 });
+  stub('docker', `
+case "$5" in
+  *Config.Env*) printf 'BOOKSITE_ORIGIN=https://localhost:14443\\n';;
+  *) printf 'true sha256:%s %s volume:heaven-booksite-local-chapters\\n' '${'1'.repeat(64)}' '${'2'.repeat(64)}';;
+esac
+`);
+  stub('node', `
+case "$1" in
+  --input-type=module)
+    if [[ "$3" == *observeBackendRevision* ]]; then cat installed; fi;;
+  scripts/rollout-main.mjs)
+    if [[ "$3" == --expected-main ]]; then
+      printf '%s' "$4" > installed
+    else
+      test "$3" = "$(cat installed)"
+      test "$4" = --expected-main
+      printf '%s' "$5" > installed
+    fi
+    printf 'old revision verified\\nnew revision verified\\n';;
+  scripts/check-deployed-revision.mjs)
+    test "$3" = "$(cat installed)"
+    printf '{"origin":"https://localhost:14443","revision":"%s"}\\n' "$3";;
+  *) exit 2;;
+esac
+`);
+  for (const status of ['DEPLOYED', 'CURRENT']) {
+    const result = spawnSync('/bin/bash', [script, 'apply', revision], {
+      cwd: directory, encoding: 'utf8', env: { ...process.env, FIXTURE_HOST: directory }
+    });
+    assert.equal(result.status, 0, result.stderr);
+    assert.deepEqual(JSON.parse(result.stdout), { host: 'HEAVEN', status, source_sha: revision, installed_sha: revision });
   }
 });
