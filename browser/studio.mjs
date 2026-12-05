@@ -75,6 +75,24 @@ test('the owner can upload, preview, publish and withdraw a chapter from a real 
     };
   });
   await page.goto('/studio');
+  const leaveStudio = page.getByRole('link', { name: 'Chapter index' });
+  const keepEditing = async () => {
+    const warning = page.waitForEvent('dialog');
+    const navigation = leaveStudio.click();
+    const dialog = await warning;
+    assert.equal(dialog.type(), 'beforeunload');
+    await dialog.dismiss();
+    await navigation;
+    assert.equal(new URL(page.url()).pathname, '/studio');
+  };
+  const titleField = page.getByLabel('Title');
+  await titleField.fill('Unsaved synthetic title');
+  await keepEditing();
+  assert.equal(await titleField.inputValue(), 'Unsaved synthetic title');
+  await titleField.fill('');
+  await leaveStudio.click();
+  await page.waitForURL('/chapters');
+  await page.goto('/studio');
   assert.equal(await page.locator('h1').evaluate(async heading => {
     const faces = await document.fonts.load('400 24px Newsreader');
     return getComputedStyle(heading).fontFamily.startsWith('Newsreader,') &&
@@ -129,6 +147,8 @@ test('the owner can upload, preview, publish and withdraw a chapter from a real 
     authorContext.waitForEvent('page'), page.getByRole('button', { name: 'Preview unsaved chapter' }).click()
   ]);
   await unsavedPreview.getByRole('heading', { name: 'Synthetic Chapter' }).waitFor();
+  await keepEditing();
+  assert.equal(await editor.inputValue(), importedChapter);
   assert.equal(await unsavedPreview.locator('.chapter-opening').getAttribute('data-opening'), 'inscription');
   const previewSeal = await sealPattern(unsavedPreview.locator('.chapter-opening'));
   assert.equal(await divider(unsavedPreview).count(), 1);
