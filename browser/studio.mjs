@@ -523,6 +523,15 @@ test('the owner can upload, preview, publish and withdraw a chapter from a real 
   await page.getByRole('button', { name: 'Create novel' }).click();
   await page.waitForURL('/studio/novels/another-novel');
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  await page.getByRole('link', { name: 'Novel settings', exact: true }).click();
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  await page.setViewportSize({ width: 1200, height: 900 });
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  await page.getByLabel('Novel title').fill('Another Revised Novel');
+  await page.getByRole('button', { name: 'Save novel details' }).click();
+  await page.getByRole('status').filter({ hasText: 'Novel details saved.' }).waitFor();
+  await page.getByRole('link', { name: /Chapter studio/ }).click();
+  await page.setViewportSize({ width: 320, height: 840 });
   await page.getByLabel('Chapter number').fill('1');
   await page.getByLabel('Chapter URL slug').fill('second');
   await page.getByLabel('Title').fill('Another Novel opening');
@@ -539,7 +548,7 @@ test('the owner can upload, preview, publish and withdraw a chapter from a real 
   await page.setViewportSize({ width: 1200, height: 900 });
   await page.getByRole('link', { name: 'All novels' }).click();
   assert.equal(await page.getByRole('heading', { name: 'Novels' }).count(), 1);
-  assert.equal(await page.getByRole('link', { name: 'Another Novel', exact: true }).getAttribute('href'), '/novels/another-novel');
+  assert.equal(await page.getByRole('link', { name: 'Another Revised Novel', exact: true }).getAttribute('href'), '/novels/another-novel');
   await page.goto('/chapters');
   assert.equal(await page.getByRole('link', { name: /Continue reading/ }).count(), 0);
   await page.goto('/studio/profile');

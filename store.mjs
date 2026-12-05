@@ -10,6 +10,7 @@ export const validSlug = slug => typeof slug === 'string' && slug.length <= 96 &
 export function createNovelCatalog(directory) {
   const root = join(directory, '.novels');
   const libraries = new Map();
+  const edits = new Map();
   const folder = slug => join(root, slug);
   async function read(slug) {
     if (!validSlug(slug)) return null;
@@ -35,12 +36,15 @@ export function createNovelCatalog(directory) {
   }
   async function create(novel) {
     if (!validSlug(novel.slug)) throw new Error('Invalid novel address.');
+    await mkdir(folder(novel.slug), { recursive: true, mode: 0o700 });
+    return writeNovel(novel, link);
+  }
+  async function writeNovel(novel, commit) {
     const dir = folder(novel.slug);
-    await mkdir(dir, { recursive: true, mode: 0o700 });
     const temp = join(dir, '.' + randomUUID() + '.tmp');
     try {
       await writeFile(temp, JSON.stringify(novel) + '\n', { flag: 'wx', mode: 0o600, flush: true });
-      await link(temp, join(dir, 'novel.json'));
+      await commit(temp, join(dir, 'novel.json'));
       if (process.platform === 'linux') {
         for (const path of [dir, root, directory]) {
           const handle = await open(path, 'r');
@@ -49,18 +53,32 @@ export function createNovelCatalog(directory) {
       }
       return true;
     } catch (error) {
-      if (error.code === 'EEXIST') return false;
+      if (error.code === 'EEXIST' && commit === link) return false;
       throw error;
     } finally {
       await rm(temp, { force: true });
     }
+  }
+  function edit(slug, owner, { title, synopsis }, revision) {
+    const previous = edits.get(slug) ?? Promise.resolve();
+    const operation = previous.catch(() => {}).then(async () => {
+      const novel = await read(slug);
+      if (!novel || (novel.owner ?? 'owner') !== owner) return 'missing';
+      if ((novel.revision ?? '') !== revision) return 'conflict';
+      await writeNovel({ ...novel, title, synopsis, revision: randomUUID() }, rename);
+      return 'saved';
+    });
+    edits.set(slug, operation);
+    return operation.finally(() => {
+      if (edits.get(slug) === operation) edits.delete(slug);
+    });
   }
   function chapters(slug) {
     if (!validSlug(slug)) throw new Error('Invalid novel address.');
     if (!libraries.has(slug)) libraries.set(slug, createLibrary(join(folder(slug), 'chapters')));
     return libraries.get(slug);
   }
-  return { read, list, create, chapters };
+  return { read, list, create, edit, chapters };
 }
 
 const validStoredChapter = (chapter, slug) => chapter?.slug === slug &&

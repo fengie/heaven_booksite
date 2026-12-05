@@ -99,6 +99,23 @@ ${person ? '' : `<li><a href="/studio">${title}</a></li>`}${novels.map(novel =>
 <button class="button primary" type="submit">Create novel</button></form></section>`, links, true);
 }
 
+export function editNovelDetails(novel, links, { saved, submitted } = {}) {
+  const editor = studioUrl(novel);
+  const settings = editor + '/settings';
+  const details = submitted ?? novel;
+  return layout('Novel settings', `<section class="studio"><a href="${editor}">← Chapter studio</a>
+<h1>Novel settings</h1>
+${saved ? '<p role="status">Novel details saved.</p>' : ''}
+${submitted ? '<p>This novel has a newer saved version. Copy your changes before opening it.</p>' :
+    '<p>Readers see these details when the novel has a published chapter.</p>'}
+<form method="post" action="${settings}">
+<input type="hidden" name="revision" value="${safe(novel.revision ?? '')}">
+<label>Novel title<input name="title" required maxlength="160" value="${safe(details.title)}"${submitted ? ' readonly' : ''}></label>
+<label>Synopsis<textarea name="synopsis" rows="5" maxlength="1500"${submitted ? ' readonly' : ''}>${safe(details.synopsis)}</textarea></label>
+${submitted ? `<a href="${settings}">Open latest saved details</a>` : '<button class="button primary" type="submit">Save novel details</button>'}
+</form></section>`, links, true);
+}
+
 const postUrl = (post, base) => base + '/posts/' + post.id;
 const postDate = post => `<time datetime="${safe(post.created)}">${safe(post.created.slice(0, 10))}</time>`;
 const postImage = (post, base) => post.media ? `<img src="${postUrl(post, base)}/image.webp" alt="${safe(post.alt)}"
@@ -333,7 +350,8 @@ ${chapterHeading(sample, opening, 'h3')}</section>`).join('');
   return layout('Author studio', `<section class="studio"><a href="${bookUrl(novel)}">← Chapter index</a><h1>Author studio</h1>
 ${novel ? `<h2>${safe(novel.title)}</h2>` : ''}<p class="actions">${novel?.owner ?
     '<a href="/account/novels">Manage novels</a><a href="/account/profile">Profile studio</a>' :
-    '<a href="/studio/novels">Manage novels</a><a href="/studio/profile">Profile studio</a><a href="/studio/accounts">Invite a reader</a>'}</p>
+    '<a href="/studio/novels">Manage novels</a><a href="/studio/profile">Profile studio</a><a href="/studio/accounts">Invite a reader</a>'}
+${novel ? `<a href="${editor}/settings">Novel settings</a>` : ''}</p>
 ${message ? `<p role="status" class="notice">${safe(message)}</p>` : ''}
 <div class="studio-layout"><aside><h2>Chapters</h2><p><a href="${editor}">New chapter</a></p>
 ${records.length ? `<ul>${chapterList}</ul>` : '<p>No chapters yet.</p>'}</aside>

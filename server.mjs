@@ -7,7 +7,7 @@ import { chapterOpenings } from './chapter-design.mjs';
 import { commentId, createCommunity, memberHandle } from './community.mjs';
 import { createProfile, imageForPost, maxImageBytes, postId } from './profile.mjs';
 import { createLibrary, createNovelCatalog, validSlug } from './store.mjs';
-import { draftPreview, editProfilePost, home, index, inviteStudio, layout, novelShelf, novelStudio, ordered, profilePage,
+import { draftPreview, editNovelDetails, editProfilePost, home, index, inviteStudio, layout, novelShelf, novelStudio, ordered, profilePage,
   profilePost, profileStudio, reader, signInPage, sitemap, studio, studioConflict } from './view.mjs';
 
 const maxBodyBytes = 2 * 1024 * 1024;
@@ -118,14 +118,11 @@ async function readForm(request) {
     ...(opening ? { opening } : {}), ...(illustration === 'yes' ? { illustration: true } : {}) }, intent, revision };
 }
 
-async function readNovel(request) {
-  const form = await readFields(request, 24 * 1024);
-  if (!form || ['slug', 'title', 'synopsis'].some(field => form.getAll(field).length !== 1)) return null;
-  const slug = form.get('slug');
+function novelDetails(form) {
+  if (!form || ['title', 'synopsis'].some(field => form.getAll(field).length !== 1)) return null;
   const title = form.get('title').trim();
   const synopsis = form.get('synopsis').trim();
-  return validSlug(slug) && title && title.length <= 160 && synopsis.length <= 1500 ?
-    { slug, title, synopsis } : null;
+  return title && title.length <= 160 && synopsis.length <= 1500 ? { title, synopsis } : null;
 }
 
 const publishedChapters = async library => ordered((await library.list()).map(record => record.published).filter(Boolean));
@@ -286,15 +283,33 @@ export function createBooksite({ directory, origin, ownerToken, allowLoopbackPre
             return send(200, novelStudio(owned, navigation, person), noStore);
           }
           if (!writing) return allowRead();
-          const novel = await readNovel(request);
-          if (!novel) return failure(400, 'Check the novel fields', 'Use a URL slug, a title, and a short synopsis.');
+          const form = await readFields(request, 24 * 1024);
+          const slug = form?.getAll('slug').length === 1 ? form.get('slug') : null;
+          const details = novelDetails(form);
+          if (!validSlug(slug) || !details) return failure(400, 'Check the novel fields', 'Use a URL slug, a title, and a short synopsis.');
+          const novel = { slug, ...details };
           if (person) Object.assign(novel, { owner, authorName: person.name });
           if (!await novels.create(novel)) return failure(409, 'Novel address already used', 'Choose another novel URL slug.');
           return send(303, '', { ...noStore, Location: prefix + '/' + novel.slug });
         }
-        const novel = await novels.read(route.slice(prefix.length + 1));
-        if (!novel || (novel.owner ?? 'owner') !== owner)
-          return failure(404, 'Novel not found', 'Choose a novel in your studio.');
+        const selected = /^([^/]+)(\/settings)?$/.exec(route.slice(prefix.length + 1));
+        const novel = await novels.read(selected?.[1]);
+        const missing = () => failure(404, 'Novel not found', 'Choose a novel in your studio.');
+        if (!novel || (novel.owner ?? 'owner') !== owner) return missing();
+        if (selected[2]) {
+          const links = { ...navigation, novel };
+          if (reading) return send(200, editNovelDetails(novel, links, { saved: url.searchParams.get('status') === 'saved' }), noStore);
+          if (!writing) return allowRead();
+          const form = await readFields(request, 24 * 1024);
+          const details = novelDetails(form);
+          const revision = form?.getAll('revision').length === 1 ? form.get('revision') : null;
+          if (!details || revision === null || (revision && !/^[a-f0-9-]{36}$/.test(revision)))
+            return failure(400, 'Check the novel fields', 'Enter a title and a short synopsis from the novel settings page.');
+          const result = await novels.edit(novel.slug, owner, details, revision);
+          if (result === 'missing') return missing();
+          if (result === 'conflict') return send(409, editNovelDetails(novel, links, { submitted: details }), noStore);
+          return send(303, '', { ...noStore, Location: route + '?status=saved' });
+        }
         return await chapterEditor(novels.chapters(novel.slug), { ...navigation, novel });
       };
       if (route === '/healthz' && reading) {
