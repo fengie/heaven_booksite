@@ -10,14 +10,14 @@ const oldSha = 'a'.repeat(40);
 const newSha = 'b'.repeat(40);
 const command = fileURLToPath(new URL('../scripts/rollout-compose.sh', import.meta.url));
 
-function fixture(t) {
+function fixture(t, { initial = false, stopped = false } = {}) {
   const directory = mkdtempSync(join(tmpdir(), 'booksite-compose-rollout-'));
   t.after(() => rmSync(directory, { force: true, recursive: true }));
   const operations = join(directory, 'operations');
   const state = join(directory, 'state');
   const lockDir = join(directory, 'heaven-booksite');
   mkdirSync(lockDir);
-  writeFileSync(state, 'heaven-booksite:sha-' + oldSha);
+  writeFileSync(state, !initial || stopped ? 'heaven-booksite:sha-' + oldSha : '');
   writeFileSync(operations, '');
   const stub = (name, body) => writeFileSync(join(directory, name), '#!/bin/bash\nset -euo pipefail\n' + body, { mode: 0o700 });
   stub('node', `
@@ -31,12 +31,16 @@ esac
 case "$1 $2" in
   "compose -f")
     case "$6" in
-      ps) printf 'aaaaaaaaaaaa\\n';;
+      ps)
+          if [[ -s "$FIXTURE_STATE" && ( "$FIXTURE_STOPPED" != true || "$7" == --all ) ]]; then
+            printf 'aaaaaaaaaaaa\\n'
+          fi;;
       up) printf '%s\\n' "$BOOKSITE_IMAGE" >> "$FIXTURE_OPERATIONS"
           printf '%s' "$BOOKSITE_IMAGE" > "$FIXTURE_STATE";;
       *) exit 2;;
     esac;;
   "image inspect") printf '%s\\n' "${"$"}{!#}";;
+  "volume inspect") test "$3" = "$BOOKSITE_CHAPTER_VOLUME" && [[ "$FIXTURE_VOLUME_EXISTS" == true ]];;
   "inspect --format")
     case "$3" in
       '{{.Image}}') cat "$FIXTURE_STATE";;
@@ -48,7 +52,8 @@ esac
   stub('curl', `test "$(cat "$FIXTURE_STATE")" != "$FIXTURE_UNHEALTHY_IMAGE"\n`);
   return {
     run(overrides = {}, holdLock = false) {
-      const args = ['bash', command, 'next.tar.gz', newSha, 'previous.tar.gz', oldSha];
+      const args = ['bash', command, ...(initial ? ['--initial', 'next.tar.gz', newSha] :
+        ['next.tar.gz', newSha, 'previous.tar.gz', oldSha])];
       const invocation = holdLock ? ['flock', join(lockDir, 'fixture.lock'), ...args] : args;
       return spawnSync(invocation[0], invocation.slice(1), {
         encoding: 'utf8', timeout: 10000,
@@ -58,7 +63,8 @@ esac
           BOOKSITE_CHAPTER_VOLUME: 'fixture-chapters', BOOKSITE_COMPOSE_PROJECT: 'fixture',
           XDG_STATE_HOME: directory,
           BOOKSITE_PORT: '4173', FIXTURE_STATE: state, FIXTURE_OPERATIONS: operations,
-          FIXTURE_MOUNT: 'volume:fixture-chapters', FIXTURE_UNHEALTHY_IMAGE: '', ...overrides
+          FIXTURE_MOUNT: 'volume:fixture-chapters', FIXTURE_UNHEALTHY_IMAGE: '',
+          FIXTURE_STOPPED: String(stopped), FIXTURE_VOLUME_EXISTS: 'true', ...overrides
         }
       });
     },
@@ -90,4 +96,32 @@ test('a failed candidate check restores the verified previous release and return
   assert.equal(failed.status, 1, failed.stderr);
   assert.match(failed.stderr, /Restored and verified Booksite release/);
   assert.deepEqual(rollout.operations(), ['heaven-booksite:sha-' + newSha, 'heaven-booksite:sha-' + oldSha]);
+});
+
+test('initial rollout verifies a fresh service on a prepared private chapter volume', { skip: process.platform !== 'linux' }, t => {
+  const rollout = fixture(t, { initial: true });
+  const missingVolume = rollout.run({ FIXTURE_VOLUME_EXISTS: 'false' });
+  assert.equal(missingVolume.status, 1, missingVolume.stderr);
+  assert.match(missingVolume.stderr, /Prepare the private chapter volume/);
+  assert.deepEqual(rollout.operations(), []);
+  const applied = rollout.run();
+  assert.equal(applied.status, 0, applied.stderr);
+  assert.match(applied.stdout, new RegExp(`Verified initial Booksite release ${newSha}`));
+  assert.deepEqual(rollout.operations(), ['heaven-booksite:sha-' + newSha]);
+});
+
+test('initial rollout leaves an existing stopped Booksite untouched', { skip: process.platform !== 'linux' }, t => {
+  const rollout = fixture(t, { initial: true, stopped: true });
+  const refused = rollout.run();
+  assert.equal(refused.status, 1, refused.stderr);
+  assert.match(refused.stderr, /already has a Booksite container/);
+  assert.deepEqual(rollout.operations(), []);
+});
+
+test('initial rollout reports a failed backend check without replacing the candidate', { skip: process.platform !== 'linux' }, t => {
+  const rollout = fixture(t, { initial: true });
+  const rejected = rollout.run({ FIXTURE_UNHEALTHY_IMAGE: 'heaven-booksite:sha-' + newSha });
+  assert.equal(rejected.status, 1, rejected.stderr);
+  assert.match(rejected.stderr, /Initial Booksite verification failed/);
+  assert.deepEqual(rollout.operations(), ['heaven-booksite:sha-' + newSha]);
 });

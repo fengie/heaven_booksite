@@ -1,14 +1,23 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-if [[ $# != 4 || ! "$2" =~ ^[a-f0-9]{40}$ || ! "$4" =~ ^[a-f0-9]{40}$ || "$2" == "$4" ]]; then
-  printf 'Usage: bash scripts/rollout-compose.sh CANDIDATE_ARCHIVE CANDIDATE_SHA PREVIOUS_ARCHIVE PREVIOUS_SHA\n' >&2
+usage() {
+  printf 'Usage: bash scripts/rollout-compose.sh CANDIDATE_ARCHIVE CANDIDATE_SHA PREVIOUS_ARCHIVE PREVIOUS_SHA\n       bash scripts/rollout-compose.sh --initial CANDIDATE_ARCHIVE CANDIDATE_SHA\n' >&2
   exit 2
+}
+
+initial=false
+if [[ "${1:-}" == --initial ]]; then
+  initial=true
+  shift
+  [[ $# == 2 ]] || usage
+else
+  [[ $# == 4 && "$4" =~ ^[a-f0-9]{40}$ && "$2" != "$4" ]] || usage
 fi
+[[ "$2" =~ ^[a-f0-9]{40}$ ]] || usage
 
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 candidate_sha=$2
-previous_sha=$4
 project=${BOOKSITE_COMPOSE_PROJECT:-heaven-booksite}
 port=${BOOKSITE_PORT:-4173}
 if [[ ! "$project" =~ ^[a-z0-9][a-z0-9_-]*$ || ! "$port" =~ ^[1-9][0-9]{0,4}$ ]] || ((port > 65535)); then
@@ -34,7 +43,6 @@ if ! flock -n 9; then
 fi
 
 candidate=$(node "$root/scripts/import-verified-image.mjs" "$1" "$candidate_sha")
-previous=$(node "$root/scripts/import-verified-image.mjs" "$3" "$previous_sha")
 
 compose() {
   local image=$1
@@ -62,6 +70,26 @@ replace_backend() {
     verify_backend "$image" "$revision"
 }
 
+if "$initial"; then
+  existing=$(compose "$candidate" ps --all --quiet booksite)
+  if [[ -n "$existing" ]]; then
+    printf 'Compose project %s already has a Booksite container. Use the replacement command for an existing release.\n' "$project" >&2
+    exit 1
+  fi
+  if ! docker volume inspect "$BOOKSITE_CHAPTER_VOLUME" >/dev/null; then
+    printf 'Prepare the private chapter volume before starting Booksite.\n' >&2
+    exit 1
+  fi
+  if replace_backend "$candidate" "$candidate_sha"; then
+    printf 'Verified initial Booksite release %s on the private chapter volume.\n' "$candidate_sha"
+    exit 0
+  fi
+  printf 'Initial Booksite verification failed. Inspect the project and keep its private chapter volume.\n' >&2
+  exit 1
+fi
+
+previous_sha=$4
+previous=$(node "$root/scripts/import-verified-image.mjs" "$3" "$previous_sha")
 if ! verify_backend "$previous" "$previous_sha"; then
   printf 'The running Booksite does not match the verified previous release and chapter volume. No replacement was attempted.\n' >&2
   exit 1
