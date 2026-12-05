@@ -98,7 +98,7 @@ From outside the host, run `node scripts/check-deployed-revision.mjs "$BOOKSITE_
 
 To verify a **saved, unpublished synthetic draft**, append `--check-draft` and supply the draft slug in `BOOKSITE_PROBE_DRAFT` and the runtime owner token in `BOOKSITE_OWNER_TOKEN` through a trusted environment. The command compares the address with `BOOKSITE_ORIGIN`, confirms the deployed revision and anonymous boundaries, then makes an authenticated HEAD request to the exact origin. The report contains no manuscript data, slug, or token. Verify storage retention, backup restoration, and rollback through the host separately.
 
-Run `bash scripts/smoke-image.sh heaven-booksite "$(git rev-parse HEAD)"` after building on Linux with Docker. The verification job uses the same smoke test to exercise the reported source revision, studio access, volume retention, and backup restore. It restores a synthetic chapter and its private draft to a fresh volume and checks both public and authenticated access.
+Run `bash scripts/smoke-image.sh heaven-booksite "$(git rev-parse HEAD)"` after building on Linux with Docker. The verification job uses the same smoke test to exercise the reported source revision, studio access, volume retention, and backup restore. It restores a synthetic chapter, a private draft, an invited account, and the member’s published novel, photo and comment to a fresh volume. It then checks public access and signs in with the restored account.
 
 After importing both release archives with `import-verified-image.mjs`, rehearse a rollback with the two immutable image tags and their exact revisions:
 

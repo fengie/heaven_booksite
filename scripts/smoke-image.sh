@@ -136,6 +136,7 @@ verify_public_chapter() {
 }
 
 verify_public_chapter
+community_fixture=$(BOOKSITE_OWNER_TOKEN="$token" node "$(dirname "$0")/smoke-community.mjs" seed "$url" "$origin")
 
 docker stop "$container" >/dev/null
 container=
@@ -166,6 +167,8 @@ verify_compose_release() {
   verify_chapter_permissions
 }
 verify_compose_release "$image" "$revision"
+printf '%s' "$community_fixture" | node "$(dirname "$0")/smoke-community.mjs" verify "$url" "$origin"
+unset community_fixture
 
 if [[ -n "$previous_image" ]]; then
   verify_compose_release "$previous_image" "$previous_revision"
