@@ -614,9 +614,26 @@ test('the owner can upload, preview, publish and withdraw a chapter from a real 
   assert.equal(await member.getByText('A browser comment from an invited reader.', { exact: true }).count(), 1);
   await member.getByRole('button', { name: 'Reopen comments' }).click();
   await member.getByRole('button', { name: 'Post comment' }).waitFor();
+  for (let index = 0; index < 31; index++) {
+    const response = await member.request.post(memberPost, {
+      form: { intent: 'comment', body: 'Browser pagination sample ' + index },
+      headers: { origin }, maxRedirects: 0
+    });
+    assert.equal(response.status(), 303);
+  }
+  await member.reload();
+  await member.getByRole('link', { name: 'Older comments' }).click();
+  const olderDiscussion = member.url();
+  await member.getByRole('link', { name: 'Newest comments' }).waitFor();
   assert.ok(await member.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   await member.setViewportSize({ width: 1200, height: 900 });
   assert.ok(await member.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  const firstComment = member.getByRole('listitem').filter({ hasText: 'A browser comment from an invited reader.' });
+  await firstComment.getByRole('button', { name: 'Remove comment' }).click();
+  await firstComment.waitFor({ state: 'detached' });
+  assert.equal(member.url(), olderDiscussion);
+  await member.getByRole('link', { name: 'Newest comments' }).click();
+  await member.waitForURL(memberPost + '#discussion');
   await member.goto('/account');
   await member.getByRole('link', { name: 'Manage novels' }).click();
   await member.getByLabel('Novel URL slug').fill('member-story');
