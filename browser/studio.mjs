@@ -580,6 +580,20 @@ test('the owner can upload, preview, publish and withdraw a chapter from a real 
   await page.setViewportSize({ width: 1200, height: 900 });
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
 
+  await page.goto('/studio/novels/another-novel/settings');
+  await page.getByLabel('Cover artwork (optional)').selectOption(ownerPost.split('/').at(-1));
+  await page.getByRole('button', { name: 'Save novel details' }).click();
+  await page.getByRole('status').filter({ hasText: 'Novel details saved.' }).waitFor();
+  await page.goto('/novels/another-novel');
+  const cover = page.getByRole('img', { name: 'Small red test tile' });
+  await cover.evaluate(image => image.decode());
+  assert.equal(await cover.getAttribute('src'), ownerPost + '/image.webp');
+  for (const width of [1200, 320]) {
+    await page.setViewportSize({ width, height: 840 });
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  }
+  await page.setViewportSize({ width: 1200, height: 900 });
+
   await page.goto('/studio/accounts');
   await page.getByLabel('Account handle').fill('test-reader');
   await page.getByLabel('Display name').fill('Synthetic Reader');

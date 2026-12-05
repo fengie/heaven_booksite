@@ -108,6 +108,7 @@ export function createProfile(directory, handle) {
     bio: async () => (await read(join(root, 'bio.json')))?.body ?? '',
     saveBio: body => save(root, 'bio.json', { body }),
     get,
+    summary: id => postId.test(id) ? readSummary(id) : null,
     async list({ before, includeWithdrawn = false, photosOnly = false } = {}) {
       const files = await readdir(posts).catch(error => {
         if (error.code === 'ENOENT') return [];
