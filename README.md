@@ -75,7 +75,7 @@ node scripts/rollout-main.mjs "$BOOKSITE_ARCHIVE_DIRECTORY" --initial
 node scripts/rollout-main.mjs "$BOOKSITE_ARCHIVE_DIRECTORY"
 ```
 
-Use the first command for a fresh project and the second for a replacement. The second reads the installed revision from the configured loopback backend and requires the archive retained by that rollout. You can also pass the expected previous revision explicitly as the second argument. Compose still verifies the previous archive, running image, health, and volume before replacing the container. Both commands keep the selected archive for the next rollout and check its attestation before importing it. A build for an older source never substitutes for a pending or failed build of current `main`. For an explicitly selected archived revision, use the commands below.
+Use the first command for a fresh project and the second to converge an existing installation. The second reads the installed revision from the configured loopback backend and requires the archive retained by that rollout. You can also pass the expected previous revision explicitly as the second argument. When the installed revision already matches `main`, the command checks the retained signed archive, running image, configured origin, volume and HTTPS health without replacing the container. For a newer release, Compose verifies the previous deployment before replacement. Both commands keep the selected archive for the next rollout and check its attestation before importing it. A build for an older source never substitutes for a pending or failed build of current `main`. For an explicitly selected archived revision, use the commands below.
 
 ```bash
 bash scripts/rollout-compose.sh --verify-https --initial booksite-image.tar.gz "$BOOKSITE_SHA"

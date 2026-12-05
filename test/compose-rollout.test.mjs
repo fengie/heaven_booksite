@@ -12,7 +12,7 @@ const localOrigin = 'https://localhost:14443';
 const candidateOrigin = 'https://rollout.example.test';
 const command = fileURLToPath(new URL('../scripts/rollout-compose.sh', import.meta.url));
 
-function fixture(t, { initial = false, stopped = false, verifyHttps = false, changeOrigin = false } = {}) {
+function fixture(t, { initial = false, stopped = false, verifyHttps = false, changeOrigin = false, verifyCurrent = false } = {}) {
   const directory = mkdtempSync(join(tmpdir(), 'booksite-compose-rollout-'));
   t.after(() => rmSync(directory, { force: true, recursive: true }));
   const operations = join(directory, 'operations');
@@ -81,7 +81,8 @@ esac
   return {
     run(overrides = {}, heldLock = null, previousOrigin = localOrigin) {
       const args = ['bash', command, ...(verifyHttps ? ['--verify-https'] : []),
-        ...(changeOrigin ? ['--change-origin', 'previous.tar.gz', oldSha, previousOrigin] : initial ? ['--initial', 'next.tar.gz', newSha] :
+        ...(verifyCurrent ? ['--verify-current', 'previous.tar.gz', oldSha] :
+        changeOrigin ? ['--change-origin', 'previous.tar.gz', oldSha, previousOrigin] : initial ? ['--initial', 'next.tar.gz', newSha] :
         ['next.tar.gz', newSha, 'previous.tar.gz', oldSha])];
       const invocation = heldLock ? ['flock', join(lockDir, heldLock), ...args] : args;
       return spawnSync(invocation[0], invocation.slice(1), {
@@ -128,6 +129,18 @@ test('origin changes restore the previous origin when HTTPS fails after replacem
   assert.deepEqual(rollout.operations(), Array(2).fill('heaven-booksite:sha-' + oldSha));
   assert.deepEqual(rollout.appliedOrigins(), [candidateOrigin, localOrigin]);
   assert.deepEqual(rollout.httpsChecks(), Array(4).fill(oldSha));
+});
+
+test('an already installed release must prove the configured origin, HTTPS health and volume without replacing it', { skip: process.platform !== 'linux' }, t => {
+  const rollout = fixture(t, { verifyCurrent: true });
+  assert.equal(rollout.run().status, 1, 'a different configured origin is not current');
+  assert.equal(rollout.run({ BOOKSITE_ORIGIN: localOrigin, FIXTURE_UNHEALTHY_HTTPS_SHA: oldSha }).status, 1);
+  assert.equal(rollout.run({ BOOKSITE_ORIGIN: localOrigin, FIXTURE_OTHER_MOUNT: 'true' }).status, 1);
+  assert.equal(rollout.run({ BOOKSITE_ORIGIN: localOrigin, FIXTURE_MOUNT: 'volume:other' }).status, 1);
+  const current = rollout.run({ BOOKSITE_ORIGIN: localOrigin });
+  assert.equal(current.status, 0, current.stderr);
+  assert.match(current.stdout, /is current and verified/);
+  assert.deepEqual(rollout.operations(), []);
 });
 
 test('another rollout for the same Compose project stops before replacing the service', { skip: process.platform !== 'linux' }, t => {

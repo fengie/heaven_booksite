@@ -2,7 +2,7 @@
 set -euo pipefail
 
 usage() {
-  printf 'Usage: bash scripts/rollout-compose.sh [--verify-https] CANDIDATE_ARCHIVE CANDIDATE_SHA PREVIOUS_ARCHIVE PREVIOUS_SHA\n       bash scripts/rollout-compose.sh [--verify-https] --initial CANDIDATE_ARCHIVE CANDIDATE_SHA\n       bash scripts/rollout-compose.sh --change-origin CURRENT_ARCHIVE CURRENT_SHA PREVIOUS_ORIGIN\n' >&2
+  printf 'Usage: bash scripts/rollout-compose.sh [--verify-https] CANDIDATE_ARCHIVE CANDIDATE_SHA PREVIOUS_ARCHIVE PREVIOUS_SHA\n       bash scripts/rollout-compose.sh [--verify-https] --initial CANDIDATE_ARCHIVE CANDIDATE_SHA\n       bash scripts/rollout-compose.sh --change-origin CURRENT_ARCHIVE CURRENT_SHA PREVIOUS_ORIGIN\n       bash scripts/rollout-compose.sh --verify-current CURRENT_ARCHIVE CURRENT_SHA\n' >&2
   exit 2
 }
 
@@ -14,6 +14,7 @@ fi
 
 initial=false
 change_origin=false
+verify_current=false
 if [[ "${1:-}" == --initial ]]; then
   initial=true
   shift
@@ -23,6 +24,11 @@ elif [[ "${1:-}" == --change-origin ]]; then
   verify_https=true
   shift
   [[ $# == 3 ]] || usage
+elif [[ "${1:-}" == --verify-current ]]; then
+  verify_current=true
+  verify_https=true
+  shift
+  [[ $# == 2 ]] || usage
 else
   [[ $# == 4 && "$4" =~ ^[a-f0-9]{40}$ && "$2" != "$4" ]] || usage
 fi
@@ -98,7 +104,7 @@ verify_backend() {
     test "$running_image" = "$expected_image" &&
     mount=$(docker inspect --format '{{range .Mounts}}{{if eq .Destination "/data"}}{{.Type}}:{{.Name}}{{end}}{{end}}' "$container") &&
     test "$mount" = "volume:$BOOKSITE_CHAPTER_VOLUME" || return 1
-  if "$change_origin"; then
+  if "$change_origin" || "$verify_current"; then
     configured_origin=$(docker inspect --format '{{range .Config.Env}}{{if eq (index (split . "=") 0) "BOOKSITE_ORIGIN"}}{{.}}{{end}}{{end}}' "$container") &&
       test "$configured_origin" = "BOOKSITE_ORIGIN=$BOOKSITE_ORIGIN" || return 1
   fi
@@ -120,6 +126,15 @@ replace_release() {
       --retry-all-errors --max-time 2 "$backend/healthz" >/dev/null &&
     verify_release "$image" "$revision"
 }
+
+if "$verify_current"; then
+  if check_volume_owner "$candidate" && verify_release "$candidate" "$candidate_sha"; then
+    printf 'Booksite release %s is current and verified.\n' "$candidate_sha"
+    exit 0
+  fi
+  printf 'The current Booksite release could not be verified. No replacement was attempted.\n' >&2
+  exit 1
+fi
 
 if "$initial"; then
   existing=$(compose "$candidate" ps --all --quiet booksite)

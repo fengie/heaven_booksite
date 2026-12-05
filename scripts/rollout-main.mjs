@@ -38,8 +38,8 @@ export async function rolloutMain(archiveDirectory, previous, run = exec, fetchR
     '--jq', '.object.sha'], { timeout: 15000 })).stdout.trim();
   const candidate = await currentMain();
   if (!sha.test(candidate)) throw new Error('GitHub did not return an exact Booksite main revision.');
-  if (!initial) {
-    if (candidate === previous) throw new Error('Booksite main already matches the supplied previous revision.');
+  const alreadyCurrent = !initial && candidate === previous;
+  if (!initial && !alreadyCurrent) {
     const relation = await run('gh', ['api', `repos/${repository}/compare/${previous}...${candidate}`,
       '--jq', '.status'], { timeout: 15000 });
     if (relation.stdout.trim() !== 'ahead') throw new Error('Booksite main must be ahead of the previous release.');
@@ -80,6 +80,7 @@ export async function rolloutMain(archiveDirectory, previous, run = exec, fetchR
   }
 
   if (await currentMain() !== candidate) throw new Error('Booksite main changed while preparing the archive.');
+  if (alreadyCurrent) return run('bash', [rollout, '--verify-current', candidatePath, candidate]);
   const args = initial ? ['--initial', candidatePath, candidate] : [candidatePath, candidate, previousPath, previous];
   return run('bash', [rollout, '--verify-https', ...args]);
 }
