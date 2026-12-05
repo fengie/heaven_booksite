@@ -8,3 +8,12 @@ For future changes, start with `.heaven/design-transfer.json` and the [shared de
 
 - [Grid Systems in Graphic Design, library record](https://www.midwayart.org/library/record/11588/)
 - [WCAG 2.2, including reflow, keyboard focus and target size](https://www.w3.org/TR/WCAG22/)
+
+## Scene navigation inside a chapter
+
+The scene register extends the printed contents page into the reader and author preview. Opening the existing disclosure reveals ruled rows, a shared narrow gutter for the chapter’s opening mark, and a full-width target for each scene. The same markup and styles serve paper and ink themes and phone and desktop widths. Scene anchors and order come from the existing manuscript structure. Resizing, switching themes or editing the chapter title leaves them stable.
+
+A compact grid saves height but asks readers to scan across before moving down. The ruled register makes sequence visible at both widths and removes individual card frames. A persistent margin index would expose navigation at all times and would take space away from the text on narrow displays. The native disclosure keeps this optional, with keyboard and no-script support. Follow the existing [Toolbox design review](https://github.com/fengie/heaven-toolbox/blob/c49166daa37e2040ca335664f0660417d6c8c27a/tools/app-platform/DESIGN_REVIEW.md) for new surfaces. Review repeated items at the same public address across viewport changes and preserve tab order, pointer targets and content before varying composition.
+
+- [Nielsen Norman Group on visual hierarchy](https://www.nngroup.com/articles/visual-hierarchy-ux-definition/)
+- [Nielsen Norman Group on progressive disclosure](https://www.nngroup.com/articles/progressive-disclosure/)

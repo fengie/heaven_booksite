@@ -161,10 +161,18 @@ h2{font-size:2rem;margin:.3em 0}
 .scene-index{max-width:36rem;margin:1rem auto 0;border-block-end:1px solid var(--line)}
 .scene-index summary{cursor:pointer;padding:.55rem 0;color:var(--muted)}
 .scene-index summary::marker{color:var(--accent)}
-.scene-index ol{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,9rem),1fr));gap:.5rem;list-style:none;margin:0;padding:0 0 .65rem}
-.scene-index a{display:flex;align-items:center;gap:.6rem;min-block-size:44px;padding:.3rem .6rem;border:1px solid var(--line);color:var(--ink);background:var(--paper);text-decoration:none}
+.scene-index ol{list-style:none;margin:0;padding:0}
+.scene-index li{border-block-start:1px solid var(--line)}
+.scene-index a{
+  display:grid;grid-template-columns:2.5rem minmax(0,1fr);align-items:stretch;
+  min-block-size:44px;color:var(--ink);text-decoration:none;
+}
+.scene-index a:hover,.scene-index a:focus-visible{background:var(--paper)}
 .scene-index a:hover span:last-child,.scene-index a:focus-visible span:last-child{text-decoration:underline}
-.scene-index .folio-mark{flex:none;width:1.65rem;border:0}
+.scene-index .folio-mark{
+  inline-size:100%;block-size:auto;aspect-ratio:auto;border:0;border-inline-end:1px solid var(--line);border-radius:0;
+}
+.scene-index a>span:last-child{align-self:center;padding:.35rem .7rem;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
 .prose{max-width:66ch;margin:3rem auto;font:1.2rem/1.88 var(--serif);overflow-wrap:anywhere}
 .scene-index + .prose{margin-block-start:2rem}
 .prose p[id]{scroll-margin-block-start:.5rem}
