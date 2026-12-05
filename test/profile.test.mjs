@@ -57,10 +57,25 @@ test('the owner publishes and withdraws a profile photo with public metadata rem
   const response = await fetch(url + path + '/image.webp');
   assert.equal(response.headers.get('content-type'), 'image/webp');
   assert.equal(response.headers.get('cache-control'), 'no-store');
-  const image = await sharp(Buffer.from(await response.arrayBuffer())).metadata();
+  const bytes = Buffer.from(await response.arrayBuffer());
+  const image = await sharp(bytes).metadata();
   assert.deepEqual([image.format, image.width, image.height], ['webp', 1600, 800]);
   assert.equal(image.exif, undefined);
-  assert.equal((await post('withdraw', new URLSearchParams({ id: path.split('/').at(-1) }))).status, 303);
+  const id = path.split('/').at(-1);
+  const edit = url + '/studio/profile/posts/' + id;
+  assert.equal((await fetch(edit)).status, 401);
+  assert.match(await (await fetch(edit, { headers: { authorization } })).text(), /Gallery &lt;caption&gt;/);
+  const changes = new URLSearchParams({ body: 'Corrected caption', alt: 'Updated image description', revision: '' });
+  assert.equal((await post('posts/' + id, changes, { authorization, origin: 'https://elsewhere.test' })).status, 403);
+  const [one, two] = await Promise.all([post('posts/' + id, changes), post('posts/' + id, changes)]);
+  assert.deepEqual([one.status, two.status].sort(), [303, 409]);
+  assert.match(await (one.status === 409 ? one : two).text(), /Corrected caption/);
+  const edited = await (await fetch(url + path)).text();
+  assert.match(edited, /Corrected caption/);
+  assert.match(edited, /alt="Updated image description"/);
+  assert.deepEqual(Buffer.from(await (await fetch(url + path + '/image.webp')).arrayBuffer()), bytes);
+  assert.equal((await post('withdraw', new URLSearchParams({ id }))).status, 303);
+  assert.equal((await post('posts/' + id, changes)).status, 404);
   assert.equal((await fetch(url + path)).status, 404);
   assert.equal((await fetch(url + path + '/image.webp')).status, 404);
   const textOnly = upload(new File([], ''), '');
@@ -69,7 +84,7 @@ test('the owner publishes and withdraws a profile photo with public metadata rem
   assert.match(await (await fetch(url + '/profile')).text(), /A text-only post/);
   const filtered = await (await fetch(url + '/profile?view=photos')).text();
   assert.match(filtered, /No photos published yet/);
-  assert.doesNotMatch(filtered, /A text-only post|Gallery &lt;caption&gt;/);
+  assert.doesNotMatch(filtered, /A text-only post|Corrected caption/);
 });
 
 test('photo pagination filters withdrawn and text posts before choosing a cursor', async t => {
@@ -92,4 +107,17 @@ test('photo pagination filters withdrawn and text posts before choosing a cursor
   const posts = [...first.items, ...last.items];
   assert.equal(new Set(posts.map(post => post.id)).size, 25);
   assert.ok(posts.every(post => /^Photo \d+$/.test(post.body) && post.media.bytes === undefined));
+});
+
+test('a competing edit cannot republish a withdrawn member post', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'booksite-post-edit-'));
+  t.after(() => rm(directory, { recursive: true, force: true, maxRetries: 3 }));
+  const first = createProfile(directory, 'synthetic-member');
+  const second = createProfile(directory, 'synthetic-member');
+  const id = await first.publish('Original caption', '', null);
+  const withdrawal = first.withdraw(id);
+  const edit = second.edit(id, { body: 'Competing edit', alt: '', revision: '' });
+  assert.deepEqual(await Promise.all([withdrawal, edit]), [true, 'missing']);
+  assert.equal((await second.get(id)).published, false);
+  assert.deepEqual((await second.list()).items, []);
 });

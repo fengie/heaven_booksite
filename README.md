@@ -20,7 +20,7 @@ Open **Manage novels** in the author studio to create a novel, then save or publ
 
 The [publishing and community research](PUBLISHING_RESEARCH.md) records platform comparisons, design and hosting decisions, and the implementation status for accounts, profiles, posts, artwork, and comments.
 
-Open **Profile studio** to update the public bio or publish a caption or image. Upload a JPEG, PNG, or WebP up to 5 MB and describe it for readers using assistive technology. The studio converts it to a WebP up to 1,600 pixels per side without metadata. Visitors can select **Photos** on a profile to browse image posts and open each post’s discussion. Withdrawing a post removes it from the gallery and removes its public page and image.
+Open **Profile studio** to update the public bio or publish a caption or image. Upload a JPEG, PNG, or WebP up to 5 MB and describe it for readers using assistive technology. The studio converts it to a WebP up to 1,600 pixels per side without metadata. Visitors can select **Photos** on a profile to browse image posts and open each post’s discussion. Use **Edit post** to update a caption or image description while keeping the same image, link, and discussion. Withdrawing a post removes it from the gallery and removes its public page and image.
 
 Use **Invite a reader** in the studio to create an account. Send the displayed handle and access key privately. Signed-in members can edit their own profiles and posts and comment on published posts and chapters. Members may remove their own comments, post authors may moderate their post discussions, and the owner may moderate any discussion. If someone loses a key, confirm their identity before using the studio’s key reset. Reset ends the previous sessions and replaces the lost key.
 

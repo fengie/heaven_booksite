@@ -7,7 +7,7 @@ import { chapterOpenings } from './chapter-design.mjs';
 import { createCommunity, memberHandle } from './community.mjs';
 import { createProfile, imageForPost, maxImageBytes, postId } from './profile.mjs';
 import { createLibrary, createNovelCatalog, validSlug } from './store.mjs';
-import { draftPreview, home, index, inviteStudio, layout, novelShelf, novelStudio, ordered, profilePage,
+import { draftPreview, editProfilePost, home, index, inviteStudio, layout, novelShelf, novelStudio, ordered, profilePage,
   profilePost, profileStudio, reader, signInPage, sitemap, studio, studioConflict } from './view.mjs';
 
 const maxBodyBytes = 2 * 1024 * 1024;
@@ -200,11 +200,29 @@ export function createBooksite({ directory, origin, ownerToken, allowLoopbackPre
       const profileEditor = async (active, prefix, person) => {
         if (route === prefix && reading) {
           const before = url.searchParams.get('before');
-          const messages = { bio: 'Bio saved.', post: 'Post published.', withdrawn: 'Post withdrawn.' };
+          const messages = { bio: 'Bio saved.', post: 'Post published.', edited: 'Post saved.', withdrawn: 'Post withdrawn.' };
           const status = url.searchParams.get('status');
           const posts = await active.list({ before: postId.test(before) ? before : null });
           return send(200, profileStudio(await active.bio(), posts, navigation,
             Object.hasOwn(messages, status) ? messages[status] : '', person), noStore);
+        }
+        if (route.startsWith(prefix + '/posts/')) {
+          const id = route.slice(prefix.length + '/posts/'.length);
+          const post = await active.get(id);
+          const missing = () => failure(404, 'Post not found', 'Choose a published post in your profile studio.');
+          if (!post?.published) return missing();
+          if (reading) return send(200, editProfilePost(post, navigation, person), noStore);
+          if (!writing) return allowRead();
+          const form = await readFields(request, 32 * 1024);
+          if (!form || ['body', 'alt', 'revision'].some(field => form.getAll(field).length !== 1) ||
+              form.get('body').length > 2000 || form.get('alt').length > 300)
+            return failure(400, 'Check your post', 'Keep the caption and image description within the form limits.');
+          const changes = { body: form.get('body').trim(), alt: form.get('alt').trim(), revision: form.get('revision') };
+          const result = await active.edit(id, changes);
+          if (result === 'missing') return missing();
+          if (result === 'conflict') return send(409, editProfilePost(post, navigation, person, changes), noStore);
+          if (result === 'invalid') return failure(400, 'Check your post', 'Enter a caption for a text post or describe the image.');
+          return send(303, '', { ...noStore, Location: prefix + '?status=edited' });
         }
         if (!writing) return allowRead();
         if (route === prefix + '/bio') {
