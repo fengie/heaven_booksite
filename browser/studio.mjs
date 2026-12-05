@@ -309,6 +309,14 @@ test('the owner can upload, preview, publish and withdraw a chapter from a real 
     assert.equal(await list.getByRole('link').count(), 2);
     const entry = list.getByRole('link', { name: 'Chapter 1 Synthetic Chapter', exact: true });
     assert.equal(await entry.locator('.folio-mark').getAttribute('data-opening'), opening);
+    const positions = await entry.locator('.index-entry').evaluate(node => {
+      const [number, title] = [...node.children].map(child => child.getBoundingClientRect());
+      return { gutter: title.x > number.x, stacked: title.top >= number.bottom };
+    });
+    assert.deepEqual(positions, { gutter: width === 1200, stacked: width === 320 });
+    assert.ok((await entry.boundingBox()).height >= 44);
+    await entry.focus();
+    assert.equal(await entry.evaluate(node => getComputedStyle(node).outlineStyle), 'solid');
     await search.fill('０１');
     assert.equal(await list.getByRole('link').count(), 1);
     assert.equal(await list.getByRole('link').getAttribute('href'), chapter);
