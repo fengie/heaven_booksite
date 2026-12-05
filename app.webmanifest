@@ -1,0 +1,15 @@
+{
+  "id": "/",
+  "name": "Heaven Booksite",
+  "short_name": "Booksite",
+  "description": "Read Shattered Dao Heart and explore the Heaven Booksite library.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#f4eee2",
+  "theme_color": "#18221c",
+  "icons": [
+    { "src": "/app-icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "/app-icon-512.png", "sizes": "512x512", "type": "image/png" }
+  ]
+}
