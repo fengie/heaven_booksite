@@ -191,7 +191,11 @@ h2{font-size:2rem;margin:.3em 0}
 .chapter-opening[data-opening="register"] ~ .prose hr::after{
   inline-size:.8rem;border:3px double currentColor;transform:translate(-50%,-50%);
 }
-.chapter-nav{display:grid;grid-template-columns:repeat(3,1fr);align-items:center;gap:.6rem;text-align:center;padding:.8rem 0;border-block:1px solid var(--line)}
+.chapter-nav{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:.35rem;text-align:center;border-block:1px solid var(--line)}
+.chapter-nav a{grid-row:1;grid-column:2;display:grid;place-items:center;min-block-size:44px;padding:.35rem .2rem;overflow-wrap:anywhere}
+.chapter-nav a[rel="prev"]{grid-column:1}
+.chapter-nav a[rel="next"]{grid-column:3}
+.chapter-nav a:hover,.chapter-nav a:focus-visible{background:var(--paper)}
 .chapter-turns{border-block-start:1px solid var(--line);padding-block-start:1rem;text-align:center}
 .chapter-turn-list{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,16rem),1fr));gap:.85rem;margin-block-end:1rem;text-align:start}
 .chapter-turn{display:grid;grid-template-columns:auto minmax(0,1fr);align-items:start;gap:.8rem;padding:.85rem 1rem;border:1px solid var(--line);text-decoration:none}

@@ -316,9 +316,9 @@ ${folioMark(selectChapterOpening(chapter, novel), chapterIdentity(chapter, novel
 export function reader(chapter, before, after, links, opening = selectChapterOpening(chapter, links.novel)) {
   const novel = links.novel;
   const navigation = `<nav class="chapter-nav" aria-label="Chapter navigation">
-${before ? `<a rel="prev" href="${chapterUrl(before, novel)}">← Previous</a>` : '<span></span>'}
+${before ? `<a rel="prev" href="${chapterUrl(before, novel)}">← Previous</a>` : ''}
 <a href="${bookUrl(novel)}">Chapter index</a>
-${after ? `<a rel="next" href="${chapterUrl(after, novel)}">Next →</a>` : '<span></span>'}</nav>`;
+${after ? `<a rel="next" href="${chapterUrl(after, novel)}">Next →</a>` : ''}</nav>`;
   const chapterTurns = `<nav class="chapter-turns" aria-label="Continue through the book">
 ${before || after ? `<div class="chapter-turn-list">${before ? chapterTurn(before, 'prev', novel) : ''}
 ${after ? chapterTurn(after, 'next', novel) : ''}</div>` : ''}<a href="${bookUrl(novel)}">Chapter index</a></nav>`;

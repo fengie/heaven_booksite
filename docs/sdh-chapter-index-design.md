@@ -17,3 +17,8 @@ A compact grid saves height but asks readers to scan across before moving down. 
 
 - [Nielsen Norman Group on visual hierarchy](https://www.nngroup.com/articles/visual-hierarchy-ux-definition/)
 - [Nielsen Norman Group on progressive disclosure](https://www.nngroup.com/articles/progressive-disclosure/)
+
+The reader’s top chapter controls use fixed previous, contents and next positions. The contents link remains centered at either end of the book, and every visible control has a 44-pixel minimum height. A compact line of text links preserved the same visual order but offered smaller touch targets. The fixed columns retain the printed running-navigation layout while allowing text to wrap at 320 CSS pixels. Browser tests check the centered link, touch height and keyboard order with scripting disabled.
+
+- [W3C guidance on reflow](https://www.w3.org/WAI/WCAG22/Understanding/reflow.html)
+- [W3C enhanced target size guidance](https://www.w3.org/WAI/WCAG22/Understanding/target-size-enhanced.html)
