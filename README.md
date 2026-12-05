@@ -147,7 +147,16 @@ docker run -d --name heaven-booksite-local-tls --restart unless-stopped --networ
 
 Set `BOOKSITE_PORT=14173` and `BOOKSITE_ORIGIN=https://localhost:14443` before the signed rollout above. Read the studio token from the host’s private secret store. For the rollout and subsequent command-line checks, copy Caddy’s public root certificate from `/data/caddy/pki/authorities/local/root.crt` in the proxy container and set `NODE_EXTRA_CA_CERTS` to that file. Trust only the root from this installation when setting up a local browser. Keep the TLS data volume private because it contains the signing key.
 
-For public readers, use a public hostname that resolves to your own host and a TLS proxy serving a publicly trusted certificate for that hostname. Point the proxy at Booksite’s loopback port, set the matching `BOOKSITE_ORIGIN`, and verify the new origin from outside your network. Router and firewall rules should forward only the proxy’s ports. Check inbound reachability with your network operator if you are behind carrier-grade NAT. Keep the studio credential and manuscript volume on your machine.
+For public readers, use a public hostname that routes to your TLS proxy. Point the proxy at Booksite’s loopback port and keep the old route available during the move. Router and firewall rules should forward only the proxy’s ports. An outbound tunnel is an alternative when the ISP blocks inbound connections. Keep the studio credential and manuscript volume on your machine.
+
+Once both HTTPS routes reach the running site, switch its configured origin using the already installed signed archive and full revision. Keep the same Compose project, studio credential, backend port and volume.
+
+```sh
+BOOKSITE_ORIGIN=https://books.example.com bash scripts/rollout-compose.sh --change-origin \
+  "$ARCHIVE_DIRECTORY/booksite-image-$INSTALLED_SHA.tar.gz" "$INSTALLED_SHA" https://localhost:14443
+```
+
+The command authenticates the archive, checks both routes, and verifies the container’s configured origin after replacement. It restores the previous origin if the new configuration fails verification. Keep certificate verification enabled for both routes. After a successful switch, verify the new hostname from outside your network and check account and studio access over the new origin. Users may need to sign in again because cookies are scoped to the hostname.
 
 ## Toolbox inheritance
 

@@ -8,17 +8,23 @@ import test from 'node:test';
 
 const oldSha = 'a'.repeat(40);
 const newSha = 'b'.repeat(40);
+const localOrigin = 'https://localhost:14443';
+const candidateOrigin = 'https://rollout.example.test';
 const command = fileURLToPath(new URL('../scripts/rollout-compose.sh', import.meta.url));
 
-function fixture(t, { initial = false, stopped = false, verifyHttps = false } = {}) {
+function fixture(t, { initial = false, stopped = false, verifyHttps = false, changeOrigin = false } = {}) {
   const directory = mkdtempSync(join(tmpdir(), 'booksite-compose-rollout-'));
   t.after(() => rmSync(directory, { force: true, recursive: true }));
   const operations = join(directory, 'operations');
   const httpsChecks = join(directory, 'https-checks');
   const state = join(directory, 'state');
+  const configuredOrigin = join(directory, 'origin');
+  const appliedOrigins = join(directory, 'applied-origins');
   const lockDir = join(directory, 'heaven-booksite');
   mkdirSync(lockDir);
   writeFileSync(state, !initial || stopped ? 'heaven-booksite:sha-' + oldSha : '');
+  writeFileSync(configuredOrigin, localOrigin);
+  writeFileSync(appliedOrigins, '');
   writeFileSync(operations, '');
   writeFileSync(httpsChecks, '');
   const stub = (name, body) => writeFileSync(join(directory, name), '#!/bin/bash\nset -euo pipefail\n' + body, { mode: 0o700 });
@@ -32,6 +38,8 @@ case "$1" in
       test "$#" = 3
       test -z "$BOOKSITE_OWNER_TOKEN"
       printf '%s\\n' "$3" >> "$FIXTURE_HTTPS_CHECKS"
+      test "$2" != "$FIXTURE_UNREACHABLE_ORIGIN"
+      test "$2" != "$FIXTURE_BAD_APPLIED_ORIGIN" || test "$2" != "$(cat "$FIXTURE_ORIGIN")"
       test "$3" != "$FIXTURE_UNHEALTHY_HTTPS_SHA"
     else
       test "$#" = 4
@@ -49,7 +57,9 @@ case "$1 $2" in
             printf 'aaaaaaaaaaaa\\n'
           fi;;
       up) printf '%s\\n' "$BOOKSITE_IMAGE" >> "$FIXTURE_OPERATIONS"
-          printf '%s' "$BOOKSITE_IMAGE" > "$FIXTURE_STATE";;
+          printf '%s' "$BOOKSITE_IMAGE" > "$FIXTURE_STATE"
+          printf '%s\\n' "$BOOKSITE_ORIGIN" >> "$FIXTURE_APPLIED_ORIGINS"
+          printf '%s' "$BOOKSITE_ORIGIN" > "$FIXTURE_ORIGIN";;
       *) exit 2;;
     esac;;
   "image inspect") printf '%s\\n' "${"$"}{!#}";;
@@ -61,6 +71,7 @@ case "$1 $2" in
   "inspect --format")
     case "$3" in
       '{{.Image}}') cat "$FIXTURE_STATE";;
+      *Config.Env*) printf 'BOOKSITE_ORIGIN=%s\\n' "$(cat "$FIXTURE_ORIGIN")";;
       *) printf '%s\\n' "$FIXTURE_MOUNT";;
     esac;;
   *) exit 2;;
@@ -68,18 +79,21 @@ esac
 `);
   stub('curl', `test "$(cat "$FIXTURE_STATE")" != "$FIXTURE_UNHEALTHY_IMAGE"\n`);
   return {
-    run(overrides = {}, heldLock = null) {
-      const args = ['bash', command, ...(verifyHttps ? ['--verify-https'] : []), ...(initial ? ['--initial', 'next.tar.gz', newSha] :
+    run(overrides = {}, heldLock = null, previousOrigin = localOrigin) {
+      const args = ['bash', command, ...(verifyHttps ? ['--verify-https'] : []),
+        ...(changeOrigin ? ['--change-origin', 'previous.tar.gz', oldSha, previousOrigin] : initial ? ['--initial', 'next.tar.gz', newSha] :
         ['next.tar.gz', newSha, 'previous.tar.gz', oldSha])];
       const invocation = heldLock ? ['flock', join(lockDir, heldLock), ...args] : args;
       return spawnSync(invocation[0], invocation.slice(1), {
         encoding: 'utf8', timeout: 10000,
         env: {
           ...process.env, PATH: directory + ':' + process.env.PATH,
-          BOOKSITE_ORIGIN: 'https://rollout.example.test', BOOKSITE_OWNER_TOKEN: 'x'.repeat(32),
+          BOOKSITE_ORIGIN: candidateOrigin, BOOKSITE_OWNER_TOKEN: 'x'.repeat(32),
           BOOKSITE_CHAPTER_VOLUME: 'fixture-chapters', BOOKSITE_COMPOSE_PROJECT: 'fixture',
           XDG_STATE_HOME: directory,
           BOOKSITE_PORT: '4173', FIXTURE_STATE: state, FIXTURE_OPERATIONS: operations,
+          FIXTURE_ORIGIN: configuredOrigin, FIXTURE_APPLIED_ORIGINS: appliedOrigins,
+          FIXTURE_BAD_APPLIED_ORIGIN: '', FIXTURE_UNREACHABLE_ORIGIN: '',
           FIXTURE_HTTPS_CHECKS: httpsChecks, FIXTURE_UNHEALTHY_HTTPS_SHA: '',
           FIXTURE_MOUNT: 'volume:fixture-chapters', FIXTURE_UNHEALTHY_IMAGE: '',
           FIXTURE_STOPPED: String(stopped), FIXTURE_VOLUME_EXISTS: 'true', FIXTURE_OTHER_MOUNT: 'false', ...overrides
@@ -87,9 +101,34 @@ esac
       });
     },
     operations: () => readFileSync(operations, 'utf8').trim().split('\n').filter(Boolean),
+    appliedOrigins: () => readFileSync(appliedOrigins, 'utf8').trim().split('\n').filter(Boolean),
     httpsChecks: () => readFileSync(httpsChecks, 'utf8').trim().split('\n').filter(Boolean)
   };
 }
+
+test('origin changes keep the verified release and refuse mismatched or unavailable routes before replacing it', { skip: process.platform !== 'linux' }, t => {
+  const rollout = fixture(t, { changeOrigin: true });
+  assert.equal(rollout.run({}, null, candidateOrigin).status, 2);
+  const wrongOrigin = rollout.run({}, null, 'https://other.example.test');
+  assert.equal(wrongOrigin.status, 1);
+  assert.match(wrongOrigin.stderr, /previous-release verification/);
+  assert.equal(rollout.run({ FIXTURE_UNREACHABLE_ORIGIN: candidateOrigin }).status, 1);
+  assert.deepEqual(rollout.operations(), []);
+  const applied = rollout.run();
+  assert.equal(applied.status, 0, applied.stderr);
+  assert.deepEqual(rollout.operations(), ['heaven-booksite:sha-' + oldSha]);
+  assert.deepEqual(rollout.appliedOrigins(), [candidateOrigin]);
+});
+
+test('origin changes restore the previous origin when HTTPS fails after replacement', { skip: process.platform !== 'linux' }, t => {
+  const rollout = fixture(t, { changeOrigin: true });
+  const failed = rollout.run({ FIXTURE_BAD_APPLIED_ORIGIN: candidateOrigin });
+  assert.equal(failed.status, 1, failed.stderr);
+  assert.match(failed.stderr, /Restored and verified Booksite release/);
+  assert.deepEqual(rollout.operations(), Array(2).fill('heaven-booksite:sha-' + oldSha));
+  assert.deepEqual(rollout.appliedOrigins(), [candidateOrigin, localOrigin]);
+  assert.deepEqual(rollout.httpsChecks(), Array(4).fill(oldSha));
+});
 
 test('another rollout for the same Compose project stops before replacing the service', { skip: process.platform !== 'linux' }, t => {
   const rollout = fixture(t);

@@ -2,7 +2,7 @@
 set -euo pipefail
 
 usage() {
-  printf 'Usage: bash scripts/rollout-compose.sh [--verify-https] CANDIDATE_ARCHIVE CANDIDATE_SHA PREVIOUS_ARCHIVE PREVIOUS_SHA\n       bash scripts/rollout-compose.sh [--verify-https] --initial CANDIDATE_ARCHIVE CANDIDATE_SHA\n' >&2
+  printf 'Usage: bash scripts/rollout-compose.sh [--verify-https] CANDIDATE_ARCHIVE CANDIDATE_SHA PREVIOUS_ARCHIVE PREVIOUS_SHA\n       bash scripts/rollout-compose.sh [--verify-https] --initial CANDIDATE_ARCHIVE CANDIDATE_SHA\n       bash scripts/rollout-compose.sh --change-origin CURRENT_ARCHIVE CURRENT_SHA PREVIOUS_ORIGIN\n' >&2
   exit 2
 }
 
@@ -13,10 +13,16 @@ if [[ "${1:-}" == --verify-https ]]; then
 fi
 
 initial=false
+change_origin=false
 if [[ "${1:-}" == --initial ]]; then
   initial=true
   shift
   [[ $# == 2 ]] || usage
+elif [[ "${1:-}" == --change-origin ]]; then
+  change_origin=true
+  verify_https=true
+  shift
+  [[ $# == 3 ]] || usage
 else
   [[ $# == 4 && "$4" =~ ^[a-f0-9]{40}$ && "$2" != "$4" ]] || usage
 fi
@@ -37,6 +43,14 @@ if [[ ! "$BOOKSITE_CHAPTER_VOLUME" =~ ^[a-zA-Z0-9][a-zA-Z0-9_.-]*$ ]]; then
 fi
 : "${BOOKSITE_ORIGIN:?Set the configured public HTTPS origin}"
 : "${BOOKSITE_OWNER_TOKEN:?Load the existing studio credential from the host secret store}"
+candidate_origin=$BOOKSITE_ORIGIN
+if "$change_origin"; then
+  previous_origin=$3
+  if [[ "$previous_origin" == "$candidate_origin" ]]; then
+    printf 'Set distinct previous and candidate HTTPS origins.\n' >&2
+    exit 2
+  fi
+fi
 backend="http://127.0.0.1:$port"
 
 lock_dir="${XDG_STATE_HOME:-$HOME/.local/state}/heaven-booksite"
@@ -76,15 +90,19 @@ check_volume_owner() {
 }
 
 verify_backend() {
-  local image=$1 revision=$2 container running_image expected_image mount
+  local image=$1 revision=$2 container running_image expected_image mount configured_origin
   container=$(compose "$image" ps -q booksite) &&
     [[ "$container" =~ ^[a-f0-9]{12,64}$ ]] &&
     expected_image=$(docker image inspect --format '{{.Id}}' "$image") &&
     running_image=$(docker inspect --format '{{.Image}}' "$container") &&
     test "$running_image" = "$expected_image" &&
     mount=$(docker inspect --format '{{range .Mounts}}{{if eq .Destination "/data"}}{{.Type}}:{{.Name}}{{end}}{{end}}' "$container") &&
-    test "$mount" = "volume:$BOOKSITE_CHAPTER_VOLUME" &&
-    node "$root/scripts/check-deployed-revision.mjs" "$backend" "$revision" --check-backend
+    test "$mount" = "volume:$BOOKSITE_CHAPTER_VOLUME" || return 1
+  if "$change_origin"; then
+    configured_origin=$(docker inspect --format '{{range .Config.Env}}{{if eq (index (split . "=") 0) "BOOKSITE_ORIGIN"}}{{.}}{{end}}{{end}}' "$container") &&
+      test "$configured_origin" = "BOOKSITE_ORIGIN=$BOOKSITE_ORIGIN" || return 1
+  fi
+  node "$root/scripts/check-deployed-revision.mjs" "$backend" "$revision" --check-backend
 }
 
 verify_release() {
@@ -122,16 +140,25 @@ if "$initial"; then
   exit 1
 fi
 
-previous_sha=$4
-previous=$(node "$root/scripts/import-verified-image.mjs" "$3" "$previous_sha")
-if ! verify_release "$previous" "$previous_sha"; then
+if "$change_origin"; then
+  previous_sha=$candidate_sha
+  previous=$candidate
+else
+  previous_sha=$4
+  previous=$(node "$root/scripts/import-verified-image.mjs" "$3" "$previous_sha")
+  previous_origin=$candidate_origin
+fi
+if ! BOOKSITE_ORIGIN="$previous_origin" verify_release "$previous" "$previous_sha"; then
   printf 'The running Booksite failed previous-release verification. No replacement was attempted.\n' >&2
   exit 1
 fi
 check_volume_owner "$previous" || exit 1
+if "$change_origin"; then
+  BOOKSITE_OWNER_TOKEN= node "$root/scripts/check-deployed-revision.mjs" "$candidate_origin" "$candidate_sha" || exit 1
+fi
 
 restore_previous() {
-  if check_volume_owner "$previous" && replace_release "$previous" "$previous_sha"; then
+  if check_volume_owner "$previous" && BOOKSITE_ORIGIN="$previous_origin" replace_release "$previous" "$previous_sha"; then
     printf 'Restored and verified Booksite release %s.\n' "$previous_sha" >&2
   else
     printf 'Rollback could not be verified. Check release %s and the original volume.\n' "$previous_sha" >&2
