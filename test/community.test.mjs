@@ -3,6 +3,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
+import sharp from 'sharp';
 import { createBooksite } from '../server.mjs';
 
 test('invited accounts can discuss published chapters and posts within their own permissions', async t => {
@@ -83,9 +84,11 @@ test('invited accounts can discuss published chapters and posts within their own
   assert.equal((await post(path, comment, { cookie })).status, 303);
 
   const entry = new FormData();
+  const tile = await sharp({ create: { width: 24, height: 30, channels: 3, background: '#873d33' } }).png().toBuffer();
+  const image = new File([tile], 'tile.png', { type: 'image/png' });
   entry.set('body', 'A separate authored post.');
-  entry.set('alt', '');
-  entry.set('image', new File([], ''));
+  entry.set('alt', 'Owner artwork');
+  entry.set('image', image);
   entry.set('novelPath', '/chapters');
   assert.equal((await post('/studio/profile/posts', entry, { authorization })).status, 303);
   const profile = await (await fetch(url + '/profile')).text();
@@ -96,6 +99,8 @@ test('invited accounts can discuss published chapters and posts within their own
   assert.equal((await post('/account/profile/posts', entry)).status, 401);
   entry.set('novelPath', novelPage);
   assert.equal((await post('/account/profile/posts', entry, { cookie: secondCookie })).status, 400);
+  entry.set('alt', '');
+  entry.set('image', new File([], ''));
   assert.equal((await post('/account/profile/posts', entry, { cookie })).status, 303);
   const memberPage = await (await fetch(url + '/people/reader-one')).text();
   const memberPost = memberPage.match(/href="(\/people\/reader-one\/posts\/[^"]+)"/)[1];
@@ -108,6 +113,27 @@ test('invited accounts can discuss published chapters and posts within their own
   assert.equal((await post(postEditor, {
     body: 'A separate authored post.', alt: '', revision: '', novelPath: 'https://other.test'
   }, { cookie })).status, 400);
+  const artwork = new FormData();
+  artwork.set('body', '');
+  artwork.set('alt', 'Member artwork');
+  artwork.set('image', image);
+  assert.equal((await post('/account/profile/posts', artwork, { cookie })).status, 303);
+  const gallery = await (await fetch(url + '/people/reader-one?view=photos')).text();
+  const coverPath = gallery.match(/href="(\/people\/reader-one\/posts\/[^"]+)"/)[1];
+  const coverPostId = coverPath.split('/').at(-1);
+  const coverEditor = await (await fetch(url + settings, { headers: { cookie } })).text();
+  const coverRevision = coverEditor.match(/name="revision" value="([^"]+)"/)[1];
+  const changes = { ...details, revision: coverRevision };
+  assert.equal((await post(settings, { ...changes, coverPostId: postPath.split('/').at(-1) }, { cookie })).status, 400);
+  assert.equal((await post(settings, { ...changes, coverPostId }, { cookie })).status, 303);
+  const covered = await (await fetch(url + novelPage)).text();
+  assert.ok(covered.includes(`src="${coverPath}/image.webp" alt="Member artwork"`));
+  assert.equal((await fetch(url + coverPath + '/image.webp')).headers.get('content-type'), 'image/webp');
+  assert.equal((await post('/account/profile/withdraw', { id: coverPostId }, { cookie })).status, 303);
+  const uncovered = await fetch(url + novelPage);
+  assert.equal(uncovered.status, 200);
+  assert.doesNotMatch(await uncovered.text(), /Member artwork/);
+  assert.equal((await fetch(url + coverPath + '/image.webp')).status, 404);
   assert.equal((await post('/account/profile/withdraw', { id: memberPostId }, { cookie: secondCookie })).status, 404);
   assert.equal((await post(memberPost, comment, { cookie: secondCookie })).status, 303);
   assert.equal((await post(memberPost, { intent: 'close' }, { cookie: secondCookie })).status, 403);

@@ -59,13 +59,15 @@ export function createNovelCatalog(directory) {
       await rm(temp, { force: true });
     }
   }
-  function edit(slug, owner, { title, synopsis }, revision) {
+  function edit(slug, owner, { title, synopsis, coverPostId }, revision) {
     const previous = edits.get(slug) ?? Promise.resolve();
     const operation = previous.catch(() => {}).then(async () => {
       const novel = await read(slug);
       if (!novel || (novel.owner ?? 'owner') !== owner) return 'missing';
       if ((novel.revision ?? '') !== revision) return 'conflict';
-      await writeNovel({ ...novel, title, synopsis, revision: randomUUID() }, rename);
+      await writeNovel({ ...novel, title, synopsis,
+        coverPostId: coverPostId === undefined ? novel.coverPostId : coverPostId ?? undefined,
+        revision: randomUUID() }, rename);
       return 'saved';
     });
     edits.set(slug, operation);

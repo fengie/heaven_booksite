@@ -64,12 +64,15 @@ ${latest && latest !== first ? `<a class="button quiet" href="${chapterUrl(lates
 ${chapters.length ? `<ol class="chapter-list">${chapters.slice(-3).reverse().map(chapter => chapterCard(chapter)).join('')}</ol>` : '<p class="empty">Chapters will appear here as they’re published.</p>'}</section>`, links);
 }
 
-export function index(chapters, links) {
+export function index(chapters, links, cover) {
   const novel = links.novel;
   return layout(novel?.title ?? 'Chapters', `<section class="catalog chapter-index">${novel ?
     `<a href="/novels">← All novels</a><h1>${safe(novel.title)}</h1>
+<div class="novel-introduction">
+${cover ? `<figure class="novel-frontispiece">${postImage(cover, memberUrl(novel.owner ?? 'owner'))}</figure>` : ''}
+<div>
 <p>By <a href="${memberUrl(novel.owner ?? 'owner')}">${safe(novel.authorName ?? author)}</a></p>
-<p class="synopsis">${safe(novel.synopsis)}</p><h2>Chapters</h2>` : '<h1>Chapters</h1>'}
+<p class="synopsis">${safe(novel.synopsis)}</p></div></div><h2>Chapters</h2>` : '<h1>Chapters</h1>'}
 ${chapters.length ? `<a class="chapter-turn index-resume" data-index-resume hidden>
 <span class="folio-mark" aria-hidden="true"></span><span class="chapter-turn-copy">
 <span class="edition">Continue reading</span><strong data-resume-title></strong></span></a>
@@ -99,7 +102,7 @@ ${person ? '' : `<li><a href="/studio">${title}</a></li>`}${novels.map(novel =>
 <button class="button primary" type="submit">Create novel</button></form></section>`, links, true);
 }
 
-export function editNovelDetails(novel, links, { saved, submitted } = {}) {
+export function editNovelDetails(novel, links, { saved, submitted, photos = [] } = {}) {
   const editor = studioUrl(novel);
   const settings = editor + '/settings';
   const details = submitted ?? novel;
@@ -112,6 +115,10 @@ ${submitted ? '<p>This novel has a newer saved version. Copy your changes before
 <input type="hidden" name="revision" value="${safe(novel.revision ?? '')}">
 <label>Novel title<input name="title" required maxlength="160" value="${safe(details.title)}"${submitted ? ' readonly' : ''}></label>
 <label>Synopsis<textarea name="synopsis" rows="5" maxlength="1500"${submitted ? ' readonly' : ''}>${safe(details.synopsis)}</textarea></label>
+${!submitted && (photos.length || novel.coverPostId) ? `<label>Cover artwork (optional)<select name="coverPostId">
+<option value="">No cover artwork</option>${photos.map(post =>
+    `<option value="${safe(post.id)}"${post.id === novel.coverPostId ? ' selected' : ''}>${safe(post.alt)}</option>`).join('')}
+</select></label>` : ''}
 ${submitted ? `<a href="${settings}">Open latest saved details</a>` : '<button class="button primary" type="submit">Save novel details</button>'}
 </form></section>`, links, true);
 }

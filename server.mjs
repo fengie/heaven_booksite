@@ -135,6 +135,20 @@ export function createBooksite({ directory, origin, ownerToken, allowLoopbackPre
   const novels = createNovelCatalog(directory);
   const profile = createProfile(directory);
   const memberProfile = handle => createProfile(directory, handle);
+  const profileFor = owner => owner ? memberProfile(owner) : profile;
+  async function publishedPhoto(active, id) {
+    const post = await active.summary(id);
+    return post?.published && post.media ? post : null;
+  }
+  async function coverOptions(novel) {
+    const active = profileFor(novel.owner);
+    const { items } = await active.list({ photosOnly: true });
+    if (novel.coverPostId && !items.some(post => post.id === novel.coverPostId)) {
+      const selected = await publishedPhoto(active, novel.coverPostId);
+      if (selected) items.push(selected);
+    }
+    return items;
+  }
   const navigation = { author: urlLink(links.author), patreon: urlLink(links.patreon), accounts: Boolean(ownerToken) };
   if (ownerToken && !/^[a-zA-Z0-9_-]{32,128}$/.test(ownerToken))
     throw Error('The owner token must contain 32–128 URL-safe characters.');
@@ -315,13 +329,20 @@ export function createBooksite({ directory, origin, ownerToken, allowLoopbackPre
         if (!novel || (novel.owner ?? 'owner') !== owner) return missing();
         if (selected[2]) {
           const links = { ...navigation, novel };
-          if (reading) return send(200, editNovelDetails(novel, links, { saved: url.searchParams.get('status') === 'saved' }), noStore);
+          if (reading) return send(200, editNovelDetails(novel, links, {
+            saved: url.searchParams.get('status') === 'saved', photos: await coverOptions(novel)
+          }), noStore);
           if (!writing) return allowRead();
           const form = await readFields(request, 24 * 1024);
           const details = novelDetails(form);
           const revision = form?.getAll('revision').length === 1 ? form.get('revision') : null;
           if (!details || revision === null || (revision && !/^[a-f0-9-]{36}$/.test(revision)))
             return failure(400, 'Check the novel fields', 'Enter a title and a short synopsis from the novel settings page.');
+          const cover = form.get('coverPostId');
+          if (form.getAll('coverPostId').length > 1 ||
+              (cover && !await publishedPhoto(profileFor(novel.owner), cover)))
+            return failure(400, 'Check the cover', 'Select one of your published artwork posts.');
+          if (cover !== null) details.coverPostId = cover || null;
           const result = await novels.edit(novel.slug, owner, details, revision);
           if (result === 'missing') return missing();
           if (result === 'conflict') return send(409, editNovelDetails(novel, links, { submitted: details }), noStore);
@@ -449,7 +470,11 @@ export function createBooksite({ directory, origin, ownerToken, allowLoopbackPre
           const active = novels.chapters(novel.slug);
           const chapters = await publishedChapters(active);
           const scopedNavigation = { ...navigation, novel };
-          if (!novelRoute[2] && chapters.length) return reading ? send(200, index(chapters, scopedNavigation), noStore) : allowRead();
+          if (!novelRoute[2] && chapters.length) {
+            if (!reading) return allowRead();
+            const cover = novel.coverPostId ? await publishedPhoto(profileFor(novel.owner), novel.coverPostId) : null;
+            return send(200, index(chapters, scopedNavigation, cover), noStore);
+          }
           const position = chapters.findIndex(chapter => chapter.slug === novelRoute[2]);
           const chapter = position === -1 ? null : (await active.read(novelRoute[2]))?.published;
           if (chapter) return await discuss(scopedNavigation, scoped => reader(chapter, chapters[position - 1], chapters[position + 1], scoped),
