@@ -594,6 +594,21 @@ test('the owner can upload, preview, publish and withdraw a chapter from a real 
   }
   await page.setViewportSize({ width: 1200, height: 900 });
 
+  await page.goto('/studio/profile');
+  await page.getByLabel('Cover artwork (optional)').selectOption(ownerPost.split('/').at(-1));
+  await page.getByRole('button', { name: 'Save front-page cover' }).click();
+  await page.getByRole('status').filter({ hasText: 'Shattered Dao Heart cover saved.' }).waitFor();
+  await page.goto('/');
+  const frontCover = page.getByRole('img', { name: 'Small red test tile' });
+  await frontCover.evaluate(image => image.decode());
+  assert.equal(await frontCover.getAttribute('src'), ownerPost + '/image.webp');
+  for (const width of [1200, 320]) {
+    await page.setViewportSize({ width, height: 840 });
+    assert.ok(await frontCover.isVisible());
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  }
+  await page.setViewportSize({ width: 1200, height: 900 });
+
   await page.goto('/studio/accounts');
   await page.getByLabel('Account handle').fill('test-reader');
   await page.getByLabel('Display name').fill('Synthetic Reader');

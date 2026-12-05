@@ -93,6 +93,15 @@ test('invited accounts can discuss published chapters and posts within their own
   assert.equal((await post('/studio/profile/posts', entry, { authorization })).status, 303);
   const profile = await (await fetch(url + '/profile')).text();
   const postPath = profile.match(/href="(\/profile\/posts\/[^"]+)"/)[1];
+  const ownerPostId = postPath.split('/').at(-1);
+  const frontCover = '/studio/profile/cover';
+  assert.equal((await post(frontCover, { coverPostId: ownerPostId }, { cookie })).status, 401);
+  assert.equal((await post('/account/profile/cover', { coverPostId: ownerPostId }, { cookie })).status, 404);
+  assert.equal((await post(frontCover, { coverPostId: ownerPostId }, { authorization, origin: 'https://other.test' })).status, 403);
+  assert.equal((await post(frontCover, { coverPostId: ownerPostId }, { authorization })).status, 303);
+  const coveredHome = await (await fetch(url)).text();
+  assert.ok(coveredHome.includes(`src="${postPath}/image.webp" alt="Owner artwork"`));
+  assert.doesNotMatch(coveredHome, /Space for the author/);
   assert.match(await (await fetch(url + postPath)).text(), /Related novel <a href="\/chapters">/);
   assert.doesNotMatch(await (await fetch(url + postPath)).text(), /A &lt;synthetic&gt; comment/);
   assert.equal((await post(postPath, { intent: 'comment', body: 'A comment on a post.' }, { cookie })).status, 303);
@@ -121,6 +130,7 @@ test('invited accounts can discuss published chapters and posts within their own
   const gallery = await (await fetch(url + '/people/reader-one?view=photos')).text();
   const coverPath = gallery.match(/href="(\/people\/reader-one\/posts\/[^"]+)"/)[1];
   const coverPostId = coverPath.split('/').at(-1);
+  assert.equal((await post(frontCover, { coverPostId }, { authorization })).status, 400);
   const coverEditor = await (await fetch(url + settings, { headers: { cookie } })).text();
   const coverRevision = coverEditor.match(/name="revision" value="([^"]+)"/)[1];
   const changes = { ...details, revision: coverRevision };
@@ -216,4 +226,8 @@ test('invited accounts can discuss published chapters and posts within their own
   assert.doesNotMatch(await retainedPost.text(), /Related novel/);
   assert.equal((await post('/account/profile/withdraw', { id: memberPostId }, { cookie: freshCookie })).status, 303);
   assert.equal((await fetch(url + memberPost)).status, 404);
+  assert.equal((await post('/studio/profile/withdraw', { id: ownerPostId }, { authorization })).status, 303);
+  const uncoveredHome = await (await fetch(url)).text();
+  assert.doesNotMatch(uncoveredHome, /Owner artwork/);
+  assert.match(uncoveredHome, /Space for the author/);
 });

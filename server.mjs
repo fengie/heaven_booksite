@@ -140,11 +140,10 @@ export function createBooksite({ directory, origin, ownerToken, allowLoopbackPre
     const post = await active.summary(id);
     return post?.published && post.media ? post : null;
   }
-  async function coverOptions(novel) {
-    const active = profileFor(novel.owner);
+  async function coverOptions(active, selectedId) {
     const { items } = await active.list({ photosOnly: true });
-    if (novel.coverPostId && !items.some(post => post.id === novel.coverPostId)) {
-      const selected = await publishedPhoto(active, novel.coverPostId);
+    if (selectedId && !items.some(post => post.id === selectedId)) {
+      const selected = await publishedPhoto(active, selectedId);
       if (selected) items.push(selected);
     }
     return items;
@@ -229,11 +228,14 @@ export function createBooksite({ directory, origin, ownerToken, allowLoopbackPre
         const linkUnavailable = () => failure(400, 'Check the related novel', 'Choose one of your published works.');
         if (route === prefix && reading) {
           const before = url.searchParams.get('before');
-          const messages = { bio: 'Bio saved.', post: 'Post published.', edited: 'Post saved.', withdrawn: 'Post withdrawn.' };
+          const messages = { bio: 'Bio saved.', post: 'Post published.', edited: 'Post saved.', withdrawn: 'Post withdrawn.',
+            cover: 'Shattered Dao Heart cover saved.' };
           const status = url.searchParams.get('status');
           const posts = await active.list({ before: postId.test(before) ? before : null });
+          const selectedId = person ? null : await active.frontCover();
+          const frontCover = person ? null : { selectedId, photos: await coverOptions(active, selectedId) };
           return send(200, profileStudio(await active.bio(), posts, navigation,
-            Object.hasOwn(messages, status) ? messages[status] : '', person, await works()), noStore);
+            Object.hasOwn(messages, status) ? messages[status] : '', person, await works(), frontCover), noStore);
         }
         if (route.startsWith(prefix + '/posts/')) {
           const id = route.slice(prefix.length + '/posts/'.length);
@@ -264,6 +266,14 @@ export function createBooksite({ directory, origin, ownerToken, allowLoopbackPre
             return failure(400, 'Check your bio', 'Keep your bio to 600 characters.');
           await active.saveBio(body.trim());
           return send(303, '', { ...noStore, Location: prefix + '?status=bio' });
+        }
+        if (!person && route === prefix + '/cover') {
+          const form = await readFields(request, 1024);
+          const id = form?.get('coverPostId');
+          if (form?.getAll('coverPostId').length !== 1 || (id && !await publishedPhoto(active, id)))
+            return failure(400, 'Check the cover', 'Select one of your published artwork posts.');
+          await active.saveFrontCover(id || null);
+          return send(303, '', { ...noStore, Location: prefix + '?status=cover' });
         }
         if (route === prefix + '/posts') {
           if (activePostUploads >= maxConcurrentPostUploads)
@@ -330,7 +340,7 @@ export function createBooksite({ directory, origin, ownerToken, allowLoopbackPre
         if (selected[2]) {
           const links = { ...navigation, novel };
           if (reading) return send(200, editNovelDetails(novel, links, {
-            saved: url.searchParams.get('status') === 'saved', photos: await coverOptions(novel)
+            saved: url.searchParams.get('status') === 'saved', photos: await coverOptions(profileFor(novel.owner), novel.coverPostId)
           }), noStore);
           if (!writing) return allowRead();
           const form = await readFields(request, 24 * 1024);
@@ -489,7 +499,10 @@ export function createBooksite({ directory, origin, ownerToken, allowLoopbackPre
       if (!reading && !route.startsWith('/read/')) return allowRead();
       if (route === '/sitemap.xml')
         return send(200, sitemap(chapters, publicOrigin, await publishedNovels()), { ...noStore, 'Content-Type': 'application/xml; charset=utf-8' });
-      if (route === '/') return send(200, home(chapters, navigation), noStore);
+      if (route === '/') {
+        const coverArtwork = await publishedPhoto(profile, await profile.frontCover());
+        return send(200, home(chapters, { ...navigation, coverArtwork }), noStore);
+      }
       if (route === '/chapters') return send(200, index(chapters, navigation), noStore);
       const slug = route.slice(6);
       const position = chapters.findIndex(chapter => chapter.slug === slug);
