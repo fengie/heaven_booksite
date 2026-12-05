@@ -29,11 +29,11 @@ node --input-type=module -e 'import { httpsOrigin } from "./scripts/check-deploy
 export BOOKSITE_ORIGIN="$configured_origin"
 
 readback() {
-  node scripts/check-deployed-revision.mjs "$local_origin" "$revision" --check-hosted
+  node scripts/check-deployed-revision.mjs "$local_origin" "$1" --check-hosted
 }
 
 if [[ "$1" == verify ]]; then
-  readback
+  readback "$revision"
   exit
 fi
 
@@ -46,13 +46,13 @@ fingerprint() {
 }
 
 apply_receipt() {
-  printf '{"host":"HEAVEN","status":"%s","source_sha":"%s","installed_sha":"%s"}\n' "$1" "$revision" "$revision"
+  printf '{"host":"HEAVEN","status":"%s","source_sha":"%s","installed_sha":"%s"}\n' "$1" "$revision" "$2"
 }
 
 receipt="$host/toolbox-verified-container"
 if [[ -f "$receipt" && ! -L "$receipt" && -O "$receipt" && "$(stat -c %a -- "$receipt")" == 600 ]] &&
-    current=$(fingerprint) && [[ "$current" == "$(cat -- "$receipt")" ]] && readback >/dev/null; then
-  apply_receipt CURRENT
+    current=$(fingerprint) && [[ "$current" == "$(cat -- "$receipt")" ]] && readback "$revision" >/dev/null; then
+  apply_receipt CURRENT "$revision"
   exit 0
 fi
 
@@ -62,16 +62,23 @@ if ! [[ -f "$token" && ! -L "$token" && -O "$token" && "$(stat -c %a -- "$token"
   exit 1
 fi
 previous=$(node --input-type=module -e 'import { observeBackendRevision } from "./scripts/check-deployed-revision.mjs"; process.stdout.write(await observeBackendRevision(process.env.BOOKSITE_PORT));')
-BOOKSITE_OWNER_TOKEN="$(cat -- "$token")" node scripts/rollout-main.mjs "$host/releases" "$previous" --expected-main "$revision" >/dev/null
+rollout_status=0
+BOOKSITE_OWNER_TOKEN="$(cat -- "$token")" node scripts/rollout-main.mjs "$host/releases" "$previous" --expected-main "$revision" >/dev/null || rollout_status=$?
+if [[ "$rollout_status" == 75 && "$previous" != "$revision" ]]; then
+  readback "$previous" >/dev/null
+  apply_receipt RELEASE_PENDING "$previous"
+  exit 0
+fi
+if [[ "$rollout_status" != 0 ]]; then exit "$rollout_status"; fi
 current=$(fingerprint)
-readback >/dev/null
+readback "$revision" >/dev/null
 umask 077
 staged_receipt=$(mktemp "$host/.verified-container.XXXXXX")
 trap 'rm -f -- "$staged_receipt"' EXIT
 printf '%s\n' "$current" > "$staged_receipt"
 mv -T -- "$staged_receipt" "$receipt"
 if [[ "$previous" == "$revision" ]]; then
-  apply_receipt CURRENT
+  apply_receipt CURRENT "$revision"
 else
-  apply_receipt DEPLOYED
+  apply_receipt DEPLOYED "$revision"
 fi

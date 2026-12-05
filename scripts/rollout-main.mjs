@@ -58,14 +58,25 @@ export async function rolloutMain(archiveDirectory, previous, run = exec, fetchR
   if (!initial && !await archiveExists(previousPath))
     throw new Error('The previous verified archive is missing. No replacement was attempted.');
   if (!await archiveExists(candidatePath)) {
-    const { stdout } = await run('gh', ['run', 'list', '--repo', repository, '--workflow', workflow,
-      '--branch', 'main', '--commit', candidate, '--event', 'push', '--status', 'success',
-      '--limit', '1', '--json', 'databaseId,headSha,headBranch,event,conclusion'], { timeout: 15000 });
-    const [build] = JSON.parse(stdout);
-    if (!build || build.headSha !== candidate || build.headBranch !== 'main' ||
-        build.event !== 'push' || build.conclusion !== 'success' || !Number.isSafeInteger(build.databaseId) ||
-        build.databaseId < 1)
+    const listBuilds = async filter => {
+      const { stdout } = await run('gh', ['run', 'list', '--repo', repository, '--workflow', workflow,
+        '--branch', 'main', '--commit', candidate, '--event', 'push', ...filter,
+        '--limit', '1', '--json', 'databaseId,headSha,headBranch,event,status,conclusion'], { timeout: 15000 });
+      return JSON.parse(stdout)[0];
+    };
+    const exact = build => build?.headSha === candidate && build.headBranch === 'main' && build.event === 'push' &&
+      Number.isSafeInteger(build.databaseId) && build.databaseId > 0;
+    const build = await listBuilds(['--status', 'success']);
+    if (!exact(build) || build.conclusion !== 'success') {
+      if (!initial && expectedMain !== undefined) {
+        const observed = await listBuilds([]);
+        if (exact(observed) && ['queued', 'in_progress'].includes(observed.status) && observed.conclusion === '') {
+          if (await currentMain() !== candidate) throw new Error('Booksite main changed while checking release status.');
+          throw Object.assign(new Error('The exact signed Booksite release is still building.'), { code: 'BOOKSITE_RELEASE_PENDING' });
+        }
+      }
       throw new Error('The exact Booksite main revision has no successful release build yet.');
+    }
     const stage = await mkdtemp(join(directory, '.download-'));
     try {
       await run('gh', ['run', 'download', String(build.databaseId), '--repo', repository,
@@ -103,6 +114,6 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     if (error.stdout) process.stdout.write(error.stdout);
     if (error.stderr) process.stderr.write(error.stderr);
     process.stderr.write(`Booksite rollout failed: ${error.message}\n`);
-    process.exitCode = 1;
+    process.exitCode = error.code === 'BOOKSITE_RELEASE_PENDING' ? 75 : 1;
   }
 }
