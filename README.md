@@ -159,6 +159,8 @@ Set `BOOKSITE_PORT=14173` and `BOOKSITE_ORIGIN=https://localhost:14443` before t
 
 For public readers, use a public hostname that routes to your TLS proxy. Point the proxy at Booksite’s loopback port and keep the old route available during the move. Router and firewall rules should forward only the proxy’s ports. An outbound tunnel is an alternative when the ISP blocks inbound connections. Keep the studio credential and manuscript volume on your machine.
 
+The owner’s local Booksite runs in Ubuntu under WSL2 on Heaven1 (Windows host `HEAVEN`). A host updater that selects a verified source revision can pass `--expected-main "$SELECTED_SHA"` to `scripts/rollout-main.mjs`. The rollout requires that exact GitHub main revision before preparing the signed archive and rechecks main before changing the service. The existing release verification, local HTTPS check, and rollback still apply. The option is also available for an operator-run deployment.
+
 Once both HTTPS routes reach the running site, switch its configured origin using the already installed signed archive and full revision. Keep the same Compose project, studio credential, backend port and volume.
 
 ```sh
