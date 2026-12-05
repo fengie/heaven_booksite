@@ -70,7 +70,7 @@ For a version-only rollout of an existing Compose installation, keep both signed
 bash scripts/rollout-compose.sh candidate-image.tar.gz "$BOOKSITE_SHA" previous-image.tar.gz "$PREVIOUS_SHA"
 ```
 
-The command verifies both archives and the currently running release before replacing the container. It checks the candidate's image identity, existing volume, and loopback health and restores the previous verified release if the change fails. Verify the public HTTPS origin after the command succeeds.
+The command verifies both archives and the currently running release before replacing the container. Run it under the same deployment account so all checkouts share the project's rollout lock. It checks the candidate's image identity, existing volume, and loopback health and restores the previous verified release if the change fails. Verify the public HTTPS origin after the command succeeds.
 
 Build the Docker image from the reviewed checkout with `docker build --build-arg "BOOKSITE_SOURCE_SHA=$(git rev-parse HEAD)" -t heaven-booksite .`. The image runs as the unprivileged Node user and carries the built revision in its OCI label and `/version.json`. Set `PORT` to the service port and set `BOOKSITE_ORIGIN` to its exact HTTPS origin. Mount a persistent private directory writable by the app user at `/data`. Provide `BOOKSITE_OWNER_TOKEN` through the host’s secret store. Set `BOOKSITE_AUTHOR_URL` and `BOOKSITE_PATREON_URL` to approved HTTPS links. The Patreon link appears when configured. The `/healthz` endpoint supports the host’s HTTP check.
 

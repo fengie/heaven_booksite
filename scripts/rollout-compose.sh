@@ -20,9 +20,16 @@ fi
 : "${BOOKSITE_OWNER_TOKEN:?Load the existing studio credential from the host secret store}"
 backend="http://127.0.0.1:$port"
 
-exec 9< "$root/compose.yaml"
+lock_dir="${XDG_STATE_HOME:-$HOME/.local/state}/heaven-booksite"
+(umask 077; mkdir -p -- "$lock_dir")
+if [[ ! -O "$lock_dir" || -L "$lock_dir" ]]; then
+  printf 'Use a Booksite rollout state directory owned by the deployment account.\n' >&2
+  exit 1
+fi
+chmod 0700 -- "$lock_dir"
+exec 9>> "$lock_dir/$project.lock"
 if ! flock -n 9; then
-  printf 'A rollout is already running from this checkout.\n' >&2
+  printf 'A rollout is already running for Compose project %s.\n' "$project" >&2
   exit 1
 fi
 
