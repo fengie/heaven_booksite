@@ -144,7 +144,8 @@ if (resume) {
   let displayedEntry;
   const syncResume = () => {
     const lastChapter = prefs.get('sdh-last-chapter');
-    const lastChapterUrl = '/read/' + lastChapter;
+    const lastChapterUrl = lastChapter?.includes('/') ?
+      '/novels/' + lastChapter.replace('/', '/read/') : '/read/' + lastChapter;
     const indexEntry = entries?.get(lastChapterUrl);
     if (!indexEntry && !publishedSlugs?.has(lastChapter)) {
       resume.hidden = true;

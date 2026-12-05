@@ -18,6 +18,58 @@ test('author studio HTTP is available only as an explicitly selected loopback pr
   }
 });
 
+test('owner novels preserve existing chapters and give each novel a private draft namespace', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'booksite-novels-'));
+  const ownerToken = 'synthetic-owner-token-for-test-only-1234';
+  const authorization = 'Basic ' + Buffer.from('owner:' + ownerToken).toString('base64');
+  const origin = 'https://novels.example.test';
+  let server;
+  const stop = () => new Promise(resolve => server.close(resolve));
+  t.after(async () => {
+    if (server?.listening) await stop();
+    await rm(directory, { recursive: true, force: true, maxRetries: 3 });
+  });
+  async function start() {
+    server = createBooksite({ directory, origin, ownerToken });
+    await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+    return 'http://127.0.0.1:' + server.address().port;
+  }
+  let url = await start();
+  const post = (path, fields, headers = { authorization, origin }) => fetch(url + path, {
+    method: 'POST', redirect: 'manual', headers, body: new URLSearchParams(fields)
+  });
+  const book = { slug: 'second-novel', title: 'The <Second> Novel', synopsis: 'A synthetic premise.' };
+  assert.equal((await post('/studio/novels', book, { origin })).status, 401);
+  assert.equal((await post('/studio/novels', book, { authorization, origin: 'https://elsewhere.test' })).status, 403);
+  const responses = await Promise.all([post('/studio/novels', book), post('/studio/novels', book)]);
+  assert.deepEqual(responses.map(response => response.status).sort(), [303, 409]);
+  assert.equal(responses.find(response => response.status === 303).headers.get('location'), '/studio/novels/second-novel');
+
+  const novel = '/novels/second-novel';
+  const editor = '/studio' + novel;
+  const chapter = { number: '1', slug: 'first', title: 'First chapter', body: 'Private text here.', revision: '' };
+  assert.equal((await post(editor, { ...chapter, intent: 'draft' })).status, 303);
+  assert.equal((await fetch(url + novel)).status, 404);
+  assert.equal((await fetch(url + novel + '/read/first')).status, 404);
+  assert.doesNotMatch(await (await fetch(url + '/novels')).text(), /Second|synthetic premise/);
+  assert.doesNotMatch(await (await fetch(url + '/sitemap.xml')).text(), /second-novel/);
+  const privateHtml = await (await fetch(url + editor + '?chapter=first', { headers: { authorization } })).text();
+  const revision = privateHtml.match(/name="revision" value="([^"]+)"/)[1];
+  assert.equal((await post('/studio', { ...chapter, title: 'Original SDH chapter', body: 'SDH prose.', intent: 'publish' })).status, 303);
+  assert.equal((await post(editor, { ...chapter, body: 'Second novel prose.', revision, intent: 'publish' })).status, 303);
+  assert.equal((await post(editor, { ...chapter, slug: 'next', number: '2', intent: 'publish' })).status, 303);
+  await stop();
+  url = await start();
+  assert.match(await (await fetch(url + '/read/first')).text(), /SDH prose/);
+  const shelf = await (await fetch(url + '/novels')).text();
+  assert.match(shelf, /The &lt;Second&gt; Novel/);
+  const page = await (await fetch(url + novel + '/read/first')).text();
+  assert.match(page, /Second novel prose/);
+  assert.match(page, /rel="next" href="\/novels\/second-novel\/read\/next"/);
+  assert.doesNotMatch(page, /SDH prose|Private text here/);
+  assert.match(await (await fetch(url + '/sitemap.xml')).text(), /https:\/\/novels\.example\.test\/novels\/second-novel\/read\/first/);
+});
+
 test('drafts are private, explicit publication persists, and stale edits cannot replace it', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'heaven-booksite-test-'));
   const token = 'synthetic-owner-token-for-test-only-1234';

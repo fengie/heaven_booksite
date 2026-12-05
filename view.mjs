@@ -12,13 +12,13 @@ export function layout(page, content, links, studio = false) {
   return `<!doctype html>
 <html lang="en">
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="description" content="Read Shattered Dao Heart by YouHui WuGui.">
+<meta name="description" content="${safe(links.novel ? 'Read ' + links.novel.title + ' by ' + author + '.' : 'Read Shattered Dao Heart by YouHui WuGui.')}">
 ${studio ? '<meta name="robots" content="noindex,nofollow">' : ''}
 <title>${safe(page)} · ${title}</title><link rel="stylesheet" href="/site.css">
 <script src="/site.js" defer></script></head>
 <body><a class="skip" href="#main">Skip to content</a>
 <header class="mast"><a class="brand" href="/" aria-label="Shattered Dao Heart home"><span lang="zh">心</span> Shattered Dao Heart</a>
-<nav aria-label="Main"><a href="/chapters">Chapters</a>${link('Patreon', links.patreon)}${link('Author links', links.author)}</nav></header>
+<nav aria-label="Main"><a href="/novels">Novels</a><a href="${bookUrl(links.novel)}">Chapters</a>${link('Patreon', links.patreon)}${link('Author links', links.author)}</nav></header>
 <main id="main">${content}</main>
 <footer class="foot"><a href="/">Shattered Dao Heart</a><span>Written and illustrated by ${author}</span><a href="/studio">Author studio</a></footer>
 </body></html>`;
@@ -26,19 +26,23 @@ ${studio ? '<meta name="robots" content="noindex,nofollow">' : ''}
 
 export const ordered = chapters => chapters.sort((a, b) => a.number - b.number || a.slug.localeCompare(b.slug));
 const chapterName = chapter => chapter.number === 0 ? 'Prologue' : `Chapter ${chapter.number}`;
-const chapterUrl = chapter => '/read/' + chapter.slug;
+const bookUrl = novel => novel ? '/novels/' + novel.slug : '/chapters';
+const studioUrl = novel => novel ? '/studio/novels/' + novel.slug : '/studio';
+const chapterUrl = (chapter, novel) => (novel ? bookUrl(novel) : '') + '/read/' + chapter.slug;
+const chapterIdentity = (chapter, novel) => novel ? novel.slug + '/' + chapter.slug : chapter.slug;
 function folioMark(opening, slug) {
   const seal = slug ? `<span class="chapter-seal">${Array.from(chapterSeal(slug), cell =>
     cell === '1' ? '<b></b>' : '<i></i>').join('')}</span>` : '';
   return `<span class="folio-mark" data-opening="${opening}" aria-hidden="true">${seal}</span>`;
 }
-const chapterCard = chapter => `<li data-chapter-number="${chapter.number}"><a href="${chapterUrl(chapter)}">
-${folioMark(selectChapterOpening(chapter), chapter.slug)}
+const chapterCard = (chapter, novel) => `<li data-chapter-number="${chapter.number}"><a href="${chapterUrl(chapter, novel)}">
+${folioMark(selectChapterOpening(chapter, novel), chapterIdentity(chapter, novel))}
 <span class="index-entry"><span>${chapterName(chapter)}</span><strong>${safe(chapter.title)}</strong></span>
 <span aria-hidden="true">→</span></a></li>`;
 
-export function sitemap(chapters, origin) {
-  const paths = ['/', '/chapters', ...chapters.map(chapterUrl)];
+export function sitemap(chapters, origin, novels = []) {
+  const paths = ['/', '/chapters', '/novels', ...chapters.map(chapter => chapterUrl(chapter)),
+    ...novels.flatMap(({ novel, chapters }) => [bookUrl(novel), ...chapters.map(chapter => chapterUrl(chapter, novel))])];
   const locations = paths.map(path => `<url><loc>${safe(new URL(path, origin).href)}</loc></url>`);
   return `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${locations.join('\n')}\n</urlset>\n`;
 }
@@ -57,18 +61,38 @@ ${latest && latest !== first ? `<a class="button quiet" href="${chapterUrl(lates
 <div class="paper" aria-hidden="true"><div class="art-well"></div><span class="cover-seal" lang="zh">心</span></div>
 <figcaption>Space for the author’s cover illustration</figcaption></figure>
 </section><section class="catalog recent"><div class="section-head"><h2>Chapters</h2><a href="/chapters">Chapter index →</a></div>
-${chapters.length ? `<ol class="chapter-list">${chapters.slice(-3).reverse().map(chapterCard).join('')}</ol>` : '<p class="empty">Chapters will appear here as they’re published.</p>'}</section>`, links);
+${chapters.length ? `<ol class="chapter-list">${chapters.slice(-3).reverse().map(chapter => chapterCard(chapter)).join('')}</ol>` : '<p class="empty">Chapters will appear here as they’re published.</p>'}</section>`, links);
 }
 
 export function index(chapters, links) {
-  return layout('Chapters', `<section class="catalog chapter-index"><h1>Chapters</h1>
+  const novel = links.novel;
+  return layout(novel?.title ?? 'Chapters', `<section class="catalog chapter-index">${novel ?
+    `<a href="/novels">← All novels</a><h1>${safe(novel.title)}</h1><p class="synopsis">${safe(novel.synopsis)}</p><h2>Chapters</h2>` : '<h1>Chapters</h1>'}
 ${chapters.length ? `<a class="chapter-turn index-resume" data-index-resume hidden>
 <span class="folio-mark" aria-hidden="true"></span><span class="chapter-turn-copy">
 <span class="edition">Continue reading</span><strong data-resume-title></strong></span></a>
 <div class="index-search" data-index-search hidden>
 <label for="chapter-search">Find a chapter</label><input type="search" id="chapter-search" placeholder="Title or chapter number" autocomplete="off">
 </div><p class="index-status" role="status" data-index-status></p>
-<ol class="chapter-list" data-chapter-index>${chapters.map(chapterCard).join('')}</ol>` : '<p class="empty">Chapters will appear here as they’re published.</p>'}</section>`, links);
+<ol class="chapter-list" data-chapter-index>${chapters.map(chapter => chapterCard(chapter, novel)).join('')}</ol>` : '<p class="empty">Chapters will appear here as they’re published.</p>'}</section>`, links);
+}
+
+export function novelShelf(novels, links) {
+  const novelCard = (novel, href) => `<li><a href="${href}"><strong>${safe(novel.title)}</strong></a>
+${novel.synopsis ? `<p class="synopsis">${safe(novel.synopsis)}</p>` : ''}</li>`;
+  return layout('Novels', `<section class="catalog"><h1>Novels</h1><ul class="novel-shelf">
+${novelCard({ title }, '/chapters')}${novels.map(({ novel }) => novelCard(novel, bookUrl(novel))).join('')}</ul></section>`, links);
+}
+
+export function novelStudio(novels, links) {
+  return layout('Manage novels', `<section class="studio"><h1>Manage novels</h1><ul>
+<li><a href="/studio">${title}</a></li>${novels.map(novel =>
+    `<li><a href="${studioUrl(novel)}">${safe(novel.title)}</a></li>`).join('')}</ul>
+<form method="post" action="/studio/novels"><h2>Create a novel</h2>
+<label>Novel URL slug<input name="slug" required maxlength="96" pattern="[a-z0-9]+(-[a-z0-9]+)*"></label>
+<label>Novel title<input name="title" required maxlength="160"></label>
+<label>Synopsis<textarea name="synopsis" rows="5" maxlength="1500"></textarea></label>
+<button class="button primary" type="submit">Create novel</button></form></section>`, links, true);
 }
 
 function chapterProse(chapter, opening, trackPosition = false) {
@@ -97,10 +121,10 @@ function chapterProse(chapter, opening, trackPosition = false) {
   return `${sceneIndex}<div class="prose">${paragraphs.join('')}</div>`;
 }
 
-function chapterHeading(chapter, opening, heading = 'h1') {
+function chapterHeading(chapter, opening, heading = 'h1', novel) {
   if (!Object.hasOwn(chapterOpenings, opening)) throw new TypeError('Unknown Booksite chapter opening.');
   return `<header class="chapter-opening" data-opening="${opening}">
-<p class="edition">${heading === 'h1' ? folioMark(opening, chapter.slug) : ''}${chapter.number === null ? 'Chapter' : chapterName(chapter)}</p>
+<p class="edition">${heading === 'h1' ? folioMark(opening, chapterIdentity(chapter, novel)) : ''}${chapter.number === null ? 'Chapter' : chapterName(chapter)}</p>
 <${heading} class="opening-title">${safe(chapter.title)}</${heading}></header>`;
 }
 
@@ -118,32 +142,34 @@ function chapterIllustration(chapter, opening) {
 <figcaption>Chapter illustration placeholder</figcaption></figure>` : '';
 }
 
-function chapterTurn(chapter, direction) {
-  return `<a class="chapter-turn" rel="${direction}" href="${chapterUrl(chapter)}">
-${folioMark(selectChapterOpening(chapter), chapter.slug)}<span class="chapter-turn-copy"><span class="edition">${direction === 'prev' ? 'Previous chapter' : 'Next chapter'}</span>
+function chapterTurn(chapter, direction, novel) {
+  return `<a class="chapter-turn" rel="${direction}" href="${chapterUrl(chapter, novel)}">
+${folioMark(selectChapterOpening(chapter, novel), chapterIdentity(chapter, novel))}<span class="chapter-turn-copy"><span class="edition">${direction === 'prev' ? 'Previous chapter' : 'Next chapter'}</span>
 <strong>${safe(chapter.title)}</strong></span></a>`;
 }
 
-export function reader(chapter, before, after, links, opening = selectChapterOpening(chapter)) {
+export function reader(chapter, before, after, links, opening = selectChapterOpening(chapter, links.novel)) {
+  const novel = links.novel;
   const navigation = `<nav class="chapter-nav" aria-label="Chapter navigation">
-${before ? `<a rel="prev" href="${chapterUrl(before)}">← Previous</a>` : '<span></span>'}
-<a href="/chapters">Chapter index</a>
-${after ? `<a rel="next" href="${chapterUrl(after)}">Next →</a>` : '<span></span>'}</nav>`;
+${before ? `<a rel="prev" href="${chapterUrl(before, novel)}">← Previous</a>` : '<span></span>'}
+<a href="${bookUrl(novel)}">Chapter index</a>
+${after ? `<a rel="next" href="${chapterUrl(after, novel)}">Next →</a>` : '<span></span>'}</nav>`;
   const chapterTurns = `<nav class="chapter-turns" aria-label="Continue through the book">
-${before || after ? `<div class="chapter-turn-list">${before ? chapterTurn(before, 'prev') : ''}
-${after ? chapterTurn(after, 'next') : ''}</div>` : ''}<a href="/chapters">Chapter index</a></nav>`;
-  return layout(chapter.title, `<article class="reader" data-reader data-chapter="${chapter.slug}">
-${chapterHeading(chapter, opening)}${readingControls}
+${before || after ? `<div class="chapter-turn-list">${before ? chapterTurn(before, 'prev', novel) : ''}
+${after ? chapterTurn(after, 'next', novel) : ''}</div>` : ''}<a href="${bookUrl(novel)}">Chapter index</a></nav>`;
+  return layout(chapter.title, `<article class="reader" data-reader data-chapter="${chapterIdentity(chapter, novel)}">
+${novel ? `<p><a href="${bookUrl(novel)}">${safe(novel.title)}</a></p>` : ''}
+${chapterHeading(chapter, opening, 'h1', novel)}${readingControls}
 ${navigation}${chapterIllustration(chapter, opening)}${chapterProse(chapter, opening, true)}${chapterTurns}</article>`, links);
 }
 
 export function draftPreview(chapter, links, { unsaved = false } = {}) {
-  const opening = selectChapterOpening(chapter);
+  const opening = selectChapterOpening(chapter, links.novel);
   const notice = unsaved ? 'Unsaved preview. Your changes are still in the editor tab.' :
-    `Private draft preview · <a href="/studio?chapter=${chapter.slug}">Return to editor</a>`;
+    `Private draft preview · <a href="${studioUrl(links.novel)}?chapter=${chapter.slug}">Return to editor</a>`;
   return layout('Draft preview', `<article class="reader" data-reading-preview>
 <p class="notice">${notice}</p>
-${chapterHeading(chapter, opening)}${readingControls}
+${chapterHeading(chapter, opening, 'h1', links.novel)}${readingControls}
 ${chapterIllustration(chapter, opening)}${chapterProse(chapter, opening)}</article>`, links, true);
 }
 
@@ -155,10 +181,12 @@ ${submitted.illustration === true ? '<p>Illustration space selected.</p>' : ''}
 <label>Unsaved chapter text<textarea rows="14" readonly>${safe(submitted.body)}</textarea></label>` :
     '<p>Review the latest saved chapter before trying again.</p>';
   return layout('Chapter changed', `<section class="studio"><h1>Chapter changed</h1>
-${copy}<a href="/studio?chapter=${safe(slug)}">Open latest saved chapter</a></section>`, links, true);
+${copy}<a href="${studioUrl(links.novel)}?chapter=${safe(slug)}">Open latest saved chapter</a></section>`, links, true);
 }
 
 export function studio(records, selected, links, message = '') {
+  const novel = links.novel;
+  const editor = studioUrl(novel);
   const chapter = selected?.draft;
   const sample = chapter ?? { number: null, title: 'Chapter title' };
   const openingLabel = opening => opening[0].toUpperCase() + opening.slice(1);
@@ -172,14 +200,15 @@ ${chapterHeading(sample, opening, 'h3')}</section>`).join('');
     const current = record.draft.slug === chapter?.slug ? ' aria-current="page"' : '';
     const state = record.hasUnpublishedChanges ? 'Published · unpublished changes' :
       record.published ? 'Published' : 'Private draft';
-    return `<li><a href="/studio?chapter=${record.draft.slug}"${current}>${safe(record.draft.title)}</a>
+    return `<li><a href="${editor}?chapter=${record.draft.slug}"${current}>${safe(record.draft.title)}</a>
 <small class="publication-state">${state}</small></li>`;
   }).join('');
-  return layout('Author studio', `<section class="studio"><a href="/chapters">← Chapter index</a><h1>Author studio</h1>
+  return layout('Author studio', `<section class="studio"><a href="${bookUrl(novel)}">← Chapter index</a><h1>Author studio</h1>
+${novel ? `<h2>${safe(novel.title)}</h2>` : ''}<p><a href="/studio/novels">Manage novels</a></p>
 ${message ? `<p role="status" class="notice">${safe(message)}</p>` : ''}
-<div class="studio-layout"><aside><h2>Chapters</h2><p><a href="/studio">New chapter</a></p>
+<div class="studio-layout"><aside><h2>Chapters</h2><p><a href="${editor}">New chapter</a></p>
 ${records.length ? `<ul>${chapterList}</ul>` : '<p>No chapters yet.</p>'}</aside>
-<div><form method="post" action="/studio" rel="noopener">
+<div><form method="post" action="${editor}" rel="noopener">
 <input type="hidden" name="revision" value="${safe(selected?.revision)}">
 <div class="fields"><label>Chapter number<input name="number" type="number" min="0" max="10000" required value="${safe(chapter?.number)}"></label>
 <label>Chapter URL slug<input name="slug" required maxlength="96" pattern="[a-z0-9]+(-[a-z0-9]+)*" ${chapter ? 'readonly' : ''} value="${safe(chapter?.slug)}"></label></div>
@@ -195,11 +224,11 @@ ${records.length ? `<ul>${chapterList}</ul>` : '<p>No chapters yet.</p>'}</aside
 <div class="actions"><button class="button" name="intent" value="draft">Save draft</button>
 <button class="button" name="intent" value="preview" formtarget="_blank">Preview unsaved chapter</button>
 <button class="button primary" name="intent" value="publish">Publish chapter</button>
-${chapter ? `<a href="/studio?chapter=${chapter.slug}&amp;view=preview">Preview saved draft</a>` : ''}
-${selected?.published ? `<a href="${chapterUrl(selected.published)}">View published chapter</a>` : ''}</div>
+${chapter ? `<a href="${editor}?chapter=${chapter.slug}&amp;view=preview">Preview saved draft</a>` : ''}
+${selected?.published ? `<a href="${chapterUrl(selected.published, novel)}">View published chapter</a>` : ''}</div>
 </form>
 ${selected?.published ? `<details class="unpublish"><summary>Take the chapter offline</summary>
-<form method="post" action="/studio"><input type="hidden" name="slug" value="${chapter.slug}">
+<form method="post" action="${editor}"><input type="hidden" name="slug" value="${chapter.slug}">
 <input type="hidden" name="revision" value="${safe(selected.revision)}">
 <p>The public chapter will be removed. Your saved draft will remain in the studio.</p>
 <button class="button" name="intent" value="unpublish">Unpublish chapter</button></form></details>` : ''}

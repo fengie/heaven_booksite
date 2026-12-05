@@ -4,8 +4,8 @@ import { createServer } from 'node:http';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { chapterOpenings } from './chapter-design.mjs';
-import { createLibrary, validSlug } from './store.mjs';
-import { draftPreview, home, index, layout, ordered, reader, sitemap, studio, studioConflict } from './view.mjs';
+import { createLibrary, createNovelCatalog, validSlug } from './store.mjs';
+import { draftPreview, home, index, layout, novelShelf, novelStudio, ordered, reader, sitemap, studio, studioConflict } from './view.mjs';
 
 const maxBodyBytes = 2 * 1024 * 1024;
 const assets = new Map([
@@ -48,17 +48,22 @@ function urlLink(value) {
   return url.href;
 }
 
-async function readForm(request) {
+async function readFields(request, limit = maxBodyBytes) {
   if (request.headers['content-type']?.split(';')[0] !== 'application/x-www-form-urlencoded') return null;
-  if (Number(request.headers['content-length']) > maxBodyBytes) return null;
+  if (Number(request.headers['content-length']) > limit) return null;
   const chunks = [];
   let count = 0;
   for await (const chunk of request) {
     count += chunk.length;
-    if (count > maxBodyBytes) return null;
+    if (count > limit) return null;
     chunks.push(chunk);
   }
-  const form = new URLSearchParams(Buffer.concat(chunks).toString('utf8'));
+  return new URLSearchParams(Buffer.concat(chunks).toString('utf8'));
+}
+
+async function readForm(request) {
+  const form = await readFields(request);
+  if (!form) return null;
   for (const key of ['slug', 'revision', 'intent']) {
     if (form.getAll(key).length !== 1) return null;
   }
@@ -84,8 +89,23 @@ async function readForm(request) {
     ...(opening ? { opening } : {}), ...(illustration === 'yes' ? { illustration: true } : {}) }, intent, revision };
 }
 
+async function readNovel(request) {
+  const form = await readFields(request, 24 * 1024);
+  if (!form || ['slug', 'title', 'synopsis'].some(field => form.getAll(field).length !== 1)) return null;
+  const slug = form.get('slug');
+  const title = form.get('title').trim();
+  const synopsis = form.get('synopsis').trim();
+  return validSlug(slug) && title && title.length <= 160 && synopsis.length <= 1500 ?
+    { slug, title, synopsis } : null;
+}
+
+const publishedChapters = async library => ordered((await library.list()).map(record => record.published).filter(Boolean));
+
 export function createBooksite({ directory, origin, ownerToken, allowLoopbackPreview = false, links = {}, sourceSha = null }) {
   const library = createLibrary(directory);
+  const novels = createNovelCatalog(directory);
+  const publishedNovels = async () => (await Promise.all((await novels.list()).map(async novel =>
+    ({ novel, chapters: await publishedChapters(novels.chapters(novel.slug)) })))).filter(entry => entry.chapters.length);
   const navigation = { author: urlLink(links.author), patreon: urlLink(links.patreon) };
   if (ownerToken && !/^[a-zA-Z0-9_-]{32,128}$/.test(ownerToken))
     throw Error('The owner token must contain 32–128 URL-safe characters.');
@@ -117,6 +137,7 @@ export function createBooksite({ directory, origin, ownerToken, allowLoopbackPre
         try {
           await library.ready();
           await library.list();
+          await novels.list();
         } catch {
           return send(503, 'unavailable\n', headers);
         }
@@ -134,7 +155,7 @@ export function createBooksite({ directory, origin, ownerToken, allowLoopbackPre
         return send(200, await readFile(file), { 'Content-Type': type, 'Cache-Control': 'public, max-age=600' });
       }
 
-      if (route === '/studio') {
+      if (route === '/studio' || route.startsWith('/studio/novels')) {
         if (!expected) return failure(503, 'Author studio', 'Chapter publishing is unavailable on this instance.');
         const authorization = request.headers.authorization;
         const credential = authorization?.startsWith('Basic ') && authorization.length < 512
@@ -142,34 +163,62 @@ export function createBooksite({ directory, origin, ownerToken, allowLoopbackPre
         if (!timingSafeEqual(digest(credential), expected))
           return failure(401, 'Author studio', 'Sign in with the owner credentials.',
             { 'WWW-Authenticate': 'Basic realm="Shattered Dao Heart studio", charset="UTF-8"' });
+        if (!reading && request.method !== 'POST')
+          return failure(405, 'Method unavailable', 'Use the author studio to submit changes.', { Allow: 'GET, HEAD, POST' });
+        if (request.method === 'POST' && request.headers.origin !== originUrl.origin)
+          return failure(403, 'Request refused', 'Open the author studio from the main site before submitting.');
+        if (route === '/studio/novels') {
+          if (reading) return send(200, novelStudio(await novels.list(), navigation), noStore);
+          const novel = await readNovel(request);
+          if (!novel) return failure(400, 'Check the novel fields', 'Use a URL slug, a title, and a short synopsis.');
+          if (!await novels.create(novel)) return failure(409, 'Novel address already used', 'Choose another novel URL slug.');
+          return send(303, '', { ...noStore, Location: '/studio/novels/' + novel.slug });
+        }
+        const novel = route === '/studio' ? null : await novels.read(route.slice('/studio/novels/'.length));
+        if (route !== '/studio' && (!route.startsWith('/studio/novels/') || !novel))
+          return failure(404, 'Novel not found', 'Choose a novel in the author studio.');
+        const active = novel ? novels.chapters(novel.slug) : library;
+        const scopedNavigation = novel ? { ...navigation, novel } : navigation;
         if (request.method === 'POST') {
-          if (request.headers.origin !== originUrl.origin)
-            return failure(403, 'Request refused', 'Open the chapter editor from the main site before submitting.');
           const input = await readForm(request);
           if (!input) return failure(400, 'Check the chapter fields', 'Use a unique chapter slug, a title, and a text file within the upload limit.');
-          if (input.intent === 'preview') return send(200, draftPreview(input.chapter, navigation, { unsaved: true }), noStore);
-          const saved = await library.save(input.slug, input.chapter, input.intent, input.revision);
-          if (!saved) return send(409, studioConflict(input.slug, input.chapter, navigation), noStore);
-          return send(303, '', { ...noStore, Location: '/studio?chapter=' + input.slug + '&status=' + input.intent });
+          if (input.intent === 'preview') return send(200, draftPreview(input.chapter, scopedNavigation, { unsaved: true }), noStore);
+          const saved = await active.save(input.slug, input.chapter, input.intent, input.revision);
+          if (!saved) return send(409, studioConflict(input.slug, input.chapter, scopedNavigation), noStore);
+          return send(303, '', { ...noStore, Location: route + '?chapter=' + input.slug + '&status=' + input.intent });
         }
-        if (!reading) return failure(405, 'Method unavailable', 'Use the chapter editor to submit changes.', { Allow: 'GET, HEAD, POST' });
         const slug = url.searchParams.get('chapter');
-        const selected = slug ? await library.read(slug) : null;
+        const selected = slug ? await active.read(slug) : null;
         if (slug && !selected) return failure(404, 'Chapter not found', 'Choose a saved chapter in the studio.');
         if (selected && url.searchParams.get('view') === 'preview')
-          return send(200, draftPreview(selected.draft, navigation), noStore);
+          return send(200, draftPreview(selected.draft, scopedNavigation), noStore);
         const message = studioMessages.get(url.searchParams.get('status'));
-        const records = (await library.list()).sort((a, b) => a.draft.number - b.draft.number);
-        return send(200, studio(records, selected, navigation, message), noStore);
+        const records = (await active.list()).sort((a, b) => a.draft.number - b.draft.number);
+        return send(200, studio(records, selected, scopedNavigation, message), noStore);
       }
 
       if (!reading) return failure(405, 'Method unavailable', 'Open the chapter index to read.', { Allow: 'GET, HEAD' });
+      if (route === '/novels') return send(200, novelShelf(await publishedNovels(), navigation), noStore);
+      const novelRoute = /^\/novels\/([^/]+)(?:\/read\/([^/]+))?$/.exec(route);
+      if (novelRoute) {
+        const novel = await novels.read(novelRoute[1]);
+        if (novel) {
+          const active = novels.chapters(novel.slug);
+          const chapters = await publishedChapters(active);
+          const scopedNavigation = { ...navigation, novel };
+          if (!novelRoute[2] && chapters.length) return send(200, index(chapters, scopedNavigation), noStore);
+          const position = chapters.findIndex(chapter => chapter.slug === novelRoute[2]);
+          const chapter = position === -1 ? null : (await active.read(novelRoute[2]))?.published;
+          if (chapter) return send(200, reader(chapter, chapters[position - 1], chapters[position + 1], scopedNavigation), noStore);
+        }
+        return failure(404, 'Page not found', 'The novel shelf lists published works.');
+      }
       if (route !== '/' && route !== '/chapters' && !route.startsWith('/read/') &&
           !(publicOrigin && route === '/sitemap.xml'))
         return failure(404, 'Page not found', 'The chapter index lists all published chapters.');
-      const chapters = ordered((await library.list()).map(record => record.published).filter(Boolean));
+      const chapters = await publishedChapters(library);
       if (route === '/sitemap.xml')
-        return send(200, sitemap(chapters, publicOrigin), { ...noStore, 'Content-Type': 'application/xml; charset=utf-8' });
+        return send(200, sitemap(chapters, publicOrigin, await publishedNovels()), { ...noStore, 'Content-Type': 'application/xml; charset=utf-8' });
       if (route === '/') return send(200, home(chapters, navigation), noStore);
       if (route === '/chapters') return send(200, index(chapters, navigation), noStore);
       const slug = route.slice(6);
