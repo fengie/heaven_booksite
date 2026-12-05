@@ -8,7 +8,7 @@ import { commentId, createCommunity, memberHandle } from './community.mjs';
 import { createProfile, imageForPost, maxImageBytes, postId } from './profile.mjs';
 import { createLibrary, createNovelCatalog, validSlug } from './store.mjs';
 import { draftPreview, editNovelDetails, editProfilePost, home, index, inviteStudio, layout, novelShelf, novelStudio, ordered, profilePage,
-  profilePost, profileStudio, reader, signInPage, sitemap, studio, studioConflict } from './view.mjs';
+  profilePost, profileStudio, reader, signInPage, sitemap, studio, studioConflict, title } from './view.mjs';
 
 const maxBodyBytes = 2 * 1024 * 1024;
 const maxConcurrentPostUploads = 2;
@@ -76,18 +76,21 @@ async function readPost(request) {
   const bytes = await readBytes(request, maxImageBytes + 32 * 1024);
   if (!bytes) return null;
   const form = await new Response(bytes, { headers: { 'Content-Type': contentType } }).formData().catch(() => null);
-  if (!form || ['body', 'alt', 'image'].some(field => form.getAll(field).length !== 1)) return null;
+  if (!form || ['body', 'alt', 'image'].some(field => form.getAll(field).length !== 1) ||
+      form.getAll('novelPath').length > 1) return null;
   const body = form.get('body');
   const alt = form.get('alt');
   const image = form.get('image');
+  const novelPath = form.get('novelPath') ?? '';
   if (typeof body !== 'string' || body.length > 2000 ||
-      typeof alt !== 'string' || alt.length > 300 || (!(image instanceof File) && image !== '')) return null;
+      typeof alt !== 'string' || alt.length > 300 || typeof novelPath !== 'string' ||
+      (!(image instanceof File) && image !== '')) return null;
   const text = body.trim();
   const description = alt.trim();
-  if (image === '' || !image.size) return text ? { body: text, alt: '', media: null } : null;
+  if (image === '' || !image.size) return text ? { body: text, alt: '', media: null, novelPath } : null;
   if (!description) return null;
   const media = await imageForPost(image);
-  return media ? { body: text, alt: description, media } : null;
+  return media ? { body: text, alt: description, media, novelPath } : null;
 }
 
 async function readForm(request) {
@@ -153,6 +156,14 @@ export function createBooksite({ directory, origin, ownerToken, allowLoopbackPre
     .map(async novel => await novelVisible(novel) ?
       { novel, chapters: await publishedChapters(novels.chapters(novel.slug)) } : null)))
     .filter(entry => entry?.chapters.length);
+  async function postWorks(owner) {
+    const works = (await publishedNovels(owner)).map(({ novel }) => ({
+      path: '/novels/' + novel.slug, title: novel.title
+    }));
+    if (owner === 'owner' && (await publishedChapters(library)).length)
+      works.unshift({ path: '/chapters', title });
+    return works;
+  }
 
   return createServer(async (request, response) => {
     const send = (status, body, headers = {}) => {
@@ -200,29 +211,34 @@ export function createBooksite({ directory, origin, ownerToken, allowLoopbackPre
         return send(303, '', { ...noStore, Location: route + page + '#discussion' });
       };
       const profileEditor = async (active, prefix, person) => {
+        const works = () => postWorks(person?.handle ?? 'owner');
+        const linkUnavailable = () => failure(400, 'Check the related novel', 'Choose one of your published works.');
         if (route === prefix && reading) {
           const before = url.searchParams.get('before');
           const messages = { bio: 'Bio saved.', post: 'Post published.', edited: 'Post saved.', withdrawn: 'Post withdrawn.' };
           const status = url.searchParams.get('status');
           const posts = await active.list({ before: postId.test(before) ? before : null });
           return send(200, profileStudio(await active.bio(), posts, navigation,
-            Object.hasOwn(messages, status) ? messages[status] : '', person), noStore);
+            Object.hasOwn(messages, status) ? messages[status] : '', person, await works()), noStore);
         }
         if (route.startsWith(prefix + '/posts/')) {
           const id = route.slice(prefix.length + '/posts/'.length);
           const post = await active.get(id);
           const missing = () => failure(404, 'Post not found', 'Choose a published post in your profile studio.');
           if (!post?.published) return missing();
-          if (reading) return send(200, editProfilePost(post, navigation, person), noStore);
+          if (reading) return send(200, editProfilePost(post, navigation, person, await works()), noStore);
           if (!writing) return allowRead();
           const form = await readFields(request, 32 * 1024);
           if (!form || ['body', 'alt', 'revision'].some(field => form.getAll(field).length !== 1) ||
+              form.getAll('novelPath').length > 1 ||
               form.get('body').length > 2000 || form.get('alt').length > 300)
             return failure(400, 'Check your post', 'Keep the caption and image description within the form limits.');
-          const changes = { body: form.get('body').trim(), alt: form.get('alt').trim(), revision: form.get('revision') };
+          const novelPath = form.get('novelPath') ?? undefined;
+          if (novelPath && !(await works()).some(work => work.path === novelPath)) return linkUnavailable();
+          const changes = { body: form.get('body').trim(), alt: form.get('alt').trim(), revision: form.get('revision'), novelPath };
           const result = await active.edit(id, changes);
           if (result === 'missing') return missing();
-          if (result === 'conflict') return send(409, editProfilePost(post, navigation, person, changes), noStore);
+          if (result === 'conflict') return send(409, editProfilePost(post, navigation, person, await works(), changes), noStore);
           if (result === 'invalid') return failure(400, 'Check your post', 'Enter a caption for a text post or describe the image.');
           return send(303, '', { ...noStore, Location: prefix + '?status=edited' });
         }
@@ -242,7 +258,8 @@ export function createBooksite({ directory, origin, ownerToken, allowLoopbackPre
           try {
             const post = await readPost(request);
             if (!post) return failure(400, 'Check your post', 'Enter a caption or choose a JPEG, PNG, or WebP image up to 5 MB and describe it.');
-            await active.publish(post.body, post.alt, post.media);
+            if (post.novelPath && !(await works()).some(work => work.path === post.novelPath)) return linkUnavailable();
+            await active.publish(post.body, post.alt, post.media, post.novelPath || undefined);
             return send(303, '', { ...noStore, Location: prefix + '?status=post' });
           } finally {
             activePostUploads--;
@@ -420,7 +437,9 @@ export function createBooksite({ directory, origin, ownerToken, allowLoopbackPre
           return failure(404, 'Post not found', 'The profile lists published posts.');
         if (image) return reading ? send(200, Buffer.from(post.media.bytes, 'base64'),
           { ...noStore, 'Content-Type': 'image/webp' }) : allowRead();
-        return await discuss(navigation, scoped => profilePost(post, scoped, person), person?.handle);
+        const related = reading && post.novelPath
+          ? (await postWorks(person?.handle ?? 'owner')).find(work => work.path === post.novelPath) : null;
+        return await discuss(navigation, scoped => profilePost(post, scoped, person, related), person?.handle);
       }
       if (route === '/novels') return reading ? send(200, novelShelf(await publishedNovels(), navigation), noStore) : allowRead();
       const novelRoute = /^\/novels\/([^/]+)(?:\/read\/([^/]+))?$/.exec(route);

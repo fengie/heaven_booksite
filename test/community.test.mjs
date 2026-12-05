@@ -86,16 +86,28 @@ test('invited accounts can discuss published chapters and posts within their own
   entry.set('body', 'A separate authored post.');
   entry.set('alt', '');
   entry.set('image', new File([], ''));
+  entry.set('novelPath', '/chapters');
   assert.equal((await post('/studio/profile/posts', entry, { authorization })).status, 303);
   const profile = await (await fetch(url + '/profile')).text();
   const postPath = profile.match(/href="(\/profile\/posts\/[^"]+)"/)[1];
+  assert.match(await (await fetch(url + postPath)).text(), /Related novel <a href="\/chapters">/);
   assert.doesNotMatch(await (await fetch(url + postPath)).text(), /A &lt;synthetic&gt; comment/);
   assert.equal((await post(postPath, { intent: 'comment', body: 'A comment on a post.' }, { cookie })).status, 303);
   assert.equal((await post('/account/profile/posts', entry)).status, 401);
+  entry.set('novelPath', novelPage);
+  assert.equal((await post('/account/profile/posts', entry, { cookie: secondCookie })).status, 400);
   assert.equal((await post('/account/profile/posts', entry, { cookie })).status, 303);
   const memberPage = await (await fetch(url + '/people/reader-one')).text();
   const memberPost = memberPage.match(/href="(\/people\/reader-one\/posts\/[^"]+)"/)[1];
   const memberPostId = memberPost.split('/').at(-1);
+  assert.match(await (await fetch(url + memberPost)).text(),
+    /Related novel <a href="\/novels\/reader-story">Revised member novel/);
+  const postEditor = '/account/profile/posts/' + memberPostId;
+  assert.match(await (await fetch(url + postEditor, { headers: { cookie } })).text(),
+    /<option value="\/novels\/reader-story" selected>/);
+  assert.equal((await post(postEditor, {
+    body: 'A separate authored post.', alt: '', revision: '', novelPath: 'https://other.test'
+  }, { cookie })).status, 400);
   assert.equal((await post('/account/profile/withdraw', { id: memberPostId }, { cookie: secondCookie })).status, 404);
   assert.equal((await post(memberPost, comment, { cookie: secondCookie })).status, 303);
   assert.equal((await post(memberPost, { intent: 'close' }, { cookie: secondCookie })).status, 403);
@@ -168,6 +180,14 @@ test('invited accounts can discuss published chapters and posts within their own
   assert.equal((await post('/account', { handle: 'reader-one', key })).status, 401);
   assert.equal((await post(path, comment, { cookie })).status, 401);
   const freshCookie = await login('reader-one', newKey);
+  const publishedEditor = await (await fetch(url + novelEditor + '?chapter=sample', { headers: { cookie: freshCookie } })).text();
+  const publishedRevision = publishedEditor.match(/name="revision" value="([^"]+)"/)[1];
+  assert.equal((await post(novelEditor, {
+    ...chapter, intent: 'unpublish', revision: publishedRevision
+  }, { cookie: freshCookie })).status, 303);
+  const retainedPost = await fetch(url + memberPost);
+  assert.equal(retainedPost.status, 200);
+  assert.doesNotMatch(await retainedPost.text(), /Related novel/);
   assert.equal((await post('/account/profile/withdraw', { id: memberPostId }, { cookie: freshCookie })).status, 303);
   assert.equal((await fetch(url + memberPost)).status, 404);
 });

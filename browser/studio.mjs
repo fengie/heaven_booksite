@@ -552,7 +552,11 @@ test('the owner can upload, preview, publish and withdraw a chapter from a real 
   await page.goto('/chapters');
   assert.equal(await page.getByRole('link', { name: /Continue reading/ }).count(), 0);
   await page.goto('/studio/profile');
+  const relatedNovel = page.getByLabel('Related novel (optional)');
+  await relatedNovel.waitFor();
   await page.setViewportSize({ width: 320, height: 840 });
+  await relatedNovel.selectOption('/novels/another-novel');
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   await page.getByLabel('Caption').fill('A synthetic gallery post');
   await page.getByLabel('Image description').fill('Small red test tile');
   const tile = await sharp({ create: { width: 48, height: 36, channels: 3, background: '#873d33' } }).png().toBuffer();
@@ -569,6 +573,8 @@ test('the owner can upload, preview, publish and withdraw a chapter from a real 
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   await page.getByRole('link', { name: 'A synthetic gallery post' }).click();
   const ownerPost = new URL(page.url()).pathname;
+  assert.equal(await page.getByRole('link', { name: 'Another Revised Novel', exact: true }).getAttribute('href'),
+    '/novels/another-novel');
   await page.getByRole('img', { name: 'Small red test tile' }).evaluate(image => image.decode());
   assert.equal(await page.getByRole('img').evaluate(image => image.naturalWidth), 48);
   await page.setViewportSize({ width: 1200, height: 900 });
