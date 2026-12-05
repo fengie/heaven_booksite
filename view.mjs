@@ -155,8 +155,9 @@ ${invited ? `<p>Give <strong>${safe(invited.handle)}</strong> this access key pr
 
 function discussionView(discussion) {
   if (!discussion) return '';
-  const { target, targetOwner, member, rows, next } = discussion;
+  const { target, targetOwner, member, rows, next, closed } = discussion;
   const action = safe(target) + '#discussion';
+  const canModerate = member && ['owner', targetOwner].includes(member.handle);
   const list = rows.length ? `<ol>${rows.map(comment => `<li><p><a href="${memberUrl(comment.member.handle)}">${safe(comment.member.name)}</a>
 <time datetime="${safe(comment.created)}">${safe(comment.created.slice(0, 10))}</time></p>
 <p class="post-caption">${safe(comment.body)}</p>
@@ -165,7 +166,9 @@ ${member && ['owner', targetOwner, comment.member.handle].includes(member.handle
 <button name="intent" value="remove" class="button quiet">Remove comment</button></form>` : ''}</li>`).join('')}</ol>` :
     '<p>No comments yet.</p>';
   return `<section class="discussion" id="discussion"><h2>Comments</h2>
-${member ? `<form method="post" action="${action}"><label>Comment<textarea name="body" required maxlength="1500" rows="3"></textarea></label>
+${canModerate ? `<form method="post" action="${action}"><button name="intent" value="${closed ? 'reopen' : 'close'}" class="button quiet">
+${closed ? 'Reopen comments' : 'Close comments'}</button></form>` : ''}
+${closed ? '<p>Comments are closed.</p>' : member ? `<form method="post" action="${action}"><label>Comment<textarea name="body" required maxlength="1500" rows="3"></textarea></label>
 <button name="intent" value="comment" class="button">Post comment</button></form>` : '<p><a href="/account">Sign in to comment</a></p>'}
 ${list}${next ? `<a href="${safe(target)}?beforeComment=${next}#discussion">Older comments</a>` : ''}</section>`;
 }

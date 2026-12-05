@@ -46,6 +46,16 @@ export function createCommunity(directory, ownerToken, secure) {
   const publicMember = account => account ? { handle: account.handle, name: account.name } : null;
   const cookie = (value, age) => `${cookieName}=${value}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${age}${secure ? '; Secure' : ''}`;
   const thread = target => join(root, 'comments', sha(target));
+  const writes = new Map();
+  const isClosed = async dir => (await read(join(dir, 'settings.json')))?.closed === true;
+  function writeThread(target, action) {
+    const previous = writes.get(target) ?? Promise.resolve();
+    const operation = previous.catch(() => {}).then(() => action(thread(target)));
+    writes.set(target, operation);
+    return operation.finally(() => {
+      if (writes.get(target) === operation) writes.delete(target);
+    });
+  }
 
   return {
     enabled: Boolean(key),
@@ -93,12 +103,21 @@ export function createCommunity(directory, ownerToken, secure) {
       const ids = names.filter(name => name.endsWith('.json')).map(name => name.slice(0, -5))
         .filter(id => commentId.test(id) && (!commentId.test(before) || id < before)).sort().reverse().slice(0, 31);
       const rows = await Promise.all(ids.slice(0, 30).map(id => read(join(dir, id + '.json'))));
-      return { rows: rows.filter(Boolean), next: ids.length > 30 ? ids[29] : null };
+      return { rows: rows.filter(Boolean), next: ids.length > 30 ? ids[29] : null, closed: await isClosed(dir) };
     },
-    async comment(target, member, body) {
-      const now = new Date();
-      const id = String(now.getTime()).padStart(13, '0') + '-' + randomBytes(8).toString('hex');
-      return persist(thread(target), id, { id, member, body, created: now.toISOString() });
+    comment(target, member, body) {
+      return writeThread(target, async dir => {
+        if (await isClosed(dir)) return false;
+        const now = new Date();
+        const id = String(now.getTime()).padStart(13, '0') + '-' + randomBytes(8).toString('hex');
+        if (!await persist(dir, id, { id, member, body, created: now.toISOString() }))
+          throw new Error('The comment address was already in use.');
+        return true;
+      });
+    },
+    setDiscussionClosed(target, member, targetOwner, closed) {
+      if (member.handle !== owner.handle && member.handle !== targetOwner) return false;
+      return writeThread(target, dir => persist(dir, 'settings', { closed }, true));
     },
     async remove(target, member, id, targetOwner = owner.handle) {
       if (!commentId.test(id)) return false;

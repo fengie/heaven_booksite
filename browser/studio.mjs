@@ -581,6 +581,12 @@ test('the owner can upload, preview, publish and withdraw a chapter from a real 
   await member.getByLabel('Comment', { exact: true }).fill('A browser comment from an invited reader.');
   await member.getByRole('button', { name: 'Post comment' }).click();
   await member.getByText('A browser comment from an invited reader.', { exact: true }).waitFor();
+  await member.getByRole('button', { name: 'Close comments' }).click();
+  await member.getByText('Comments are closed.', { exact: true }).waitFor();
+  assert.equal(await member.getByRole('button', { name: 'Post comment' }).count(), 0);
+  assert.equal(await member.getByText('A browser comment from an invited reader.', { exact: true }).count(), 1);
+  await member.getByRole('button', { name: 'Reopen comments' }).click();
+  await member.getByRole('button', { name: 'Post comment' }).waitFor();
   assert.ok(await member.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   await member.setViewportSize({ width: 1200, height: 900 });
   assert.ok(await member.evaluate(() => document.documentElement.scrollWidth <= innerWidth));

@@ -184,7 +184,11 @@ export function createBooksite({ directory, origin, ownerToken, allowLoopbackPre
         if (intent === 'comment') {
           const body = form.getAll('body').length === 1 ? form.get('body').trim() : '';
           if (!body || body.length > 1500) return failure(400, 'Check your comment', 'Use up to 1,500 characters.');
-          await community.comment(route, signedIn, body);
+          if (!await community.comment(route, signedIn, body))
+            return failure(409, 'Comments are closed', 'The existing discussion is still available on its page.');
+        } else if (intent === 'close' || intent === 'reopen') {
+          if (!await community.setDiscussionClosed(route, signedIn, targetOwner, intent === 'close'))
+            return failure(403, 'Request refused', 'Only the creator or site owner can change this discussion.');
         } else if (intent === 'remove') {
           if (form.getAll('id').length !== 1 || !await community.remove(route, signedIn, form.get('id'), targetOwner))
             return failure(404, 'Comment not found', 'Choose a comment you can remove.');

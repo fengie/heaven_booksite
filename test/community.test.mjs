@@ -91,12 +91,21 @@ test('invited accounts can discuss published chapters and posts within their own
   const memberPostId = memberPost.split('/').at(-1);
   assert.equal((await post('/account/profile/withdraw', { id: memberPostId }, { cookie: secondCookie })).status, 404);
   assert.equal((await post(memberPost, comment, { cookie: secondCookie })).status, 303);
+  assert.equal((await post(memberPost, { intent: 'close' }, { cookie: secondCookie })).status, 403);
+  assert.equal((await post(memberPost, { intent: 'close' }, { cookie })).status, 303);
+  assert.equal((await post(memberPost, { intent: 'comment', body: 'A refused reply.' }, { cookie: secondCookie })).status, 409);
   const moderated = await (await fetch(url + memberPost, { headers: { cookie } })).text();
+  assert.match(moderated, /Comments are closed/);
+  assert.match(moderated, /A &lt;synthetic&gt; comment/);
+  assert.doesNotMatch(moderated, /A refused reply|Post comment/);
   const memberComment = moderated.match(/name="id" value="([^"]+)"/)[1];
   assert.equal((await post(memberPost, { intent: 'remove', id: memberComment }, { cookie })).status, 303);
 
   await stop();
   await start();
+  assert.match(await (await fetch(url + memberPost)).text(), /Comments are closed/);
+  assert.equal((await post(memberPost, { intent: 'reopen' }, { cookie })).status, 303);
+  assert.equal((await post(memberPost, comment, { cookie: secondCookie })).status, 303);
   const page = await (await fetch(url + path, { headers: { cookie } })).text();
   assert.match(page, /A &lt;synthetic&gt; comment/);
   assert.match(page, /href="\/people\/reader-one">Reader &lt;one&gt;/);
