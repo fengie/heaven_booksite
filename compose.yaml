@@ -2,6 +2,7 @@ services:
   booksite:
     image: "${BOOKSITE_IMAGE:?Set the locally imported Booksite image tag}"
     pull_policy: never
+    restart: unless-stopped
     init: true
     read_only: true
     security_opt:

@@ -130,6 +130,25 @@ On Railway, attach a private volume at `/data`, set `RAILWAY_RUN_UID=0` for volu
 
 The repository contains no manuscript data. The edition and chapter release schedule belong to the author. Illustration frames are reserved for the author’s art.
 
+### Self-hosting on an existing Linux machine
+
+Booksite can run on an owned Linux machine with Docker Compose and a private volume. The same setup works with Docker Engine in a running WSL2 distribution. The [local Caddy configuration](deploy/Caddyfile.local) serves the reader and studio at `https://localhost:14443`. Caddy and Booksite listen on loopback, and Caddy stores its local certificate authority in its own volume. Booksite needs no hosted application service. Docker restarts the application when the engine starts unless the application was deliberately stopped. On WSL2, verify that the distribution and Docker start after a Windows reboot if you need unattended availability. See [WSL networking](https://learn.microsoft.com/en-us/windows/wsl/networking) and [Caddy automatic HTTPS](https://caddyserver.com/docs/automatic-https).
+
+Start the local TLS proxy from the repository checkout. The host-network option lets the Linux container reach the loopback Booksite backend. Keep the two named volumes for the proxy between replacements.
+
+```sh
+docker run -d --name heaven-booksite-local-tls --restart unless-stopped --network host \
+  --cap-drop ALL --security-opt no-new-privileges --read-only \
+  --mount type=bind,src="$PWD/deploy/Caddyfile.local",dst=/etc/caddy/Caddyfile,readonly \
+  --mount type=volume,src=heaven-booksite-local-tls-data,dst=/data \
+  --mount type=volume,src=heaven-booksite-local-tls-config,dst=/config \
+  caddy@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
+```
+
+Set `BOOKSITE_PORT=14173` and `BOOKSITE_ORIGIN=https://localhost:14443` before the signed rollout above. Read the studio token from the host’s private secret store. For the rollout and subsequent command-line checks, copy Caddy’s public root certificate from `/data/caddy/pki/authorities/local/root.crt` in the proxy container and set `NODE_EXTRA_CA_CERTS` to that file. Trust only the root from this installation when setting up a local browser. Keep the TLS data volume private because it contains the signing key.
+
+For public readers, use a public hostname that resolves to your own host and a TLS proxy serving a publicly trusted certificate for that hostname. Point the proxy at Booksite’s loopback port, set the matching `BOOKSITE_ORIGIN`, and verify the new origin from outside your network. Router and firewall rules should forward only the proxy’s ports. Check inbound reachability with your network operator if you are behind carrier-grade NAT. Keep the studio credential and manuscript volume on your machine.
+
 ## Toolbox inheritance
 
 The child declares its exact Toolbox subscription in `.heaven/toolbox-subscriptions.json`. The inherited `release.autoupdate` capability generates the web application contract in `.heaven/app-update-policy.json`. Use the pinned parent App Platform to validate and plan `booksite.app.json`. The public child owns its read-only workflow. It tests the application, builds the exact checkout, and verifies the running image and revision. Toolbox registration and provider rollout require their own evidence. Public feedback may describe the publishing workflow and verification method without disclosing manuscript content or private references.
