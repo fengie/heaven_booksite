@@ -2,3 +2,4 @@
 /Newsreader-OFL.txt -text whitespace=-blank-at-eol
 /scripts/smoke-image.sh text eol=lf
 /scripts/build-verified-image.sh text eol=lf
+/scripts/rollout-compose.sh text eol=lf
