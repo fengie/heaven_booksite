@@ -26,6 +26,8 @@ Open **Profile studio** to update the public bio or publish a caption or image. 
 
 Booksite processes up to two new profile posts at once across the owner and member studios. If both slots are busy, readers can keep browsing and another publication can be submitted once a slot opens.
 
+Use **Related novel** when publishing or editing a profile post to link to one of your published novels. The post stays available if all chapters of that novel are unpublished, and the link is hidden until a chapter is public again.
+
 Use **Invite a reader** in the studio to create an account. Send the displayed handle and access key privately. Signed-in members can edit their own profiles and posts and comment on published posts and chapters. Members may remove their own comments, post authors may moderate their post discussions, and the owner may moderate any discussion. If someone loses a key, confirm their identity before using the studio’s key reset. Reset ends the previous sessions and replaces the lost key.
 
 Members can also choose **Manage novels** from their account to create a novel and publish chapters under their own name. Their public profile lists published novels. Creators and the site owner can close or reopen comments on individual published chapters and posts. Existing comments stay readable while a discussion is closed.

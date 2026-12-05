@@ -140,11 +140,13 @@ ${novels.length ? `<h2>Novels</h2><ul>${novels.map(({ novel }) =>
 ${posts.next ? `<a href="${base}?${photosOnly ? 'view=photos&amp;' : ''}before=${posts.next}">${photosOnly ? 'Older photos' : 'Older posts'}</a>` : ''}</section>`, links);
 }
 
-export function profilePost(post, links, person) {
+export function profilePost(post, links, person, related) {
   const base = person ? memberUrl(person.handle) : '/profile';
   return layout((post.body || post.alt).slice(0, 100), `<article class="catalog profile"><p><a href="${base}">← ${safe(person?.name ?? author)}’s profile</a></p>
 <h1>Post</h1><p>${postDate(post)}</p>${postImage(post, base)}
-${post.body ? `<p class="post-caption">${safe(post.body)}</p>` : ''}${discussionView(links.discussion)}</article>`, links);
+${post.body ? `<p class="post-caption">${safe(post.body)}</p>` : ''}
+${related ? `<p>Related novel <a href="${safe(related.path)}">${safe(related.title)}</a></p>` : ''}
+${discussionView(links.discussion)}</article>`, links);
 }
 
 const memberUrl = handle => handle === 'owner' ? '/profile' : '/people/' + handle;
@@ -202,7 +204,12 @@ ${closed ? '<p>Comments are closed.</p>' : member ? `<form method="post" action=
 ${list}${next ? `<a href="${safe(target)}?beforeComment=${next}#discussion">Older comments</a>` : ''}</section>`;
 }
 
-export function profileStudio(bio, posts, links, message, person) {
+const postWorkSelect = (works, selected) => works.length
+  ? `<label>Related novel (optional)<select name="novelPath"><option value="">No related novel</option>
+${works.map(work => `<option value="${safe(work.path)}"${work.path === selected ? ' selected' : ''}>${safe(work.title)}</option>`).join('')}</select></label>`
+  : '';
+
+export function profileStudio(bio, posts, links, message, person, works = []) {
   const base = person ? memberUrl(person.handle) : '/profile';
   const editor = person ? '/account/profile' : '/studio/profile';
   return layout('Profile studio', `<section class="studio profile"><a href="${person ? '/account' : '/studio'}">← ${person ? 'Account' : 'Author studio'}</a><h1>Profile studio</h1>
@@ -215,6 +222,7 @@ ${message ? `<p role="status">${safe(message)}</p>` : ''}
 <label>Photo or artwork<input type="file" name="image" accept="image/jpeg,image/png,image/webp"></label>
 <label>Image description<input name="alt" maxlength="300"></label>
 <p>Add an image description if you upload a photo or illustration.</p>
+${postWorkSelect(works)}
 <button class="button primary" type="submit">Publish post</button></form>
 ${posts.items.length ? `<h2>Published posts</h2><ol>${posts.items.map(post =>
     `<li><a href="${postUrl(post, base)}">${safe((post.body || post.alt).slice(0, 100))}</a>
@@ -224,7 +232,7 @@ ${posts.items.length ? `<h2>Published posts</h2><ol>${posts.items.map(post =>
 ${posts.next ? `<a href="${editor}?before=${posts.next}">Older posts</a>` : ''}</section>`, links, true);
 }
 
-export function editProfilePost(post, links, person, submitted) {
+export function editProfilePost(post, links, person, works = [], submitted) {
   const editor = person ? '/account/profile' : '/studio/profile';
   const path = editor + '/posts/' + post.id;
   const fields = submitted ?? post;
@@ -235,6 +243,7 @@ ${submitted ? '<p>This post has a newer saved version. Copy your changes before 
 <input type="hidden" name="revision" value="${safe(post.revision ?? '')}">
 <label>Caption<textarea name="body" rows="5" maxlength="2000"${submitted ? ' readonly' : ''}>${safe(fields.body)}</textarea></label>
 ${post.media ? `<label>Image description<input name="alt" maxlength="300" value="${safe(fields.alt)}" ${submitted ? 'readonly' : 'required'}></label>` : '<input type="hidden" name="alt" value="">'}
+${submitted ? '' : postWorkSelect(works, fields.novelPath)}
 ${submitted ? `<a href="${path}">Open latest saved post</a>` : '<button class="button primary" type="submit">Save post</button>'}
 </form></section>`, links, true);
 }

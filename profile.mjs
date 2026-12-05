@@ -124,17 +124,18 @@ export function createProfile(directory, handle) {
       }
       return { items: items.slice(0, pageSize), next: items.length > pageSize ? items[pageSize - 1].id : null };
     },
-    async publish(body, alt, media) {
+    async publish(body, alt, media, novelPath) {
       const now = new Date();
       const id = String(now.getTime()).padStart(13, '0') + '-' + randomBytes(8).toString('hex');
-      await save(posts, id + '.json', { id, body, alt, media, created: now.toISOString(), published: true });
+      await save(posts, id + '.json', { id, body, alt, media, novelPath, created: now.toISOString(), published: true });
       return id;
     },
-    edit(id, { body, alt, revision }) {
+    edit(id, { body, alt, revision, novelPath }) {
       return mutatePost(id, post => {
         if ((post.revision ?? '') !== revision) return 'conflict';
         if (post.media ? !alt : !body) return 'invalid';
-        return { ...post, body, alt: post.media ? alt : '', revision: randomUUID() };
+        return { ...post, body, alt: post.media ? alt : '', revision: randomUUID(),
+          novelPath: novelPath === undefined ? post.novelPath : novelPath || undefined };
       });
     },
     async withdraw(id) {
