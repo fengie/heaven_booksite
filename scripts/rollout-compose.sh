@@ -2,9 +2,15 @@
 set -euo pipefail
 
 usage() {
-  printf 'Usage: bash scripts/rollout-compose.sh CANDIDATE_ARCHIVE CANDIDATE_SHA PREVIOUS_ARCHIVE PREVIOUS_SHA\n       bash scripts/rollout-compose.sh --initial CANDIDATE_ARCHIVE CANDIDATE_SHA\n' >&2
+  printf 'Usage: bash scripts/rollout-compose.sh [--verify-https] CANDIDATE_ARCHIVE CANDIDATE_SHA PREVIOUS_ARCHIVE PREVIOUS_SHA\n       bash scripts/rollout-compose.sh [--verify-https] --initial CANDIDATE_ARCHIVE CANDIDATE_SHA\n' >&2
   exit 2
 }
+
+verify_https=false
+if [[ "${1:-}" == --verify-https ]]; then
+  verify_https=true
+  shift
+fi
 
 initial=false
 if [[ "${1:-}" == --initial ]]; then
@@ -81,12 +87,20 @@ verify_backend() {
     node "$root/scripts/check-deployed-revision.mjs" "$backend" "$revision" --check-backend
 }
 
-replace_backend() {
+verify_release() {
+  local image=$1 revision=$2
+  verify_backend "$image" "$revision" || return 1
+  if "$verify_https"; then
+    BOOKSITE_OWNER_TOKEN= node "$root/scripts/check-deployed-revision.mjs" "$BOOKSITE_ORIGIN" "$revision" || return 1
+  fi
+}
+
+replace_release() {
   local image=$1 revision=$2
   compose "$image" up -d booksite &&
     curl --fail --silent --show-error --retry 10 --retry-delay 1 --retry-max-time 15 \
       --retry-all-errors --max-time 2 "$backend/healthz" >/dev/null &&
-    verify_backend "$image" "$revision"
+    verify_release "$image" "$revision"
 }
 
 if "$initial"; then
@@ -100,7 +114,7 @@ if "$initial"; then
     exit 1
   fi
   check_volume_owner "$candidate" || exit 1
-  if replace_backend "$candidate" "$candidate_sha"; then
+  if replace_release "$candidate" "$candidate_sha"; then
     printf 'Verified initial Booksite release %s on the private chapter volume.\n' "$candidate_sha"
     exit 0
   fi
@@ -110,14 +124,14 @@ fi
 
 previous_sha=$4
 previous=$(node "$root/scripts/import-verified-image.mjs" "$3" "$previous_sha")
-if ! verify_backend "$previous" "$previous_sha"; then
-  printf 'The running Booksite does not match the verified previous release and chapter volume. No replacement was attempted.\n' >&2
+if ! verify_release "$previous" "$previous_sha"; then
+  printf 'The running Booksite failed previous-release verification. No replacement was attempted.\n' >&2
   exit 1
 fi
 check_volume_owner "$previous" || exit 1
 
 restore_previous() {
-  if check_volume_owner "$previous" && replace_backend "$previous" "$previous_sha"; then
+  if check_volume_owner "$previous" && replace_release "$previous" "$previous_sha"; then
     printf 'Restored and verified Booksite release %s.\n' "$previous_sha" >&2
   else
     printf 'Rollback could not be verified. Check release %s and the original volume.\n' "$previous_sha" >&2
@@ -126,7 +140,7 @@ restore_previous() {
 
 trap 'restore_previous; exit 130' INT
 trap 'restore_previous; exit 143' TERM
-if replace_backend "$candidate" "$candidate_sha"; then
+if replace_release "$candidate" "$candidate_sha"; then
   trap - INT TERM
   printf 'Verified Booksite release %s on the existing chapter volume.\n' "$candidate_sha"
 else

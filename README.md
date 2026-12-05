@@ -67,24 +67,24 @@ The import command verifies a private staged copy before loading it, then checks
 For the first Docker Compose deployment, set `BOOKSITE_CHAPTER_VOLUME` to a prepared private Docker volume writable by the image's Node user (UID and GID 1000). Set `BOOKSITE_ORIGIN` to the public HTTPS origin and inject `BOOKSITE_OWNER_TOKEN` from the host's secret store. Point the host's HTTPS reverse proxy at `127.0.0.1:4173`, or set `BOOKSITE_PORT` to the chosen loopback port and update the proxy.
 
 ```bash
-bash scripts/rollout-compose.sh --initial booksite-image.tar.gz "$BOOKSITE_SHA"
+bash scripts/rollout-compose.sh --verify-https --initial booksite-image.tar.gz "$BOOKSITE_SHA"
 ```
 
-The initial deployment verifies and imports the signed archive, refuses a project that already has a Booksite container, and verifies the running image, chapter volume, health, exact revision, and studio challenge on loopback. If backend verification fails, inspect the project and preserve the chapter volume. Reuse the same project and external volume for subsequent rollouts. The standalone backend check is also available on the host.
+The initial deployment verifies and imports the signed archive, refuses a project that already has a Booksite container, and verifies the running image, chapter volume, health, exact revision, and studio challenge on loopback. With `--verify-https`, the rollout also checks health, revision, and anonymous studio refusal through the configured public HTTPS origin. If verification fails, inspect the project and preserve the chapter volume. Reuse the same project and external volume for subsequent rollouts. The standalone backend check is also available on the host.
 
 ```bash
 node scripts/check-deployed-revision.mjs "http://127.0.0.1:${BOOKSITE_PORT:-4173}" "$BOOKSITE_SHA" --check-backend
 ```
 
-The backend check uses no credentials. Verify the public HTTPS origin separately after startup.
+Both rollout checks use no credentials. Omit `--verify-https` only when preparing or rehearsing the backend. Verify the public HTTPS origin before treating that backend as deployed.
 
 For a version-only rollout of an existing Compose installation, keep both signed archives and run the replacement from the host checkout. Use the same configured origin, secret, loopback port, and chapter volume as the running service. Set `BOOKSITE_COMPOSE_PROJECT` only if that service uses a Compose project name other than `heaven-booksite`.
 
 ```bash
-bash scripts/rollout-compose.sh candidate-image.tar.gz "$BOOKSITE_SHA" previous-image.tar.gz "$PREVIOUS_SHA"
+bash scripts/rollout-compose.sh --verify-https candidate-image.tar.gz "$BOOKSITE_SHA" previous-image.tar.gz "$PREVIOUS_SHA"
 ```
 
-The command verifies both archives and the currently running release before replacing the container. Run it under the same deployment account so all checkouts share locks for the Compose project and private chapter volume. Both rollout modes refuse a volume mounted by another running container. The replacement checks the candidate's image identity, volume, and loopback health and restores the previous verified release if the change fails. Verify the public HTTPS origin after the command succeeds.
+The command verifies both archives and the currently running release before replacing the container. Run it under the same deployment account so all checkouts share locks for the Compose project and private chapter volume. Both rollout modes refuse a volume mounted by another running container. With `--verify-https`, the command checks the public route before switching, after the switch, and after rollback if the new release fails. Verify authenticated draft access and storage recovery separately.
 
 Build the Docker image from the reviewed checkout with `docker build --build-arg "BOOKSITE_SOURCE_SHA=$(git rev-parse HEAD)" -t heaven-booksite .`. The image runs as the unprivileged Node user and carries the built revision in its OCI label and `/version.json`. Set `PORT` to the service port and set `BOOKSITE_ORIGIN` to its exact HTTPS origin. Mount a persistent private directory writable by the app user at `/data`. Provide `BOOKSITE_OWNER_TOKEN` through the host’s secret store. Set `BOOKSITE_AUTHOR_URL` and `BOOKSITE_PATREON_URL` to approved HTTPS links. The Patreon link appears when configured. The `/healthz` endpoint supports the host’s HTTP check.
 
