@@ -2,7 +2,7 @@
 set -euo pipefail
 
 usage() {
-  printf 'Usage: bash scripts/rollout-compose.sh [--verify-https] CANDIDATE_ARCHIVE CANDIDATE_SHA PREVIOUS_ARCHIVE PREVIOUS_SHA\n       bash scripts/rollout-compose.sh [--verify-https] --initial CANDIDATE_ARCHIVE CANDIDATE_SHA\n       bash scripts/rollout-compose.sh --change-origin CURRENT_ARCHIVE CURRENT_SHA PREVIOUS_ORIGIN\n       bash scripts/rollout-compose.sh --verify-current CURRENT_ARCHIVE CURRENT_SHA\n' >&2
+  printf 'Usage: bash scripts/rollout-compose.sh [--verify-https] CANDIDATE_ARCHIVE CANDIDATE_SHA PREVIOUS_ARCHIVE PREVIOUS_SHA\n       bash scripts/rollout-compose.sh [--verify-https] --initial CANDIDATE_ARCHIVE CANDIDATE_SHA\n       bash scripts/rollout-compose.sh --change-origin CURRENT_ARCHIVE CURRENT_SHA PREVIOUS_ORIGIN\n       bash scripts/rollout-compose.sh --verify-current CURRENT_ARCHIVE CURRENT_SHA\n       bash scripts/rollout-compose.sh --backup CURRENT_ARCHIVE CURRENT_SHA PRIVATE_BACKUP.tar.gz\n' >&2
   exit 2
 }
 
@@ -15,6 +15,7 @@ fi
 initial=false
 change_origin=false
 verify_current=false
+backup=false
 if [[ "${1:-}" == --initial ]]; then
   initial=true
   shift
@@ -29,6 +30,11 @@ elif [[ "${1:-}" == --verify-current ]]; then
   verify_https=true
   shift
   [[ $# == 2 ]] || usage
+elif [[ "${1:-}" == --backup ]]; then
+  backup=true
+  verify_https=true
+  shift
+  [[ $# == 3 ]] || usage
 else
   [[ $# == 4 && "$4" =~ ^[a-f0-9]{40}$ && "$2" != "$4" ]] || usage
 fi
@@ -104,7 +110,7 @@ verify_backend() {
     test "$running_image" = "$expected_image" &&
     mount=$(docker inspect --format '{{range .Mounts}}{{if eq .Destination "/data"}}{{.Type}}:{{.Name}}{{end}}{{end}}' "$container") &&
     test "$mount" = "volume:$BOOKSITE_CHAPTER_VOLUME" || return 1
-  if "$change_origin" || "$verify_current"; then
+  if "$change_origin" || "$verify_current" || "$backup"; then
     configured_origin=$(docker inspect --format '{{range .Config.Env}}{{if eq (index (split . "=") 0) "BOOKSITE_ORIGIN"}}{{.}}{{end}}{{end}}' "$container") &&
       test "$configured_origin" = "BOOKSITE_ORIGIN=$BOOKSITE_ORIGIN" || return 1
   fi
@@ -119,13 +125,70 @@ verify_release() {
   fi
 }
 
-replace_release() {
+wait_for_release() {
   local image=$1 revision=$2
-  compose "$image" up -d booksite &&
-    curl --fail --silent --show-error --retry 10 --retry-delay 1 --retry-max-time 15 \
+  curl --fail --silent --show-error --retry 10 --retry-delay 1 --retry-max-time 15 \
       --retry-all-errors --max-time 2 "$backend/healthz" >/dev/null &&
     verify_release "$image" "$revision"
 }
+
+replace_release() {
+  compose "$1" up -d booksite && wait_for_release "$1" "$2"
+}
+
+backup_volume() (
+  local destination=$1 parent mode stage remaining restart_needed=false
+  parent=$(dirname -- "$destination")
+  if [[ "$destination" != /*.tar.gz || ! -d "$parent" || ! -O "$parent" || -L "$parent" ||
+        -e "$destination" || -L "$destination" ]]; then
+    printf 'Use a new absolute .tar.gz path in an owned private backup directory.\n' >&2
+    exit 2
+  fi
+  mode=$(stat -c %a -- "$parent")
+  if (((8#$mode & 077) != 0)); then
+    printf 'Set the backup directory to owner-only permissions.\n' >&2
+    exit 2
+  fi
+  check_volume_owner "$candidate"
+  verify_release "$candidate" "$candidate_sha"
+  umask 077
+  stage=$(mktemp -- "$parent/.booksite-backup.XXXXXXXX")
+  cleanup_backup() {
+    local status=$?
+    rm -f -- "$stage" || status=1
+    if "$restart_needed"; then
+      if ! compose "$candidate" start booksite || ! wait_for_release "$candidate" "$candidate_sha"; then
+        printf 'Booksite restart could not be verified after the backup.\n' >&2
+        status=1
+      fi
+    fi
+    exit "$status"
+  }
+  trap cleanup_backup EXIT
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
+  restart_needed=true
+  compose "$candidate" stop booksite
+  remaining=$(docker ps --no-trunc --quiet --filter "volume=$BOOKSITE_CHAPTER_VOLUME")
+  if [[ -n "$remaining" ]]; then
+    printf 'The chapter volume is still mounted by a running container.\n' >&2
+    exit 1
+  fi
+  docker run --rm --network none --user 1000:1000 --read-only --cap-drop ALL \
+    --security-opt no-new-privileges --mount "type=volume,src=$BOOKSITE_CHAPTER_VOLUME,dst=/data,readonly" \
+    --entrypoint tar "$candidate" -czf - -C /data . > "$stage"
+  tar -tzf "$stage" >/dev/null
+  ln -T -- "$stage" "$destination"
+  compose "$candidate" start booksite
+  wait_for_release "$candidate" "$candidate_sha"
+  restart_needed=false
+  printf 'Saved a private chapter-volume backup and verified Booksite release %s after restart.\n' "$candidate_sha"
+)
+
+if "$backup"; then
+  backup_volume "$3"
+  exit 0
+fi
 
 if "$verify_current"; then
   if check_volume_owner "$candidate" && verify_release "$candidate" "$candidate_sha"; then

@@ -124,7 +124,15 @@ The rehearsal writes a synthetic published chapter and private draft with the ca
 
 The image workflow runs the deployment check against the reloaded Docker image through a loopback HTTPS reverse proxy. A disposable certificate and chapter volume let the check verify the served revision, studio origin enforcement, and owner-only preview before the archive is attested.
 
-Production backups contain unpublished drafts. Stop the serving instance before taking a file-level backup of the whole chapter volume, and store the backup privately with your host's encryption and retention controls. Rehearse restoring your trusted backup to a fresh private volume with directory permissions `0700` and chapter file permissions `0600` for the application user (UID 1000 in the Docker image). Preserve the original volume while validating the restored reader and studio. If only an application rollout fails, roll back the image and retain the current chapter volume.
+Production backups contain unpublished drafts. Use a new archive path in a private directory with mode `0700`. Keep the existing project, origin, volume and studio credential configured.
+
+```sh
+bash scripts/rollout-compose.sh --backup \
+  "$ARCHIVE_DIRECTORY/booksite-image-$INSTALLED_SHA.tar.gz" "$INSTALLED_SHA" \
+  "$PRIVATE_BACKUP_DIRECTORY/chapters-$(date -u +%Y%m%dT%H%M%SZ).tar.gz"
+```
+
+The command verifies the running release, briefly stops Booksite for a consistent copy, and verifies HTTPS after restarting it. It resumes the service if the archive fails and keeps an existing backup at the requested path. Store a copy with your host’s private encryption and retention controls. Rehearse restoring your trusted archive to a fresh private volume with directory permissions `0700` and chapter file permissions `0600` for the application user (UID 1000 in the Docker image). Preserve the original volume while validating the restored reader and studio. If only an application rollout fails, roll back the image and retain the current chapter volume.
 
 On Railway, attach a private volume at `/data`, set `RAILWAY_RUN_UID=0` for volume initialization, and use `/healthz` as the deployment health check. Booksite grants its application user access to the dedicated mount when it starts root-owned, then drops root before serving. A GitHub-triggered Railway build uses its commit SHA for the image revision. Keep `BOOKSITE_ORIGIN` set to the service's exact HTTPS origin and store the owner token as a secret.
 

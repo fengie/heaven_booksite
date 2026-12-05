@@ -12,7 +12,7 @@ const localOrigin = 'https://localhost:14443';
 const candidateOrigin = 'https://rollout.example.test';
 const command = fileURLToPath(new URL('../scripts/rollout-compose.sh', import.meta.url));
 
-function fixture(t, { initial = false, stopped = false, verifyHttps = false, changeOrigin = false, verifyCurrent = false } = {}) {
+function fixture(t, { initial = false, stopped = false, verifyHttps = false, changeOrigin = false, verifyCurrent = false, backup = false } = {}) {
   const directory = mkdtempSync(join(tmpdir(), 'booksite-compose-rollout-'));
   t.after(() => rmSync(directory, { force: true, recursive: true }));
   const operations = join(directory, 'operations');
@@ -21,7 +21,12 @@ function fixture(t, { initial = false, stopped = false, verifyHttps = false, cha
   const configuredOrigin = join(directory, 'origin');
   const appliedOrigins = join(directory, 'applied-origins');
   const lockDir = join(directory, 'heaven-booksite');
+  const backupDirectory = join(directory, 'backups');
+  const backupPath = join(backupDirectory, 'chapters.tar.gz');
+  const restartState = join(directory, 'stopped');
   mkdirSync(lockDir);
+  mkdirSync(backupDirectory, {mode: 0o700});
+  writeFileSync(join(directory, 'synthetic-record'), 'fixture');
   writeFileSync(state, !initial || stopped ? 'heaven-booksite:sha-' + oldSha : '');
   writeFileSync(configuredOrigin, localOrigin);
   writeFileSync(appliedOrigins, '');
@@ -53,21 +58,28 @@ case "$1 $2" in
   "compose -f")
     case "$6" in
       ps)
-          if [[ -s "$FIXTURE_STATE" && ( "$FIXTURE_STOPPED" != true || "$7" == --all ) ]]; then
+          if [[ -s "$FIXTURE_STATE" && ( ( "$FIXTURE_STOPPED" != true && ! -e "$FIXTURE_BACKUP_STOPPED" ) || "$7" == --all ) ]]; then
             printf 'aaaaaaaaaaaa\\n'
           fi;;
       up) printf '%s\\n' "$BOOKSITE_IMAGE" >> "$FIXTURE_OPERATIONS"
           printf '%s' "$BOOKSITE_IMAGE" > "$FIXTURE_STATE"
           printf '%s\\n' "$BOOKSITE_ORIGIN" >> "$FIXTURE_APPLIED_ORIGINS"
           printf '%s' "$BOOKSITE_ORIGIN" > "$FIXTURE_ORIGIN";;
+      stop) printf 'stop\\n' >> "$FIXTURE_OPERATIONS"; touch "$FIXTURE_BACKUP_STOPPED";;
+      start) printf 'start\\n' >> "$FIXTURE_OPERATIONS"; rm "$FIXTURE_BACKUP_STOPPED";;
       *) exit 2;;
     esac;;
   "image inspect") printf '%s\\n' "${"$"}{!#}";;
   "volume inspect") test "$3" = "$BOOKSITE_CHAPTER_VOLUME" && [[ "$FIXTURE_VOLUME_EXISTS" == true ]];;
   "ps --no-trunc")
     test "$5" = "volume=$BOOKSITE_CHAPTER_VOLUME"
-    if [[ -s "$FIXTURE_STATE" && "$FIXTURE_STOPPED" != true ]]; then printf 'aaaaaaaaaaaa\\n'; fi
+    if [[ -s "$FIXTURE_STATE" && "$FIXTURE_STOPPED" != true && ! -e "$FIXTURE_BACKUP_STOPPED" ]]; then printf 'aaaaaaaaaaaa\\n'; fi
     if [[ "$FIXTURE_OTHER_MOUNT" == true ]]; then printf 'bbbbbbbbbbbb\\n'; fi;;
+  "run --rm")
+    test -e "$FIXTURE_BACKUP_STOPPED"
+    printf 'archive\\n' >> "$FIXTURE_OPERATIONS"
+    test "$FIXTURE_BACKUP_FAIL" != true
+    tar -czf - -C "$FIXTURE_DIRECTORY" synthetic-record;;
   "inspect --format")
     case "$3" in
       '{{.Image}}') cat "$FIXTURE_STATE";;
@@ -81,7 +93,8 @@ esac
   return {
     run(overrides = {}, heldLock = null, previousOrigin = localOrigin) {
       const args = ['bash', command, ...(verifyHttps ? ['--verify-https'] : []),
-        ...(verifyCurrent ? ['--verify-current', 'previous.tar.gz', oldSha] :
+        ...(backup ? ['--backup', 'previous.tar.gz', oldSha, backupPath] :
+        verifyCurrent ? ['--verify-current', 'previous.tar.gz', oldSha] :
         changeOrigin ? ['--change-origin', 'previous.tar.gz', oldSha, previousOrigin] : initial ? ['--initial', 'next.tar.gz', newSha] :
         ['next.tar.gz', newSha, 'previous.tar.gz', oldSha])];
       const invocation = heldLock ? ['flock', join(lockDir, heldLock), ...args] : args;
@@ -95,6 +108,7 @@ esac
           BOOKSITE_PORT: '4173', FIXTURE_STATE: state, FIXTURE_OPERATIONS: operations,
           FIXTURE_ORIGIN: configuredOrigin, FIXTURE_APPLIED_ORIGINS: appliedOrigins,
           FIXTURE_BAD_APPLIED_ORIGIN: '', FIXTURE_UNREACHABLE_ORIGIN: '',
+          FIXTURE_DIRECTORY: directory, FIXTURE_BACKUP_STOPPED: restartState, FIXTURE_BACKUP_FAIL: 'false',
           FIXTURE_HTTPS_CHECKS: httpsChecks, FIXTURE_UNHEALTHY_HTTPS_SHA: '',
           FIXTURE_MOUNT: 'volume:fixture-chapters', FIXTURE_UNHEALTHY_IMAGE: '',
           FIXTURE_STOPPED: String(stopped), FIXTURE_VOLUME_EXISTS: 'true', FIXTURE_OTHER_MOUNT: 'false', ...overrides
@@ -103,7 +117,8 @@ esac
     },
     operations: () => readFileSync(operations, 'utf8').trim().split('\n').filter(Boolean),
     appliedOrigins: () => readFileSync(appliedOrigins, 'utf8').trim().split('\n').filter(Boolean),
-    httpsChecks: () => readFileSync(httpsChecks, 'utf8').trim().split('\n').filter(Boolean)
+    httpsChecks: () => readFileSync(httpsChecks, 'utf8').trim().split('\n').filter(Boolean),
+    backupPath
   };
 }
 
@@ -141,6 +156,28 @@ test('an already installed release must prove the configured origin, HTTPS healt
   assert.equal(current.status, 0, current.stderr);
   assert.match(current.stdout, /is current and verified/);
   assert.deepEqual(rollout.operations(), []);
+});
+
+test('a private backup stops the writer, resumes the same release and never overwrites an archive', { skip: process.platform !== 'linux' }, t => {
+  const rollout = fixture(t, { backup: true });
+  const env = { BOOKSITE_ORIGIN: localOrigin };
+  const backedUp = rollout.run(env);
+  assert.equal(backedUp.status, 0, backedUp.stderr);
+  assert.deepEqual(rollout.operations(), ['stop', 'archive', 'start']);
+  assert.deepEqual(rollout.httpsChecks(), [oldSha, oldSha]);
+  const original = readFileSync(rollout.backupPath);
+  assert.ok(original.length > 0);
+  assert.equal(rollout.run(env).status, 2);
+  assert.deepEqual(readFileSync(rollout.backupPath), original);
+  assert.deepEqual(rollout.operations(), ['stop', 'archive', 'start']);
+});
+
+test('a failed archive leaves no target file and resumes the service', { skip: process.platform !== 'linux' }, t => {
+  const rollout = fixture(t, { backup: true });
+  assert.equal(rollout.run({ BOOKSITE_ORIGIN: localOrigin, FIXTURE_BACKUP_FAIL: 'true' }).status, 1);
+  assert.deepEqual(rollout.operations(), ['stop', 'archive', 'start']);
+  assert.deepEqual(rollout.httpsChecks(), [oldSha, oldSha]);
+  assert.throws(() => readFileSync(rollout.backupPath), { code: 'ENOENT' });
 });
 
 test('another rollout for the same Compose project stops before replacing the service', { skip: process.platform !== 'linux' }, t => {
