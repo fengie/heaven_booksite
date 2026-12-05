@@ -64,6 +64,14 @@ node scripts/check-deployed-revision.mjs "http://127.0.0.1:${BOOKSITE_PORT:-4173
 
 The backend check uses no credentials. Verify the public HTTPS origin separately after startup. For rollback, select the previous verified tag in `BOOKSITE_IMAGE`, run the same Compose command, and check the backend against the previous revision.
 
+For a version-only rollout of an existing Compose installation, keep both signed archives and run the replacement from the host checkout. Use the same configured origin, secret, loopback port, and chapter volume as the running service. Set `BOOKSITE_COMPOSE_PROJECT` only if that service uses a Compose project name other than `heaven-booksite`.
+
+```bash
+bash scripts/rollout-compose.sh candidate-image.tar.gz "$BOOKSITE_SHA" previous-image.tar.gz "$PREVIOUS_SHA"
+```
+
+The command verifies both archives and the currently running release before replacing the container. Run it under the same deployment account so all checkouts share the project's rollout lock. It checks the candidate's image identity, existing volume, and loopback health and restores the previous verified release if the change fails. Verify the public HTTPS origin after the command succeeds.
+
 Build the Docker image from the reviewed checkout with `docker build --build-arg "BOOKSITE_SOURCE_SHA=$(git rev-parse HEAD)" -t heaven-booksite .`. The image runs as the unprivileged Node user and carries the built revision in its OCI label and `/version.json`. Set `PORT` to the service port and set `BOOKSITE_ORIGIN` to its exact HTTPS origin. Mount a persistent private directory writable by the app user at `/data`. Provide `BOOKSITE_OWNER_TOKEN` through the host’s secret store. Set `BOOKSITE_AUTHOR_URL` and `BOOKSITE_PATREON_URL` to approved HTTPS links. The Patreon link appears when configured. The `/healthz` endpoint supports the host’s HTTP check.
 
 Mount the persistent directory directly at `/data` and run the image with a read-only root filesystem. The image refuses to start with no chapter mount, a read-only chapter mount, or an in-memory chapter mount. Verify the host's storage retention and backups separately. Keep one serving instance on the chapter mount and stop parallel writers during a deployment or import. Restore the previous application image separately from the manuscript data when rolling back. Check the served revision, a public chapter route, and an owner-only draft flow after deployment.
