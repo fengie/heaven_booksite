@@ -47,6 +47,7 @@ try {
   await once(proxy.listen(0, '127.0.0.1'), 'listening');
   const origin = 'https://127.0.0.1:' + proxy.address().port;
   const ownerToken = randomBytes(24).toString('base64url');
+  const authorization = 'Basic ' + Buffer.from('owner:' + ownerToken).toString('base64');
   const slug = 'https-smoke-draft';
   const publicSlug = 'https-smoke-public';
   if (mode === '--image') {
@@ -72,11 +73,12 @@ try {
   const save = (formOrigin, chapter, intent) => new Promise((resolve, reject) => {
     const body = new URLSearchParams({
       slug: chapter, number: '1', title: 'Synthetic HTTPS chapter', body: 'Synthetic verification.',
+      illustration: 'yes', opening: chapter === slug ? 'register' : 'margin',
       revision: '', intent
     }).toString();
     const request = httpsRequest(origin + '/studio', {
       ca: cert, method: 'POST', headers: {
-        origin: formOrigin, authorization: 'Basic ' + Buffer.from('owner:' + ownerToken).toString('base64'),
+        origin: formOrigin, authorization,
         'content-type': 'application/x-www-form-urlencoded', 'content-length': Buffer.byteLength(body)
       }
     }, response => {
@@ -104,6 +106,37 @@ try {
     origin, repository: 'fengie/heaven_booksite', revision,
     health: 'ok', anonymousStudio: 'denied', publicChapter: 'reachable', privateDraft: 'verified'
   });
+  const readIllustration = (path, owner = false) => new Promise((resolve, reject) => {
+    const request = httpsRequest(origin + path, {
+      ca: cert, ...(owner ? { headers: { authorization } } : {})
+    }, async response => {
+      try {
+        let body = '';
+        response.setEncoding('utf8');
+        for await (const chunk of response) {
+          body += chunk;
+          if (body.length > 16 * 1024) throw new Error('Synthetic illustration response exceeded 16 KiB.');
+        }
+        resolve({ status: response.statusCode, body });
+      } catch (error) {
+        reject(error);
+      }
+    });
+    request.setTimeout(5000, () => request.destroy(new Error('HTTPS illustration request timed out.')));
+    request.on('error', reject);
+    request.end();
+  });
+  const draftPath = `/studio?chapter=${slug}&view=preview`;
+  const [published, privatePreview, anonymousPreview] = await Promise.all([
+    readIllustration('/read/' + publicSlug), readIllustration(draftPath, true), readIllustration(draftPath)
+  ]);
+  assert.equal(published.status, 200);
+  assert.equal(privatePreview.status, 200);
+  assert.equal(anonymousPreview.status, 401);
+  const illustration = opening => `<figure class="chapter-illustration">\n<div class="chapter-art-well" aria-hidden="true"><span class="folio-mark" data-opening="${opening}"`;
+  assert.ok(published.body.includes(illustration('margin')), 'Published chapter is missing its illustration frame.');
+  assert.ok(privatePreview.body.includes(illustration('register')), 'Private preview is missing its illustration frame.');
+  assert.doesNotMatch(anonymousPreview.body, /class="chapter-illustration"|Synthetic verification\./);
   console.log(`Booksite HTTPS deployment check passed for the ${mode === '--image' ? 'reloaded image' : 'source server'}.`);
 } finally {
   for (const server of [proxy, backend]) {
