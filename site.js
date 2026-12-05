@@ -1,7 +1,29 @@
 const fileInput = document.querySelector('[data-import]');
 if (fileInput) {
-  const editor = document.querySelector('textarea[name="body"]');
+  const form = fileInput.form;
+  const editor = form.elements.body;
   const status = document.querySelector('[data-file-status]');
+  const fields = ['slug', 'number', 'title', 'opening', 'illustration', 'body'].map(name => form.elements[name]);
+  const value = field => field.type === 'checkbox' ? field.checked : field.value;
+  const initialValues = fields.map(value);
+  const guard = event => {
+    event.preventDefault();
+    event.returnValue = true;
+  };
+  const syncGuard = () => {
+    if (fields.some((field, index) => value(field) !== initialValues[index])) {
+      window.addEventListener('beforeunload', guard);
+    } else {
+      window.removeEventListener('beforeunload', guard);
+    }
+  };
+  form.addEventListener('input', syncGuard);
+  form.addEventListener('change', syncGuard);
+  form.addEventListener('submit', event => {
+    if (event.submitter?.value !== 'preview') window.removeEventListener('beforeunload', guard);
+  });
+  window.addEventListener('pageshow', syncGuard);
+  syncGuard();
   fileInput.addEventListener('change', async () => {
     const file = fileInput.files[0];
     if (!file) return;
@@ -27,6 +49,7 @@ if (fileInput) {
         return;
       }
       editor.value = text;
+      syncGuard();
       status.textContent = 'File loaded into the editor. Review it before saving or publishing.';
     } catch {
       rejectFile('The file could not be opened.');
@@ -60,7 +83,7 @@ if (openingComparison) {
   for (const choice of choices) {
     choice.addEventListener('click', () => {
       opening.value = choice.dataset.chooseOpening;
-      updateChoice();
+      opening.dispatchEvent(new Event('change', { bubbles: true }));
     });
     choice.hidden = false;
   }
