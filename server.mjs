@@ -7,19 +7,23 @@ import { chapterOpenings } from './chapter-design.mjs';
 import { commentId, createCommunity, memberHandle } from './community.mjs';
 import { createProfile, imageForPost, maxImageBytes, postId } from './profile.mjs';
 import { createLibrary, createNovelCatalog, validSlug } from './store.mjs';
-import { draftPreview, editNovelDetails, editProfilePost, home, index, inviteStudio, layout, novelShelf, novelStudio, ordered, profilePage,
+import { draftPreview, editNovelDetails, editProfilePost, home, index, inviteStudio, layout, installApp, novelShelf, novelStudio, ordered, profilePage,
   profilePost, profileStudio, reader, signInPage, sitemap, studio, studioConflict, title } from './view.mjs';
 
 const maxBodyBytes = 2 * 1024 * 1024;
 const maxConcurrentPostUploads = 2;
 const assets = new Map([
   ['/site.css', [new URL('./site.css', import.meta.url), 'text/css; charset=utf-8']],
+  ['/app.webmanifest', [new URL('./app.webmanifest', import.meta.url), 'application/manifest+json; charset=utf-8']],
+  ['/app-icon-180.png', [new URL('./app-icon-180.png', import.meta.url), 'image/png']],
+  ['/app-icon-192.png', [new URL('./app-icon-192.png', import.meta.url), 'image/png']],
+  ['/app-icon-512.png', [new URL('./app-icon-512.png', import.meta.url), 'image/png']],
   ['/site.js', [new URL('./site.js', import.meta.url), 'text/javascript; charset=utf-8']],
   ['/newsreader-16pt-regular.woff2', [new URL('./newsreader-16pt-regular.woff2', import.meta.url), 'font/woff2']]
 ]);
 const digest = text => createHash('sha256').update(text).digest();
 const fixedHeaders = {
-  'Content-Security-Policy': "default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self'; font-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
+  'Content-Security-Policy': "default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self'; font-src 'self'; manifest-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
   'X-Content-Type-Options': 'nosniff',
   // Native same-site form navigation must send its Origin for the studio check.
   'Referrer-Policy': 'same-origin'
@@ -472,6 +476,7 @@ export function createBooksite({ directory, origin, ownerToken, allowLoopbackPre
           ? (await postWorks(person?.handle ?? 'owner')).find(work => work.path === post.novelPath) : null;
         return await discuss(navigation, scoped => profilePost(post, scoped, person, related), person?.handle);
       }
+      if (route === '/install') return reading ? send(200, installApp(navigation), noStore) : allowRead();
       if (route === '/novels') return reading ? send(200, novelShelf(await publishedNovels(), navigation), noStore) : allowRead();
       const novelRoute = /^\/novels\/([^/]+)(?:\/read\/([^/]+))?$/.exec(route);
       if (novelRoute) {
