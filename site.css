@@ -117,8 +117,9 @@ h2{font-size:2rem;margin:.3em 0}
 }
 .index-search label{display:block;margin-bottom:.3rem;font-weight:600}
 .index-search input{width:min(100%,24rem);padding:.55rem .7rem;border:1px solid var(--line);background:var(--paper);color:var(--ink)}
+.chapter-index-results{min-inline-size:0}
 .index-status{margin:0;color:var(--muted);font-size:.88rem}
-.index-status:not(:empty){margin-block:.5rem 1rem}
+.index-status:not(:empty){padding-block:.5rem;border-block-start:1px solid var(--line)}
 .index-entry{display:grid;gap:.1rem;overflow-wrap:anywhere}
 .index-entry strong{color:var(--ink)}
 .chapter-index .chapter-list a{

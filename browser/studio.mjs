@@ -313,7 +313,12 @@ test('the owner can upload, preview, publish and withdraw a chapter from a real 
     assert.equal(await list.getByRole('link').getAttribute('href'), '/read/second');
     await search.fill('absent');
     assert.equal(await list.getByRole('link').count(), 0);
-    assert.equal(await page.getByRole('status').textContent(), 'No matching chapters.');
+    const status = page.getByRole('status');
+    assert.equal(await status.textContent(), 'No matching chapters.');
+    const emptyResults = await status.boundingBox();
+    assert.equal(emptyResults.x, contents.x);
+    assert.equal(emptyResults.width, contents.width);
+    assert.equal(await search.evaluate(node => document.activeElement === node), true);
     await search.fill('');
     assert.equal(await list.getByRole('link').count(), 2);
   }
