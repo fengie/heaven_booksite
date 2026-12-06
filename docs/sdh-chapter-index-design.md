@@ -33,3 +33,7 @@ An inline search keeps desktop titles wider at the cost of pushing the first cha
 - [NN/g on testing usability alongside visual appeal](https://www.nngroup.com/articles/aesthetic-usability-effect/)
 
 The search outcome sits in the results column, above matching chapters or in the space occupied by the chapter list when there are no matches. Keep the search field and the result column fixed as the number of matches changes. The visible count and empty state use the same live-region text. The desktop and 320-pixel browser checks compare the empty-state geometry to the unfiltered list and verify that focus stays in search.
+
+## Chapter turns at the end of the page
+
+Previous and next occupy fixed left and right positions from 42 rem. With one link available, it keeps its side. A narrow reader gets full-width ruled entries in reading order. Fluid tiles would use every column but move the next link as the book reaches its boundaries. The chapter address still determines the seal, and the displayed title can wrap independently. The browser test switches from 320 pixels to desktop and back with scripting disabled to check the stable position and target height.
