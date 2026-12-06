@@ -28,7 +28,7 @@ internal sealed class DesktopHost : Form
 {
     private readonly Product product;
     private readonly string state;
-    private readonly TextBox address = new() { Width = 340, AccessibleName = "Booksite HTTPS origin" };
+    private readonly TextBox address = new() { Width = 340 };
     private readonly Button connect = new() { Text = "Connect", AutoSize = true };
     private readonly Button back = new() { Text = "Back", AutoSize = true, Enabled = false };
     private readonly Button refresh = new() { Text = "Reload", AutoSize = true, Enabled = false };
@@ -43,6 +43,7 @@ internal sealed class DesktopHost : Form
         this.product = product;
         state = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Heaven", product.Id);
         Text = product.Name;
+        address.AccessibleName = product.Name + " HTTPS origin";
         Width = 1160; Height = 850; MinimumSize = new Size(480, 420);
         AutoScaleMode = AutoScaleMode.Dpi;
         var toolbar = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, Padding = new Padding(6), WrapContents = true };
@@ -122,6 +123,7 @@ internal sealed class BrowserSession(Form owner, string title, OriginPolicy orig
     private readonly List<Form> popups = new();
     private CoreWebView2Environment? environment;
     private bool disposed;
+    private bool externalPromptPending;
 
     public async Task InitializeAsync(WebView2 view, string profile)
     {
@@ -174,12 +176,27 @@ internal sealed class BrowserSession(Form owner, string title, OriginPolicy orig
 
     private void ConfirmExternal(string address)
     {
-        if (disposed || origin.Allows(address) || !OriginPolicy.IsExternalHttps(address)) return;
+        if (disposed || owner.IsDisposed || externalPromptPending ||
+            origin.Allows(address) || !OriginPolicy.IsExternalHttps(address)) return;
         var url = new Uri(address);
-        if (MessageBox.Show(owner, "Open " + url.IdnHost + " in your default browser?", title,
-                MessageBoxButtons.OKCancel) != DialogResult.OK) return;
-        try { Process.Start(new ProcessStartInfo(url.AbsoluteUri) { UseShellExecute = true }); }
-        catch { MessageBox.Show(owner, "Could not open the browser.", title); }
+        externalPromptPending = true;
+        try
+        {
+            // WebView2 callbacks must return before opening a modal dialog.
+            owner.BeginInvoke(new Action(() =>
+            {
+                try
+                {
+                    if (disposed || owner.IsDisposed) return;
+                    if (MessageBox.Show(owner, "Open " + url.IdnHost + " in your default browser?", title,
+                            MessageBoxButtons.OKCancel) != DialogResult.OK) return;
+                    try { Process.Start(new ProcessStartInfo(url.AbsoluteUri) { UseShellExecute = true }); }
+                    catch { MessageBox.Show(owner, "Could not open the browser.", title); }
+                }
+                finally { externalPromptPending = false; }
+            }));
+        }
+        catch (InvalidOperationException) { externalPromptPending = false; }
     }
 
     public void Dispose()
