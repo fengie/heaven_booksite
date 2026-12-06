@@ -31,3 +31,5 @@ An inline search keeps desktop titles wider at the cost of pushing the first cha
 
 - [Eye Magazine on modular editorial layouts](https://www.eyemagazine.com/feature/article/news-cycle)
 - [NN/g on testing usability alongside visual appeal](https://www.nngroup.com/articles/aesthetic-usability-effect/)
+
+The search outcome sits in the results column, above matching chapters or in the space occupied by the chapter list when there are no matches. Keep the search field and the result column fixed as the number of matches changes. The visible count and empty state use the same live-region text. The desktop and 320-pixel browser checks compare the empty-state geometry to the unfiltered list and verify that focus stays in search.

@@ -96,9 +96,12 @@ ${chapters.length ? `<div class="chapter-index-body">
 <span class="edition">Continue reading</span><strong data-resume-title></strong></span></a>
 <div class="index-search" data-index-search hidden>
 <label for="chapter-search">Find a chapter</label><input type="search" id="chapter-search" placeholder="Title or chapter number" autocomplete="off">
-</div><p class="index-status" role="status" data-index-status></p>
+</div>
 </aside>
-<ol class="chapter-list" data-chapter-index>${chapters.map(chapter => chapterCard(chapter, novel)).join('')}</ol></div>` : '<p class="empty">Chapters will appear here as they’re published.</p>'}</section>`, links);
+<div class="chapter-index-results">
+<p class="index-status" role="status" data-index-status></p>
+<ol class="chapter-list" data-chapter-index>${chapters.map(chapter => chapterCard(chapter, novel)).join('')}</ol>
+</div></div>` : '<p class="empty">Chapters will appear here as they’re published.</p>'}</section>`, links);
 }
 
 export function novelShelf(novels, links) {
