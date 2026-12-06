@@ -1,4 +1,4 @@
-# Heaven Booksite Windows client (candidate)
+# Heaven Booksite Windows client
 
 Issue #96: Windows executable first. The web service remains the canonical product; the desktop client does not start a second backend, contain manuscripts or implement a new account system.
 
@@ -11,6 +11,6 @@ Build on an approved Windows runner with .NET SDK 10.0.401 and a working NuGet r
 pwsh -NoProfile -File desktop/Build-Windows.ps1 -OutputDirectory "$env:TEMP\booksite-windows-candidate"
 ```
 
-The output contains the versioned executable, any required published dependencies, and a manifest with source revision and SHA-256 hashes. The packaged executable runs its headless policy tests before the build succeeds. This is a portable candidate, not an installed-client or signed public release receipt. The production installer, integrity-protected updater/rollback integration, real WebView2 interaction/keyboard/DPI tests, H2 connectivity and physical adoption, and release hold reconciliation remain tracked by #96. A GitHub Actions artifact is not a permanent GitHub Release. Do not publish until the release gate authorizes it.
+The output contains the versioned executable, any required published dependencies, and a manifest with source revision and SHA-256 hashes. The packaged executable runs its headless policy tests before the build succeeds. The versioned portable preview is published through the existing Booksite main verification and Windows build jobs to [GitHub Releases](https://github.com/fengie/heaven_booksite/releases). Download the Windows ZIP and SHA256SUMS.txt, verify the archive digest, extract the entire ZIP, and launch HeavenBooksite.exe. Build provenance and payload hashes do not establish Authenticode signing or installation. The production installer, integrity-protected updater/rollback integration, real WebView2 interaction/keyboard/DPI tests, H2 connectivity and physical adoption remain tracked by #96. The publisher never replaces an existing tag or release asset; bump the desktop project version for the next release.
 
 The website and mobile app continue using the same Booksite backend. Preserve existing #93/#95. No recurring workflow or separate data store is needed.

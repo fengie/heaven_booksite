@@ -49,6 +49,8 @@ jobs:
 
   release:
     name: Publish verified Booksite image
+    outputs:
+      windows_version: ${{ steps.windows-version.outputs.version }}
     if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'fengie/heaven_booksite'
     needs: verify
     runs-on: ubuntu-latest
@@ -79,3 +81,32 @@ jobs:
         env:
           ARTIFACT_URL: ${{ steps.publish.outputs.artifact-url }}
         run: printf '[Download the attested Booksite image](%s) built from `%s`.\n' "$ARTIFACT_URL" "$GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Select unpublished Windows version
+        id: windows-version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(python3 -c 'import xml.etree.ElementTree as E; print(E.parse("desktop/HeavenBooksite.Desktop.csproj").findtext("./PropertyGroup/Version"))')
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          releases=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq ".[] | select(.tag_name == \"v$version\") | .draft")
+          if [[ -z "$releases" ]]; then
+            printf 'version=%s\n' "$version" >> "$GITHUB_OUTPUT"
+          elif [[ "$releases" == false ]]; then
+            echo "Windows version v$version already released; preserve its bytes."
+          else
+            echo "Existing draft for v$version requires release reconciliation." >&2
+            exit 1
+          fi
+
+  windows-release:
+    name: Publish Windows release
+    needs: release
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'fengie/heaven_booksite' && needs.release.outputs.windows_version != ''
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    uses: ./.github/workflows/booksite-windows.yml
+    with:
+      release_version: ${{ needs.release.outputs.windows_version }}
