@@ -253,6 +253,7 @@ const installButton = document.querySelector('[data-install-app]');
 if (installButton) {
   let installPrompt;
   window.addEventListener('beforeinstallprompt', event => {
+    event.preventDefault();
     installPrompt = event;
     installButton.hidden = false;
   });

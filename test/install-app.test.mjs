@@ -29,6 +29,12 @@ test('installation metadata, icons and instructions work across configured origi
       const manifest = await response.json();
       assert.equal(manifest.display, 'standalone');
       for (const field of ['id', 'start_url', 'scope']) assert.equal(manifest[field], '/');
+      assert.deepEqual(manifest.shortcuts.map(shortcut => shortcut.url), ['/chapters', '/novels', '/profile']);
+      for (const shortcut of manifest.shortcuts) {
+        const target = new URL(shortcut.url, origin);
+        assert.equal(target.origin, origin);
+        assert.equal((await fetch(target, { redirect: 'manual' })).status, 200);
+      }
       assert.deepEqual(manifest.icons.map(icon => icon.sizes), ['192x192', '512x512']);
       for (const size of [180, 192, 512]) {
         const path = '/app-icon-' + size + '.png';

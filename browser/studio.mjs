@@ -60,6 +60,20 @@ test('the owner can upload, preview, publish and withdraw a chapter from a real 
     } finally {
       await cdp.detach();
     }
+    const install = page.locator('[data-install-app]');
+    await install.waitFor({ state: 'hidden' });
+    const deferred = await page.evaluate(() => {
+      window.booksiteInstallCalls = 0;
+      const event = new Event('beforeinstallprompt', { cancelable: true });
+      event.prompt = async () => { window.booksiteInstallCalls++; };
+      window.dispatchEvent(event);
+      return event.defaultPrevented;
+    });
+    assert.equal(deferred, true);
+    await install.click();
+    await install.waitFor({ state: 'hidden' });
+    assert.equal(await page.evaluate(() => window.booksiteInstallCalls), 1);
+    await page.getByRole('heading', { name: 'iPhone and iPad' }).waitFor();
   }
   await page.setViewportSize({ width: 1200, height: 900 });
 

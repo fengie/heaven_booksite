@@ -180,6 +180,10 @@ Open `/install` on the Booksite address and follow the browser's install control
 
 On Windows, Chrome and Edge offer installation. On Android, use Chrome’s app menu. On iPhone or iPad, use Safari’s Add to Home Screen and Open as Web App. See [MDN's installability guide](https://developer.mozilla.org/en-US/docs/Web/Progressive_web_apps/Guides/Making_PWAs_installable) and [Apple's Safari instructions](https://support.apple.com/guide/iphone/bookmark-a-website-iph42ab2f3a7/ios).
 
+In browsers that support app-icon shortcuts, the installed icon offers direct
+links to chapters, novels and the author profile on the same Booksite server.
+[Web app shortcut support](https://developer.mozilla.org/en-US/docs/Web/Progressive_web_apps/Manifest/Reference/shortcuts)
+
 ### Connect H2 directly to H1 over the private network
 
 Keep the H1 application and database in the existing Compose project. When ready to enable private access, assign a stable H1 LAN address and configure a private hostname that both Windows machines can resolve to it. Run a separate Caddy listener on Windows H1 using [the LAN configuration](deploy/Caddyfile.lan) and set `BOOKSITE_LAN_HOSTNAME` and `BOOKSITE_LAN_ADDRESS` to those values. The listener binds only to that interface. Limit inbound TCP 443 in the Windows firewall to H2 and any other intended clients. The proxy reaches the existing backend at `127.0.0.1:14173`. Keep the WSL localhost listener and proxy available to the inherited updater. Confirm the Windows proxy can reach the backend before continuing.
