@@ -5,32 +5,97 @@ on:
     paths:
       - 'desktop/**'
       - '.github/workflows/booksite-windows.yml'
+      - '.github/workflows/booksite.yml'
+  workflow_call:
+    inputs:
+      release_version:
+        type: string
+        required: true
 permissions:
   contents: read
 concurrency:
-  group: booksite-windows-${{ github.event.pull_request.number }}
+  group: booksite-windows-${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: true
 jobs:
   windows:
     name: Build and self-test Windows EXE candidate
-    if: github.event.pull_request.head.repo.full_name == github.repository
+    if: github.repository == 'fengie/heaven_booksite' && ((github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) || (github.event_name == 'push' && github.ref == 'refs/heads/main' && inputs.release_version != ''))
+    permissions:
+      contents: read
     runs-on: windows-2025
     timeout-minutes: 15
+    outputs:
+      version: ${{ steps.package.outputs.version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-          ref: ${{ github.event.pull_request.head.sha }}
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73
         with:
           dotnet-version: '10.0.401'
+      - name: Test the release package contract
+        shell: pwsh
+        run: |
+          python -m unittest discover -s desktop -p "test_release_package.py"
+          if ($LASTEXITCODE -ne 0) { throw 'Release contract tests failed.' }
       - name: Publish the exact Windows executable and run its packaged self-test
         shell: pwsh
         run: |
           & ./desktop/Build-Windows.ps1 -OutputDirectory (Join-Path $env:RUNNER_TEMP 'booksite-windows-candidate')
+      - name: Prepare checksummed release package
+        id: package
+        shell: pwsh
+        env:
+          EXPECTED_SOURCE: ${{ github.event.pull_request.head.sha || github.sha }}
+          EXPECTED_VERSION: ${{ inputs.release_version }}
+        run: |
+          $version = ([xml](Get-Content desktop/HeavenBooksite.Desktop.csproj -Raw)).Project.PropertyGroup.Version
+          if ($env:EXPECTED_VERSION -and $version -cne $env:EXPECTED_VERSION) { throw 'Release version mismatch.' }
+          python desktop/release_package.py pack --product HeavenBooksite --version $version --source $env:EXPECTED_SOURCE --candidate (Join-Path $env:RUNNER_TEMP 'booksite-windows-candidate') --output (Join-Path $env:RUNNER_TEMP 'booksite-windows-release')
+          if ($LASTEXITCODE -ne 0) { throw 'Package verification failed.' }
+          "version=$version" >> $env:GITHUB_OUTPUT
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: booksite-windows-candidate-${{ github.event.pull_request.head.sha }}
-          path: ${{ runner.temp }}/booksite-windows-candidate/
+          name: booksite-windows-candidate-${{ github.event.pull_request.head.sha || github.sha }}
+          path: ${{ runner.temp }}/booksite-windows-release/
           if-no-files-found: error
+          compression-level: 0
           retention-days: 1
+  publish:
+    name: Publish attested Windows portable preview
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'fengie/heaven_booksite' && inputs.release_version != ''
+    needs: windows
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    concurrency:
+      group: booksite-windows-publication
+      cancel-in-progress: false
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: booksite-windows-candidate-${{ github.sha }}
+          path: ${{ runner.temp }}/booksite-windows-release
+      - name: Verify exact source, version and packaged bytes
+        env:
+          RELEASE_VERSION: ${{ inputs.release_version }}
+          BUILT_VERSION: ${{ needs.windows.outputs.version }}
+        run: |
+          [[ "$RELEASE_VERSION" == "$BUILT_VERSION" ]]
+          python3 desktop/release_package.py verify --product HeavenBooksite --version "$RELEASE_VERSION" --source "$GITHUB_SHA" --output "$RUNNER_TEMP/booksite-windows-release"
+      - name: Attest the verified Windows archive
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6
+        with:
+          subject-path: ${{ runner.temp }}/booksite-windows-release/HeavenBooksite-v${{ inputs.release_version }}-win-x64.zip
+      - name: Publish the permanent release without replacing existing assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_VERSION: ${{ inputs.release_version }}
+        run: bash desktop/publish-windows-release.sh "$RUNNER_TEMP/booksite-windows-release"
