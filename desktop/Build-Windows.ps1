@@ -12,13 +12,22 @@ if ($assembly -cnotmatch '^[A-Za-z][A-Za-z0-9.-]{0,79}$' -or $version -cnotmatch
 $root = Split-Path $PSScriptRoot -Parent
 $source = & git -C $root rev-parse HEAD
 if ($LASTEXITCODE -ne 0 -or $source -cnotmatch '^[a-f0-9]{40}$') { throw 'Source revision unavailable.' }
-$sdk = & dotnet --version
-if ($LASTEXITCODE -ne 0 -or $sdk -ne '10.0.401') { throw 'Expected .NET SDK 10.0.401.' }
 $output = [IO.Path]::GetFullPath($OutputDirectory)
-if (Test-Path -LiteralPath $output) { throw 'Use a new, empty output directory.' }
-New-Item -ItemType Directory -Path $output | Out-Null
-& dotnet publish $project -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -o $output
-if ($LASTEXITCODE -ne 0) { throw 'Windows publish failed.' }
+$projectDir = Split-Path -Parent $project
+$sdkPin = (Get-Content -LiteralPath (Join-Path $projectDir 'global.json') -Raw | ConvertFrom-Json).sdk
+if ($sdkPin.version -cnotmatch '^\d+\.\d+\.\d+$' -or $sdkPin.rollForward -cne 'disable') { throw 'Exact project SDK pin required.' }
+Push-Location -LiteralPath $projectDir
+try {
+    $sdk = & dotnet --version
+    if ($LASTEXITCODE -ne 0 -or $sdk -cne $sdkPin.version) { throw "Expected .NET SDK $($sdkPin.version); selected $sdk." }
+    Write-Host "Selected pinned SDK $sdk."
+    if (Test-Path -LiteralPath $output) { throw 'Use a new, empty output directory.' }
+    New-Item -ItemType Directory -Path $output | Out-Null
+    & dotnet publish $project -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -o $output
+    if ($LASTEXITCODE -ne 0) { throw 'Windows publish failed.' }
+} finally {
+    Pop-Location
+}
 $exe = Join-Path $output ($assembly + '.exe')
 if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) { throw 'Expected EXE missing.' }
 $test = Start-Process -FilePath $exe -ArgumentList '--self-test' -PassThru
