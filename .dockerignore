@@ -11,6 +11,10 @@
 !design-variants.mjs
 !site.css
 !site.js
+!app.webmanifest
+!app-icon-180.png
+!app-icon-192.png
+!app-icon-512.png
 !newsreader-16pt-regular.woff2
 !Newsreader-OFL.txt
 !Dockerfile

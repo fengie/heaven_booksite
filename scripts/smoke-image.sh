@@ -72,6 +72,14 @@ verify_running_image() {
     docker logs "$container" >&2 || true
     return 1
   fi
+  curl --fail --silent --show-error --max-time 5 "$url/app.webmanifest" |
+    python3 -c 'import json, sys
+manifest = json.load(sys.stdin)
+if manifest["start_url"] != "/" or manifest["display"] != "standalone":
+    raise SystemExit("The packaged Booksite install manifest is invalid.")'
+  for icon_size in 180 192 512; do
+    curl --fail --silent --show-error --max-time 5 --output /dev/null "$url/app-icon-$icon_size.png"
+  done
   if [[ ${2-} == compose ]]; then
     node "$(dirname "$0")/check-deployed-revision.mjs" "$url" "$sha" --check-backend
     return

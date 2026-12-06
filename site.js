@@ -248,3 +248,27 @@ if (reader) {
   });
   size.closest('.reading-controls').hidden = false;
 }
+
+const installButton = document.querySelector('[data-install-app]');
+if (installButton) {
+  let installPrompt;
+  window.addEventListener('beforeinstallprompt', event => {
+    event.preventDefault();
+    installPrompt = event;
+    installButton.hidden = false;
+  });
+  installButton.addEventListener('click', async () => {
+    const prompt = installPrompt;
+    installPrompt = undefined;
+    installButton.hidden = true;
+    try {
+      await prompt?.prompt();
+    } catch {
+      // Browser menu instructions remain available.
+    }
+  });
+  window.addEventListener('appinstalled', () => {
+    installPrompt = undefined;
+    installButton.hidden = true;
+  });
+}

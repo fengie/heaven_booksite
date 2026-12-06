@@ -174,6 +174,26 @@ BOOKSITE_ORIGIN=https://books.example.com bash scripts/rollout-compose.sh --chan
 
 The command authenticates the archive and checks both routes before changing the origin. After replacement it verifies the container configuration and the sitemap address advertised in `/robots.txt`. If verification fails, it restores and verifies the previous origin. Keep certificate verification enabled for both routes. From outside your network, run the HTTPS revision check with `--check-canonical` and check account and studio access on the new hostname. Users may need to sign in again because cookies are scoped to the hostname.
 
+## Install Booksite on a phone or computer
+
+Open `/install` on the Booksite address and follow the browser's install controls. The installed app uses the same H1 server and private Docker volume for novels, chapters, accounts, comments, and photo uploads. It needs a connection to H1. Booksite uses a root-relative manifest and app icons, so the same build runs on localhost, a private network address, or a later public domain. An install belongs to its original address. After a hostname switch, install from the new address and sign in again.
+
+On Windows, Chrome and Edge offer installation. On Android, use Chrome’s app menu. On iPhone or iPad, use Safari’s Add to Home Screen and Open as Web App. See [MDN's installability guide](https://developer.mozilla.org/en-US/docs/Web/Progressive_web_apps/Guides/Making_PWAs_installable) and [Apple's Safari instructions](https://support.apple.com/guide/iphone/bookmark-a-website-iph42ab2f3a7/ios).
+
+In browsers that support app-icon shortcuts, the installed icon offers direct
+links to chapters, novels and the author profile on the same Booksite server.
+[Web app shortcut support](https://developer.mozilla.org/en-US/docs/Web/Progressive_web_apps/Manifest/Reference/shortcuts)
+
+### Connect H2 directly to H1 over the private network
+
+Keep the H1 application and database in the existing Compose project. When ready to enable private access, assign a stable H1 LAN address and configure a private hostname that both Windows machines can resolve to it. Run a separate Caddy listener on Windows H1 using [the LAN configuration](deploy/Caddyfile.lan) and set `BOOKSITE_LAN_HOSTNAME` and `BOOKSITE_LAN_ADDRESS` to those values. The listener binds only to that interface. Limit inbound TCP 443 in the Windows firewall to H2 and any other intended clients. The proxy reaches the existing backend at `127.0.0.1:14173`. Keep the WSL localhost listener and proxy available to the inherited updater. Confirm the Windows proxy can reach the backend before continuing.
+
+Install the LAN proxy's verified public root certificate on H1 and authorized clients for the private hostname. On H1, supply both proxy roots to the deployment verifier. Once the LAN HTTPS route serves the running revision, use the origin-change command above with the LAN HTTPS origin to make it Booksite's configured address. The app's form submissions require this exact origin. Open the LAN `/install` page on H2, install it from the browser, and verify reading, studio sign-in, and saving an unpublished test draft there. Origin changes continue using the same H1 chapter volume.
+
+### Attach a public domain later
+
+Keep the LAN route private until you have the domain and its TLS ingress. Configure the chosen domain to reach the H1 reverse proxy, then use the same signed origin-change command to set the public HTTPS address. Verify both the installed revision and `/install` from a separate network before offering the install link. Treat the public HTTPS address as the canonical address after the switch.
+
 ## Toolbox inheritance
 
 The child declares its exact Toolbox subscription in `.heaven/toolbox-subscriptions.json`. The inherited `release.autoupdate` capability generates the web application contract in `.heaven/app-update-policy.json`. Use the pinned parent App Platform to validate and plan `booksite.app.json`. The public child owns its read-only workflow. It tests the application, builds the exact checkout, and verifies the running image and revision. Toolbox registration and provider rollout require their own evidence. Public feedback may describe the publishing workflow and verification method without disclosing manuscript content or private references.

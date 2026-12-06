@@ -46,6 +46,37 @@ test('the owner can upload, preview, publish and withdraw a chapter from a real 
   page.setDefaultTimeout(5000);
   page.setDefaultNavigationTimeout(8000);
 
+  for (const width of [1200, 360]) {
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto('/');
+    await page.getByRole('link', { name: 'Install app' }).click();
+    await page.getByRole('heading', { name: 'Install Heaven Booksite' }).waitFor();
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
+    const cdp = await authorContext.newCDPSession(page);
+    try {
+      const manifest = await cdp.send('Page.getAppManifest');
+      assert.equal(manifest.url, origin + '/app.webmanifest');
+      assert.equal(manifest.errors.length, 0);
+    } finally {
+      await cdp.detach();
+    }
+    const install = page.locator('[data-install-app]');
+    await install.waitFor({ state: 'hidden' });
+    const deferred = await page.evaluate(() => {
+      window.booksiteInstallCalls = 0;
+      const event = new Event('beforeinstallprompt', { cancelable: true });
+      event.prompt = async () => { window.booksiteInstallCalls++; };
+      window.dispatchEvent(event);
+      return event.defaultPrevented;
+    });
+    assert.equal(deferred, true);
+    await install.click();
+    await install.waitFor({ state: 'hidden' });
+    assert.equal(await page.evaluate(() => window.booksiteInstallCalls), 1);
+    await page.getByRole('heading', { name: 'iPhone and iPad' }).waitFor();
+  }
+  await page.setViewportSize({ width: 1200, height: 900 });
+
   const studio = '/studio?chapter=sample';
   const preview = studio + '&view=preview';
   const chapter = '/read/sample';
@@ -290,8 +321,22 @@ test('the owner can upload, preview, publish and withdraw a chapter from a real 
     const list = page.locator('[data-chapter-index]');
     const search = page.getByRole('searchbox', { name: 'Find a chapter' });
     assert.equal(await list.getByRole('link').count(), 2);
+    const tools = await page.getByRole('complementary', { name: 'Chapter tools' }).boundingBox();
+    const contents = await list.boundingBox();
+    assert.equal(tools.x + tools.width < contents.x, width === 1200);
+    assert.equal(tools.y + tools.height <= contents.y, width === 320);
+    await page.reload();
+    assert.deepEqual(await page.getByRole('complementary', { name: 'Chapter tools' }).boundingBox(), tools);
     const entry = list.getByRole('link', { name: 'Chapter 1 Synthetic Chapter', exact: true });
     assert.equal(await entry.locator('.folio-mark').getAttribute('data-opening'), opening);
+    const positions = await entry.locator('.index-entry').evaluate(node => {
+      const [number, title] = [...node.children].map(child => child.getBoundingClientRect());
+      return { gutter: title.x > number.x, stacked: title.top >= number.bottom };
+    });
+    assert.deepEqual(positions, { gutter: width === 1200, stacked: width === 320 });
+    assert.ok((await entry.boundingBox()).height >= 44);
+    await entry.focus();
+    assert.equal(await entry.evaluate(node => getComputedStyle(node).outlineStyle), 'solid');
     await search.fill('０１');
     assert.equal(await list.getByRole('link').count(), 1);
     assert.equal(await list.getByRole('link').getAttribute('href'), chapter);
@@ -299,7 +344,12 @@ test('the owner can upload, preview, publish and withdraw a chapter from a real 
     assert.equal(await list.getByRole('link').getAttribute('href'), '/read/second');
     await search.fill('absent');
     assert.equal(await list.getByRole('link').count(), 0);
-    assert.equal(await page.getByRole('status').textContent(), 'No matching chapters.');
+    const status = page.getByRole('status');
+    assert.equal(await status.textContent(), 'No matching chapters.');
+    const emptyResults = await status.boundingBox();
+    assert.equal(emptyResults.x, contents.x);
+    assert.equal(emptyResults.width, contents.width);
+    assert.equal(await search.evaluate(node => document.activeElement === node), true);
     await search.fill('');
     assert.equal(await list.getByRole('link').count(), 2);
   }
@@ -307,6 +357,9 @@ test('the owner can upload, preview, publish and withdraw a chapter from a real 
   await plainPage.goto('/chapters');
   assert.equal(await plainPage.locator('[data-chapter-index]').getByRole('link').count(), 2);
   assert.equal(await plainPage.getByRole('searchbox').count(), 0);
+  assert.equal(await plainPage.getByRole('complementary', { name: 'Chapter tools' }).count(), 0);
+  const plainContents = plainPage.locator('[data-chapter-index]');
+  assert.equal(await plainContents.evaluate(node => node.offsetWidth), await plainContents.evaluate(node => node.parentElement.clientWidth));
   assert.equal(await plainPage.getByRole('link', {name:/Continue reading/}).count(), 0);
   const chapterEntry = plainPage.locator(`[data-chapter-index] a[href="${chapter}"]`);
   const nextEntry = plainPage.locator('[data-chapter-index] a[href="/read/second"]');
@@ -319,10 +372,33 @@ test('the owner can upload, preview, publish and withdraw a chapter from a real 
   assert.equal(await plainPage.locator('html').evaluate(node => getComputedStyle(node).colorScheme), 'dark');
   assert.equal(await plainPage.getByLabel('Reading theme').isVisible(), false);
   assert.equal(await plainPage.getByLabel('Text size').isVisible(), false);
+  const pageTurns = plainPage.getByRole('navigation', { name: 'Chapter navigation' });
+  const contents = pageTurns.getByRole('link', { name: 'Chapter index' });
+  const pageNext = pageTurns.getByRole('link', { name: 'Next →' });
+  for (const width of [320, 1200]) {
+    await plainPage.setViewportSize({ width, height: 840 });
+    const [bar, index, next] = await Promise.all([
+      pageTurns.boundingBox(), contents.boundingBox(), pageNext.boundingBox()
+    ]);
+    assert.ok(Math.abs(index.x + index.width / 2 - (bar.x + bar.width / 2)) < 1);
+    assert.ok(index.height >= 44 && next.height >= 44 && next.x >= index.x + index.width);
+  }
+  await plainPage.setViewportSize({ width: 320, height: 840 });
+  await contents.focus();
+  await plainPage.keyboard.press('Tab');
+  assert.equal(await pageNext.evaluate(link => link === document.activeElement), true);
   const turns = plainPage.getByRole('navigation', {name:'Continue through the book'});
   const next = turns.getByRole('link', {name:'Next chapter Another published chapter'});
   assert.equal(await next.locator('.folio-mark').getAttribute('data-opening'), nextOpening);
   assert.equal(await sealPattern(next), nextSeal);
+  for (const width of [320, 1200, 320]) {
+    await plainPage.setViewportSize({ width, height: 840 });
+    const list = await turns.locator('.chapter-turn-list').boundingBox();
+    const entry = await next.boundingBox();
+    assert.ok(entry.height >= 44);
+    assert.equal(entry.x + entry.width, list.x + list.width);
+    assert.equal(entry.x > list.x, width === 1200);
+  }
   const openingSeal = plainPage.locator('.chapter-opening');
   assert.equal(await sealPattern(openingSeal), previewSeal);
   const paintedCell = openingSeal.locator('.chapter-seal b').first();
@@ -341,7 +417,20 @@ test('the owner can upload, preview, publish and withdraw a chapter from a real 
   const secondScene = sceneIndex.getByRole('link', { name: 'Scene 2', exact: true });
   const sceneTarget = await secondScene.getAttribute('href');
   assert.equal(await secondScene.locator('.folio-mark').getAttribute('data-opening'), opening);
-  assert.ok((await secondScene.boundingBox()).height >= 44);
+  const sceneLinks = sceneIndex.getByRole('link');
+  assert.deepEqual(await sceneLinks.allTextContents(), ['Scene 1', 'Scene 2']);
+  for (const width of [320, 1100, 320]) {
+    await plainPage.setViewportSize({width,height:840});
+    const [firstRow, secondRow] = await Promise.all(
+      [0, 1].map(index => sceneLinks.nth(index).boundingBox()));
+    assert.ok(firstRow.height >= 44 && secondRow.height >= 44);
+    assert.equal(firstRow.x, secondRow.x);
+    assert.equal(firstRow.width, secondRow.width);
+    assert.ok(firstRow.y < secondRow.y);
+    assert.equal(await secondScene.locator('.folio-mark').evaluate(mark =>
+      getComputedStyle(mark).borderInlineEndWidth), '1px');
+    assert.equal(await secondScene.getAttribute('href'), sceneTarget);
+  }
   await secondScene.press('Enter');
   await plainPage.waitForURL(chapter + sceneTarget);
   assert.equal(await plainPage.locator(':target').textContent(), paragraphs[0]);
