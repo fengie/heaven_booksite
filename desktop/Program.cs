@@ -1,0 +1,208 @@
+using System.Diagnostics;
+using Microsoft.Web.WebView2.Core;
+using Microsoft.Web.WebView2.WinForms;
+
+namespace Heaven.Desktop;
+
+internal sealed record Product(string Name, string Id, string Repository);
+internal static class Program
+{
+    [STAThread]
+    private static int Main(string[] args)
+    {
+        if (args.SequenceEqual(new[] { "--self-test" }))
+        {
+            try { PolicyChecks.RunAsync().GetAwaiter().GetResult(); return 0; }
+            catch { return 1; }
+        }
+        if (args.Length != 0) return 2;
+        ApplicationConfiguration.Initialize();
+        Application.Run(new DesktopHost(new Product("Heaven Booksite", "HeavenBooksite", "fengie/heaven_booksite")));
+        return 0;
+    }
+}
+
+// Shared host shape: product metadata, origin policy, isolated local profile and
+// a verified backend. Product content and account authorization remain server-owned.
+internal sealed class DesktopHost : Form
+{
+    private readonly Product product;
+    private readonly string state;
+    private readonly TextBox address = new() { Width = 340 };
+    private readonly Button connect = new() { Text = "Connect", AutoSize = true };
+    private readonly Button back = new() { Text = "Back", AutoSize = true, Enabled = false };
+    private readonly Button refresh = new() { Text = "Reload", AutoSize = true, Enabled = false };
+    private readonly Label status = new() { AutoSize = true, Text = "Enter the approved HTTPS address." };
+    private readonly Panel content = new() { Dock = DockStyle.Fill };
+    private BrowserSession? session;
+    private WebView2? view;
+    private readonly CancellationTokenSource lifetime = new();
+
+    public DesktopHost(Product product)
+    {
+        this.product = product;
+        state = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Heaven", product.Id);
+        Text = product.Name;
+        address.AccessibleName = product.Name + " HTTPS origin";
+        Width = 1160; Height = 850; MinimumSize = new Size(480, 420);
+        AutoScaleMode = AutoScaleMode.Dpi;
+        var toolbar = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, Padding = new Padding(6), WrapContents = true };
+        toolbar.Controls.AddRange(new Control[] { address, connect, back, refresh, status });
+        Controls.Add(content); Controls.Add(toolbar);
+        connect.Click += async (_, _) => await ConnectAsync();
+        back.Click += (_, _) => { if (view?.CoreWebView2?.CanGoBack == true) view.CoreWebView2.GoBack(); };
+        refresh.Click += (_, _) => view?.CoreWebView2?.Reload();
+        FormClosing += (_, _) => lifetime.Cancel();
+        FormClosed += (_, _) => session?.Dispose();
+        Shown += async (_, _) =>
+        {
+            try
+            {
+                var file = Path.Combine(state, "origin.txt");
+                if (File.Exists(file) && new FileInfo(file).Length <= 2048)
+                {
+                    address.Text = OriginPolicy.Parse(File.ReadAllText(file)).Origin.AbsoluteUri;
+                    await ConnectAsync();
+                }
+            }
+            catch { status.Text = "Enter the approved HTTPS address."; }
+        };
+    }
+
+    private async Task ConnectAsync()
+    {
+        if (!connect.Enabled) return;
+        OriginPolicy origin;
+        try { origin = OriginPolicy.Parse(address.Text.Trim()); }
+        catch (ArgumentException) { status.Text = "Enter an HTTPS origin only."; return; }
+        if (session != null && MessageBox.Show(this, "Reconnect and close current pages? Save any unsaved edits first.",
+                product.Name, MessageBoxButtons.OKCancel) != DialogResult.OK) return;
+        connect.Enabled = false;
+        status.Text = "Verifying HTTPS and backend identity...";
+        BrowserSession? candidate = null;
+        WebView2? candidateView = null;
+        try
+        {
+            var revision = await BackendProbe.ReadAsync(origin, product.Repository, lifetime.Token);
+            if (IsDisposed || lifetime.IsCancellationRequested) return;
+            Directory.CreateDirectory(state);
+            candidate = new BrowserSession(this, product.Name, origin);
+            candidateView = new WebView2 { Dock = DockStyle.Fill, Visible = false };
+            content.Controls.Add(candidateView);
+            await candidate.InitializeAsync(candidateView, Path.Combine(state, "webview", origin.ProfileKey));
+            if (IsDisposed || lifetime.IsCancellationRequested) return;
+            // Persist only the confirmed origin, not credentials or manuscript data.
+            File.WriteAllText(Path.Combine(state, "origin.txt"), origin.Origin.AbsoluteUri);
+            session?.Dispose();
+            view?.Dispose();
+            session = candidate; view = candidateView;
+            candidate = null; candidateView = null;
+            view.Visible = true; view.BringToFront();
+            var current = view.CoreWebView2;
+            current.NavigationCompleted += (_, e) =>
+            {
+                if (!IsDisposed) status.Text = e.IsSuccess ? "Backend " + revision[..12] : "Page could not load. Reload or reconnect.";
+            };
+            current.Navigate(origin.Origin.AbsoluteUri);
+            address.Text = origin.Origin.AbsoluteUri;
+            back.Enabled = refresh.Enabled = true;
+            status.Text = "Backend " + revision[..12];
+        }
+        catch (WebView2RuntimeNotFoundException) { if (!IsDisposed) status.Text = "Install the Microsoft Edge WebView2 Runtime, then reconnect."; }
+        catch { if (!IsDisposed) status.Text = "Connection failed. Check the trusted HTTPS address, certificate and server."; }
+        finally
+        {
+            candidate?.Dispose(); candidateView?.Dispose();
+            if (!IsDisposed) connect.Enabled = true;
+        }
+    }
+}
+
+internal sealed class BrowserSession(Form owner, string title, OriginPolicy origin) : IDisposable
+{
+    private readonly List<Form> popups = new();
+    private CoreWebView2Environment? environment;
+    private bool disposed;
+    private bool externalPromptPending;
+
+    public async Task InitializeAsync(WebView2 view, string profile)
+    {
+        environment = await CoreWebView2Environment.CreateAsync(userDataFolder: profile);
+        await ConfigureAsync(view, false);
+    }
+
+    private async Task ConfigureAsync(WebView2 view, bool popup)
+    {
+        await view.EnsureCoreWebView2Async(environment);
+        var core = view.CoreWebView2;
+        core.Settings.AreHostObjectsAllowed = false;
+        core.Settings.IsWebMessageEnabled = false;
+        core.Settings.AreDevToolsEnabled = false;
+        core.NavigationStarting += (_, e) =>
+        {
+            if (origin.Allows(e.Uri) || (popup && e.Uri == "about:blank")) return;
+            e.Cancel = true;
+            if (e.IsUserInitiated && !e.IsRedirected) ConfirmExternal(e.Uri);
+        };
+        core.FrameNavigationStarting += (_, e) => { if (!origin.Allows(e.Uri) && e.Uri != "about:blank") e.Cancel = true; };
+        core.ServerCertificateErrorDetected += (_, e) => e.Action = CoreWebView2ServerCertificateErrorAction.Cancel;
+        core.PermissionRequested += (_, e) => e.State = CoreWebView2PermissionState.Deny;
+        core.DownloadStarting += (_, e) => { e.Cancel = true; e.Handled = true; };
+        core.BasicAuthenticationRequested += (_, e) => { if (!origin.Allows(e.Uri)) e.Cancel = true; };
+        core.NewWindowRequested += async (_, e) =>
+        {
+            e.Handled = true;
+            if (disposed || !e.IsUserInitiated) return;
+            if (!origin.Allows(e.Uri) && e.Uri != "about:blank") { ConfirmExternal(e.Uri); return; }
+            // A real same-environment child preserves POST bodies for studio previews.
+            using var deferral = e.GetDeferral();
+            Form? child = null;
+            try
+            {
+                if (popups.Count >= 8) return;
+                child = new Form { Text = title + " — Preview", Width = 960, Height = 740, StartPosition = FormStartPosition.CenterParent };
+                var childView = new WebView2 { Dock = DockStyle.Fill };
+                child.Controls.Add(childView);
+                popups.Add(child);
+                child.FormClosed += (_, _) => popups.Remove(child);
+                child.Show(owner);
+                await ConfigureAsync(childView, true);
+                if (disposed || child.IsDisposed) { child.Dispose(); return; }
+                e.NewWindow = childView.CoreWebView2;
+            }
+            catch { child?.Close(); child?.Dispose(); }
+        };
+    }
+
+    private void ConfirmExternal(string address)
+    {
+        if (disposed || owner.IsDisposed || externalPromptPending ||
+            origin.Allows(address) || !OriginPolicy.IsExternalHttps(address)) return;
+        var url = new Uri(address);
+        externalPromptPending = true;
+        try
+        {
+            // WebView2 callbacks must return before opening a modal dialog.
+            owner.BeginInvoke(new Action(() =>
+            {
+                try
+                {
+                    if (disposed || owner.IsDisposed) return;
+                    if (MessageBox.Show(owner, "Open " + url.IdnHost + " in your default browser?", title,
+                            MessageBoxButtons.OKCancel) != DialogResult.OK) return;
+                    try { Process.Start(new ProcessStartInfo(url.AbsoluteUri) { UseShellExecute = true }); }
+                    catch { MessageBox.Show(owner, "Could not open the browser.", title); }
+                }
+                finally { externalPromptPending = false; }
+            }));
+        }
+        catch (InvalidOperationException) { externalPromptPending = false; }
+    }
+
+    public void Dispose()
+    {
+        disposed = true;
+        foreach (var child in popups.ToArray()) child.Close();
+        popups.Clear();
+    }
+}
