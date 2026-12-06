@@ -391,6 +391,14 @@ test('the owner can upload, preview, publish and withdraw a chapter from a real 
   const next = turns.getByRole('link', {name:'Next chapter Another published chapter'});
   assert.equal(await next.locator('.folio-mark').getAttribute('data-opening'), nextOpening);
   assert.equal(await sealPattern(next), nextSeal);
+  for (const width of [320, 1200, 320]) {
+    await plainPage.setViewportSize({ width, height: 840 });
+    const list = await turns.locator('.chapter-turn-list').boundingBox();
+    const entry = await next.boundingBox();
+    assert.ok(entry.height >= 44);
+    assert.equal(entry.x + entry.width, list.x + list.width);
+    assert.equal(entry.x > list.x, width === 1200);
+  }
   const openingSeal = plainPage.locator('.chapter-opening');
   assert.equal(await sealPattern(openingSeal), previewSeal);
   const paintedCell = openingSeal.locator('.chapter-seal b').first();
