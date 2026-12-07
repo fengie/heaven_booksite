@@ -1,23 +1,34 @@
 using System.Diagnostics;
+using System.Reflection;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.WinForms;
 
 namespace Heaven.Desktop;
 
-internal sealed record Product(string Name, string Id, string Repository);
+internal sealed record Product(string Name, string Id, string Repository, string? DefaultOrigin);
 internal static class Program
 {
+    private static string? ReadDefaultOrigin() => typeof(Program).Assembly
+        .GetCustomAttributes<AssemblyMetadataAttribute>()
+        .SingleOrDefault(attribute => attribute.Key == "HeavenBooksiteDefaultOrigin")?.Value;
+
     [STAThread]
     private static int Main(string[] args)
     {
         if (args.SequenceEqual(new[] { "--self-test" }))
         {
-            try { PolicyChecks.RunAsync().GetAwaiter().GetResult(); return 0; }
+            try
+            {
+                // A configured origin must pass the packaged policy self-test.
+                OriginPolicy.SelectStartupOrigin(null, ReadDefaultOrigin());
+                PolicyChecks.RunAsync().GetAwaiter().GetResult();
+                return 0;
+            }
             catch { return 1; }
         }
         if (args.Length != 0) return 2;
         ApplicationConfiguration.Initialize();
-        Application.Run(new DesktopHost(new Product("Heaven Booksite", "HeavenBooksite", "fengie/heaven_booksite")));
+        Application.Run(new DesktopHost(new Product("Heaven Booksite", "HeavenBooksite", "fengie/heaven_booksite", ReadDefaultOrigin())));
         return 0;
     }
 }
@@ -59,17 +70,25 @@ internal sealed class DesktopHost : Form
             try
             {
                 var file = Path.Combine(state, "origin.txt");
-                if (File.Exists(file) && new FileInfo(file).Length <= 2048)
+                string? savedOrigin = null;
+                if (File.Exists(file))
                 {
-                    address.Text = OriginPolicy.Parse(File.ReadAllText(file)).Origin.AbsoluteUri;
-                    await ConnectAsync();
+                    if (new FileInfo(file).Length > 2048) throw new InvalidDataException("Saved origin is too large.");
+                    savedOrigin = File.ReadAllText(file);
+                }
+                var startup = OriginPolicy.SelectStartupOrigin(savedOrigin, product.DefaultOrigin);
+                if (startup is not null)
+                {
+                    address.Text = startup.Origin.AbsoluteUri;
+                    // Do not persist a release default as a manual override.
+                    await ConnectAsync(rememberOrigin: false);
                 }
             }
             catch { status.Text = "Enter the approved HTTPS address."; }
         };
     }
 
-    private async Task ConnectAsync()
+    private async Task ConnectAsync(bool rememberOrigin = true)
     {
         if (!connect.Enabled) return;
         OriginPolicy origin;
@@ -91,8 +110,10 @@ internal sealed class DesktopHost : Form
             content.Controls.Add(candidateView);
             await candidate.InitializeAsync(candidateView, Path.Combine(state, "webview", origin.ProfileKey));
             if (IsDisposed || lifetime.IsCancellationRequested) return;
-            // Persist only the confirmed origin, not credentials or manuscript data.
-            File.WriteAllText(Path.Combine(state, "origin.txt"), origin.Origin.AbsoluteUri);
+            // Persist an explicit confirmed recovery choice, not the automatic
+            // release default, credentials or manuscript data.
+            if (rememberOrigin)
+                File.WriteAllText(Path.Combine(state, "origin.txt"), origin.Origin.AbsoluteUri);
             session?.Dispose();
             view?.Dispose();
             session = candidate; view = candidateView;
