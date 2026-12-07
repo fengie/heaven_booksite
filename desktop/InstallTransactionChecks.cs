@@ -48,6 +48,32 @@ internal static class InstallTransactionChecks
             new ExpectedWindowsPackage(Version.Parse(version), Source, archive.LongLength, Digest(archive)), workspace, default);
     }
 
+    // Use the actual published signed release and installed self-test in the
+    // existing native CI job. Never create the real LocalAppData install root.
+    internal static async Task VerifyRetainedInstallationAsync(string trustedGh, Version version,
+        ReleaseVerificationPin pin)
+    {
+        var root = Path.Combine(Path.GetTempPath(), "booksite-retained-install-" + Guid.NewGuid().ToString("N"));
+        if (File.Exists(root) || Directory.Exists(root)) throw new IOException("Fixture root already exists.");
+        Directory.CreateDirectory(root);
+        var selection = await WindowsUpdatePreparation.InstallIntoAsync(trustedGh, version, pin, root, default);
+        Require(selection.Generation == 1 && selection.Current.Version == version.ToString(3) &&
+            selection.Current.SourceSha == pin.SourceSha && selection.Current.ArchiveSha256 == pin.ArchiveSha256 &&
+            selection.Previous is null, "actual signed installation selection");
+        var exe = await WindowsInstallTransaction.ResolveCurrentAsync(root, default);
+        Require(Path.GetFileName(exe) == "HeavenBooksite.exe" &&
+            Path.GetDirectoryName(Path.GetDirectoryName(exe)) == Path.Combine(root, "versions"),
+            "actual installed executable readback");
+        // Only the verified disposable fixture layout may be removed here.
+        // Leave unexpected contents as failure evidence on the disposable runner.
+        var expected = new[] { "selection.json", "selection.lock", "versions" };
+        Require(Directory.GetFileSystemEntries(root).Select(Path.GetFileName).Order(StringComparer.Ordinal)
+            .SequenceEqual(expected), "actual preparation cleanup");
+        Require(Directory.GetFileSystemEntries(Path.Combine(root, "versions")).SequenceEqual(
+            new[] { Path.GetDirectoryName(exe)! }), "one exact installed version");
+        Directory.Delete(root, recursive: true);
+    }
+
     public static async Task RunAsync()
     {
         // This suite uses actual native filesystem transactions, but only fake
@@ -86,6 +112,13 @@ internal static class InstallTransactionChecks
                 initial.Current.ManifestSha256 == first.ManifestSha256 && initial.Previous is null &&
                 healthCalls == 1 && !Directory.Exists(first.DirectoryPath), "first install");
             var firstExe = await WindowsInstallTransaction.ResolveCurrentAsync(root, default);
+            var start = WindowsInstallTransaction.InstalledStartInfo(firstExe, true);
+            Require(start.FileName == firstExe && start.CreateNoWindow && !start.UseShellExecute &&
+                start.ArgumentList.SequenceEqual(new[] { "--self-test" }) &&
+                !start.Environment.Keys.Any(key => key.StartsWith("GH_", StringComparison.OrdinalIgnoreCase) ||
+                    key.StartsWith("GITHUB_", StringComparison.OrdinalIgnoreCase) ||
+                    key.StartsWith("DOTNET_", StringComparison.OrdinalIgnoreCase)),
+                "installed self-test process has no verifier credentials or injection hooks");
             var firstBytes = File.ReadAllBytes(firstExe);
             var firstPointer = File.ReadAllBytes(pointer);
 
