@@ -26,6 +26,16 @@ internal static class Program
             }
             catch { return 1; }
         }
+        if (args.Length == 6 && args[0] == "--self-test-package")
+        {
+            try
+            {
+                PackageStagingChecks.VerifyCandidateAsync(args[1], args[2], args[3], args[4], args[5])
+                    .GetAwaiter().GetResult();
+                return 0;
+            }
+            catch { return 1; }
+        }
         if (args.Length != 0) return 2;
         ApplicationConfiguration.Initialize();
         Application.Run(new DesktopHost(new Product("Heaven Booksite", "HeavenBooksite", "fengie/heaven_booksite", ReadDefaultOrigin())));
