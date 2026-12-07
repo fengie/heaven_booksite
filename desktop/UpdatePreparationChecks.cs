@@ -171,6 +171,43 @@ internal static class UpdatePreparationChecks
                 Require(!calls.Any(call => call.Contains("evil.test")), "foreign request escaped allowlist");
             }
 
+            // Explicit pinned verification must not follow a moved release or
+            // download even one asset before matching both expected identities.
+            foreach (var pin in new[] {
+                new ReleaseVerificationPin(new string('b',40), observation.ArchiveSha256),
+                new ReleaseVerificationPin(Source, new string('f',64)),
+                new ReleaseVerificationPin("main", observation.ArchiveSha256),
+                new ReleaseVerificationPin(Source, "invalid")
+            })
+            {
+                calls.Clear();
+                using var pinned = new HttpClient(new Fixture(request =>
+                {
+                    Require(!request.RequestUri!.AbsolutePath.Contains("/releases/assets/"),
+                        "mismatched pin must stop before downloading");
+                    return Reply(request, "direct");
+                }));
+                try
+                {
+                    await WindowsUpdatePreparation.VerifyAsync(pinned, Version, root,
+                        (_, _, _) => throw new Exception("mismatched pin reached verifier"), default, pin);
+                    throw new Exception("mismatched pin accepted");
+                }
+                catch (InvalidDataException) { }
+                Require(Directory.GetFileSystemEntries(root).SequenceEqual(new[] { foreign }),
+                    "mismatched pin leaves no workspace");
+            }
+            using (var pinned = new HttpClient(new Fixture(request => Reply(request, "direct"))))
+            {
+                var proof = await WindowsUpdatePreparation.VerifyAsync(pinned, Version, root,
+                    (_, _, _) => Task.FromResult(verified), default,
+                    new ReleaseVerificationPin(Source, observation.ArchiveSha256));
+                Require(proof.SourceSha == Source && proof.ArchiveSha256 == observation.ArchiveSha256,
+                    "exact pinned release verifies");
+                Require(Directory.GetFileSystemEntries(root).SequenceEqual(new[] { foreign }),
+                    "pinned preparation cleanup");
+            }
+
             using var stopped = new CancellationTokenSource();
             stopped.Cancel();
             using var unused = new HttpClient(new Fixture(_ => throw new Exception("cancelled network request")));
