@@ -11,6 +11,7 @@ internal static class PolicyChecks
     public static async Task RunAsync()
     {
         await VerifyReleaseDiscoveryAsync();
+        await PackageStagingChecks.RunAsync();
         const string releaseOrigin = "https://release.example.test";
         const string savedOrigin = "https://recovery.example.test:14443";
         Require(OriginPolicy.SelectStartupOrigin(null, null) is null, "unconfigured first launch");
