@@ -8,6 +8,23 @@ internal static class PolicyChecks
 {
     public static async Task RunAsync()
     {
+        const string releaseOrigin = "https://release.example.test";
+        const string savedOrigin = "https://recovery.example.test:14443";
+        Require(OriginPolicy.SelectStartupOrigin(null, null) is null, "unconfigured first launch");
+        Require(OriginPolicy.SelectStartupOrigin(null, releaseOrigin)?.Origin.AbsoluteUri ==
+            releaseOrigin + "/", "release-configured first launch");
+        Require(OriginPolicy.SelectStartupOrigin(savedOrigin, releaseOrigin)?.Origin.AbsoluteUri ==
+            savedOrigin + "/", "explicit override takes precedence");
+        Require(OriginPolicy.SelectStartupOrigin(savedOrigin, null)?.Origin.AbsoluteUri ==
+            savedOrigin + "/", "existing saved origin remains supported");
+        foreach (var badOrigin in new[] { "", "http://release.example.test", "https://release.example.test/studio",
+            "https://user:secret@release.example.test/", "https://release.example.test/?secret=x" })
+        {
+            try { OriginPolicy.SelectStartupOrigin(badOrigin, releaseOrigin); throw new Exception("accepted invalid saved origin"); }
+            catch (ArgumentException) { }
+            try { OriginPolicy.SelectStartupOrigin(null, badOrigin); throw new Exception("accepted invalid release origin"); }
+            catch (ArgumentException) { }
+        }
         var origin = OriginPolicy.Parse("https://books.example.test:14443");
         Require(origin.Allows("https://books.example.test:14443/studio?view=preview"), "same origin");
         foreach (var denied in new[] {
