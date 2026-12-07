@@ -36,6 +36,20 @@ internal static class Program
             }
             catch { return 1; }
         }
+        if (args.Length == 3 && args[0] == "--verify-release")
+        {
+            // Deliberately explicit and verification-only. The ordinary GUI
+            // never selects or executes a local verifier or installs an update.
+            try
+            {
+                if (!Version.TryParse(args[2], out var version) || version.Build < 0 ||
+                    version.Revision != -1 || version.ToString(3) != args[2]) return 2;
+                WindowsUpdatePreparation.VerifyReleaseAsync(args[1], version, default)
+                    .GetAwaiter().GetResult();
+                return 0;
+            }
+            catch { return 1; }
+        }
         if (args.Length != 0) return 2;
         ApplicationConfiguration.Initialize();
         Application.Run(new DesktopHost(new Product("Heaven Booksite", "HeavenBooksite", "fengie/heaven_booksite", ReadDefaultOrigin())));
