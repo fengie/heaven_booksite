@@ -34,14 +34,36 @@ internal static partial class WindowsReleaseCheck
         if (!condition) throw new InvalidDataException("Release metadata could not be verified.");
     }
 
+    internal static HttpClient CreatePublicClient() => new(new HttpClientHandler {
+        AllowAutoRedirect = false, UseCookies = false, UseDefaultCredentials = false,
+        Credentials = null, DefaultProxyCredentials = null, AutomaticDecompression = DecompressionMethods.None
+    }) { Timeout = Timeout.InfiniteTimeSpan };
+
     public static async Task<WindowsReleaseObservation?> FindAsync(Version installedVersion, CancellationToken token)
     {
-        using var handler = new HttpClientHandler {
-            AllowAutoRedirect = false, UseCookies = false, UseDefaultCredentials = false,
-            Credentials = null, AutomaticDecompression = DecompressionMethods.None
-        };
-        using var client = new HttpClient(handler) { Timeout = Timeout.InfiniteTimeSpan };
+        using var client = CreatePublicClient();
         return await FindAsync(client, installedVersion, token);
+    }
+
+    // Explicit release verification uses the same canonical identity parser as
+    // discovery. This is not automatic version selection or activation.
+    internal static async Task<WindowsReleaseObservation> ObserveVersionAsync(HttpClient client, Version version, CancellationToken token)
+    {
+        Require(version.Build >= 0 && version.Revision == -1 &&
+            version.Major <= 999999999 && version.Minor <= 999999999 && version.Build <= 999999999);
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
+        deadline.CancelAfter(TimeSpan.FromSeconds(20));
+        var ct = deadline.Token;
+        ct.ThrowIfCancellationRequested();
+        var tag = "v" + version.ToString(3);
+        var route = "git/ref/tags/" + tag;
+        var firstSource = await ReadTagSourceAsync(client, route, tag, ct);
+        using var release = await ReadAsync(client, "releases/tags/" + tag, ct);
+        var observation = ReadIdentity(release.RootElement, version);
+        Require(observation.SourceSha == firstSource);
+        await CheckTagAsync(client, route, tag, firstSource, ct);
+        ct.ThrowIfCancellationRequested();
+        return observation;
     }
 
     internal static async Task<WindowsReleaseObservation?> FindAsync(HttpClient client, Version installedVersion, CancellationToken token)
@@ -98,13 +120,20 @@ internal static partial class WindowsReleaseCheck
 
     private static async Task CheckTagAsync(HttpClient client, string route, string tag, string source, CancellationToken token)
     {
+        Require(await ReadTagSourceAsync(client, route, tag, token) == source);
+    }
+
+    private static async Task<string> ReadTagSourceAsync(HttpClient client, string route, string tag, CancellationToken token)
+    {
         using var response = await ReadAsync(client, route, token);
         var row = response.RootElement;
         RequireObject(row);
         Require(String(row, "ref") == "refs/tags/" + tag);
         var target = Property(row, "object");
         RequireObject(target);
-        Require(String(target, "type") == "commit" && String(target, "sha") == source);
+        var source = String(target, "sha");
+        Require(String(target, "type") == "commit" && SourceIdentity().IsMatch(source));
+        return source;
     }
 
     private sealed record Asset(long Id, long Size, string Digest);

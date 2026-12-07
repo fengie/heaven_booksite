@@ -17,4 +17,18 @@ The desktop toolbar checks the public repository's versioned preview inventory o
 
 The native update staging adapter consumes the existing candidate manifest format. It validates the exact expected archive digest and source/version, bounds ZIP inventory and expansion, checks Windows path ownership, creates an isolated fresh stage with disk headroom, streams and hashes each member, and verifies the complete staged inventory again. It refuses linked paths and does not touch an installed version or browser profile. The packaged self-test exercises valid and corrupt synthetic archives, collision cases and cleanup. The existing Windows packaging job also invokes the exact candidate EXE in verification-only `--self-test-package` mode against the produced ZIP, with its exact version, source, digest and length, then removes the disposable stage. That mode never runs the staged executable or installs it. Staging proves byte integrity only, not signed publisher identity; the discovery button does not invoke staging. Activation, a real authenticated download, atomic current-version switching, rollback and installed acceptance are separate pending requirements. No automatic replacement is enabled.
 
+For explicit release preparation, the native client now supports a verification-only command using an **already trusted, explicitly selected** GitHub CLI executable. For example, from an existing trusted PowerShell session:
+
+~~~powershell
+$gh = 'C:\Program Files\GitHub CLI\gh.exe'
+$process = Start-Process -FilePath '.\HeavenBooksite.exe' -ArgumentList @(
+  '--verify-release', ('"' + $gh + '"'), '0.1.0'
+) -Wait -PassThru
+$process.ExitCode
+~~~
+
+Use the real trusted local path, not an executable from a downloaded update. The command returns zero only after metadata/tag readback, bounded credential-free release asset downloads, exact checksum and archive verification, successful GitHub build-attestation verification, native staging and disposal of the owned workspace. A missing/untrusted verifier, unavailable authentication for the CLI, or any failed verification returns a nonzero exit code. It does not install or search for GitHub CLI, prompt for sign-in, print private provider output, launch the staged application, or change the selected installation. The explicitly selected CLI can use its existing configured authentication to retrieve attestations; the ordinary GUI never uses that credential route.
+
+The verifier is restricted to the existing repository, source commit, main ref, reusable Windows signer workflow, SLSA provenance and GitHub-hosted execution, with immutable repository and owner IDs checked in its verified certificate result. The asset reader handles direct binary responses and one HTTPS redirect to the fixed GitHub release CDN hosts. No arbitrary provider URL or redirect is followed. The temporary stage is not a reusable authorization receipt. Normal consumer trust-root provisioning, automatic update activation and rollback remain outstanding; mutable previews are still manual only. See the official [release asset API](https://docs.github.com/en/rest/releases/assets#get-a-release-asset) and [attestation verifier](https://cli.github.com/manual/gh_attestation_verify) for the underlying transport and provenance contracts.
+
 The website and mobile app continue using the same Booksite backend. Preserve existing #93/#95. No recurring workflow or separate data store is needed.
