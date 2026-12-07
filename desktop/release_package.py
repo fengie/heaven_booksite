@@ -7,6 +7,9 @@ from pathlib import Path
 from zipfile import ZIP_DEFLATED, ZipFile
 
 MANIFEST = "candidate-manifest.json"
+WINDOWS_RESERVED = {"con", "prn", "aux", "nul"} | {
+    f"{device}{number}" for device in ("com", "lpt") for number in range(1, 10)
+}
 
 
 def require(condition, message):
@@ -41,12 +44,21 @@ def manifest_files(raw, product, version, source):
     require(all(data.get(k) == v for k, v in expected.items()), "Candidate identity or test status mismatch")
     files = {}
     seen = {MANIFEST.casefold()}
+    directories = set()
     require(isinstance(data.get("files"), list), "Invalid candidate inventory")
     for item in data["files"]:
         name = item["path"]
         require(isinstance(name, str) and all(re.fullmatch(r"[A-Za-z0-9_. -]+", p) and p not in (".", "..") and p[-1] not in ". " for p in name.split("/")), "Unsafe package path")
-        require(name.casefold() not in seen, "Duplicate Windows package path")
-        seen.add(name.casefold())
+        parts = name.split("/")
+        require(all(part.split(".", 1)[0].rstrip(" ").casefold() not in WINDOWS_RESERVED
+                    for part in parts), "Reserved Windows package path")
+        key = name.casefold()
+        require(key not in seen, "Duplicate Windows package path")
+        prefixes = {"/".join(parts[:index]).casefold() for index in range(1, len(parts))}
+        require(key not in directories and not prefixes.intersection(seen),
+                "Windows file/directory collision")
+        seen.add(key)
+        directories.update(prefixes)
         require(type(item["bytes"]) is int and item["bytes"] >= 0, "Invalid file size")
         require(re.fullmatch(r"[a-f0-9]{64}", item["sha256"]), "Invalid file digest")
         files[name] = item

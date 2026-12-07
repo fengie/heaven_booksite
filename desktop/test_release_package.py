@@ -78,6 +78,42 @@ class ReleasePackageTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Unsafe package path"):
             self.pack()
 
+    def verify_extra_paths(self, paths):
+        """Create ZIP entries without touching reserved Windows filesystem names."""
+        name = package.package_name(self.product, self.version, self.source)
+        self.output.mkdir(exist_ok=True)
+        archive = self.output / name
+        payload = b"synthetic fixture"
+        manifest = dict(self.manifest, files=self.manifest["files"] + [
+            dict(path=path, bytes=len(payload), sha256=hashlib.sha256(payload).hexdigest())
+            for path in paths
+        ])
+        with ZipFile(archive, "w") as z:
+            z.writestr(package.MANIFEST, json.dumps(manifest))
+            z.writestr("Example.exe", b"MZ-fixture")
+            for path in paths:
+                z.writestr(path, payload)
+        (self.output / "SHA256SUMS.txt").write_text(
+            f"{package.hash_file(archive)}  {name}\n", encoding="ascii", newline="\n")
+        return package.verify(self.output, self.product, self.version, self.source)
+
+    def test_reserved_windows_device_paths(self):
+        for path in ("CON", "aux.txt", "sub/NUL.dll", "COM1.log", "Lpt9/data", "PRN .txt"):
+            with self.subTest(path=path):
+                with self.assertRaisesRegex(ValueError, "Reserved Windows"):
+                    self.verify_extra_paths([path])
+
+    def test_file_directory_collisions(self):
+        for paths in (["assets", "ASSETS/file.txt"], ["ASSETS/file.txt", "assets"],
+                      ["candidate-manifest.json/extra.txt"]):
+            with self.subTest(paths=paths):
+                with self.assertRaisesRegex(ValueError, "Windows file/directory collision"):
+                    self.verify_extra_paths(paths)
+
+    def test_similar_non_reserved_paths_remain_valid(self):
+        self.assertEqual(self.verify_extra_paths(["COM10.dll", "assets/auxiliary.txt"]),
+                         self.output / "Example-v1.2.3-win-x64.zip")
+
     def test_archive_tampering(self):
         archive = self.pack()
         with archive.open("ab") as f:
