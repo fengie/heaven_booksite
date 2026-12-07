@@ -10,7 +10,7 @@ namespace Heaven.Desktop;
 // The future activation adapter must separately establish signed provenance.
 internal sealed record ExpectedWindowsPackage(Version Version, string SourceSha, long ArchiveBytes, string ArchiveSha256);
 internal sealed record StagedWindowsPackage(string DirectoryPath, Version Version, string SourceSha,
-    string ArchiveSha256, long PayloadBytes, int FileCount);
+    string ArchiveSha256, long PayloadBytes, int FileCount, string ManifestSha256);
 
 // The existing candidate-manifest.json is the only package inventory. This
 // target-native adapter adds bounded extraction and exact staged readback;
@@ -61,6 +61,7 @@ internal static partial class WindowsPackageStaging
         try
         {
             long payloadBytes;
+            string manifestSha256;
             List<OwnedFile> files;
             Dictionary<string, string> directories;
             using (var zip = new ZipArchive(archive, ZipArchiveMode.Read, leaveOpen: true))
@@ -122,8 +123,8 @@ internal static partial class WindowsPackageStaging
                     Require(await HashExactAsync(input, file.Size, output, token) == file.Sha256, "Package file digest mismatch.");
                     await output.FlushAsync(token);
                 }
-                var manifestFile = new OwnedFile(ManifestName, manifestBytes.LongLength,
-                    Convert.ToHexString(SHA256.HashData(manifestBytes)).ToLowerInvariant());
+                manifestSha256 = Convert.ToHexString(SHA256.HashData(manifestBytes)).ToLowerInvariant();
+                var manifestFile = new OwnedFile(ManifestName, manifestBytes.LongLength, manifestSha256);
                 await using (var output = new FileStream(StagePath(stage, ManifestName), FileMode.CreateNew, FileAccess.Write,
                     FileShare.None, 65536, FileOptions.Asynchronous))
                 {
@@ -145,7 +146,7 @@ internal static partial class WindowsPackageStaging
             await VerifyArchiveAsync(archive, expected, token);
             token.ThrowIfCancellationRequested();
             return new StagedWindowsPackage(stage!, expected.Version, expected.SourceSha,
-                expected.ArchiveSha256, payloadBytes, files.Count);
+                expected.ArchiveSha256, payloadBytes, files.Count, manifestSha256);
         }
         catch
         {
@@ -163,6 +164,40 @@ internal static partial class WindowsPackageStaging
             }
             throw;
         }
+    }
+
+    // Reuse the same native manifest parser and complete inventory verification
+    // after a same-volume promotion and on every selected-version readback.
+    // The manifest digest was captured from the authenticated archive. This
+    // does not independently authenticate a mutable same-user selection record.
+    internal static async Task VerifyInstalledAsync(string directory, Version version, string source,
+        string manifestSha256, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        Require(version.Build >= 0 && version.Revision == -1 &&
+            SourceSha().IsMatch(source) && DigestSha().IsMatch(manifestSha256), "Invalid installed identity.");
+        AssertPlainDirectory(directory);
+        var path = StagePath(directory, ManifestName);
+        Require((File.GetAttributes(path) &
+            (FileAttributes.Directory | FileAttributes.ReparsePoint | FileAttributes.Device)) == 0,
+            "Unsafe installed manifest.");
+        byte[] bytes;
+        await using (var stream = OpenRead(path))
+        {
+            Require(stream.Length is > 0 and <= MaxManifestBytes, "Invalid installed manifest length.");
+            bytes = new byte[(int)stream.Length];
+            await stream.ReadExactlyAsync(bytes.AsMemory(), token);
+            Require(stream.ReadByte() == -1 &&
+                Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant() == manifestSha256,
+                "Installed manifest digest mismatch.");
+        }
+        // ReadManifest uses the version and source fields of the identity;
+        // there is intentionally no assertion of an archive here.
+        var (files, directories, _) = ReadManifest(bytes,
+            new ExpectedWindowsPackage(version, source, 0, ""));
+        await VerifyStageAsync(directory, files.Append(new OwnedFile(ManifestName, bytes.LongLength, manifestSha256)),
+            directories.Values, token);
+        token.ThrowIfCancellationRequested();
     }
 
     private static async Task VerifyArchiveAsync(Stream stream, ExpectedWindowsPackage expected, CancellationToken token)

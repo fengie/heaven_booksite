@@ -13,6 +13,7 @@ internal static class PolicyChecks
         await VerifyReleaseDiscoveryAsync();
         await PackageStagingChecks.RunAsync();
         await UpdatePreparationChecks.RunAsync();
+        await InstallTransactionChecks.RunAsync();
         const string releaseOrigin = "https://release.example.test";
         const string savedOrigin = "https://recovery.example.test:14443";
         Require(OriginPolicy.SelectStartupOrigin(null, null) is null, "unconfigured first launch");
