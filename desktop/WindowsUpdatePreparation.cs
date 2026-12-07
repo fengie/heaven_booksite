@@ -48,10 +48,39 @@ internal static class WindowsUpdatePreparation
             (archive, expected, ct) => VerifyWithGhAsync(executable, archive, expected, ct), token, pin);
     }
 
+    // Manual installation requires both explicit pins and the already trusted
+    // verifier. The normal GUI has no path to this activation operation.
+    internal static Task<WindowsInstallSelection> InstallReleaseAsync(string trustedGh, Version version,
+        ReleaseVerificationPin pin, CancellationToken token)
+    {
+        var executable = ValidateVerifierPath(trustedGh);
+        return InstallIntoAsync(executable, version, pin, WindowsInstallTransaction.LocalRoot(create: true), token);
+    }
+
+    // The same signed preparation pipeline is exercised against the actual
+    // retained release in a disposable CI root, not a separate test installer.
+    internal static async Task<WindowsInstallSelection> InstallIntoAsync(string trustedGh, Version version,
+        ReleaseVerificationPin pin, string root, CancellationToken token)
+    {
+        var executable = ValidateVerifierPath(trustedGh);
+        WindowsInstallSelection? selection = null;
+        using var client = WindowsReleaseCheck.CreatePublicClient();
+        await VerifyAsync(client, version, root,
+            (archive, expected, ct) => VerifyWithGhAsync(executable, archive, expected, ct),
+            token, pin, async (stage, ct) =>
+            {
+                selection = await WindowsInstallTransaction.PublishAsync(root, stage,
+                    WindowsInstallTransaction.CheckInstalledHealthAsync, ct);
+            });
+        return selection ?? throw new IOException("No verified installed selection.");
+    }
+
     internal static async Task<PreparedWindowsUpdate> VerifyAsync(HttpClient client, Version version, string root,
         Func<string, WindowsReleaseObservation, CancellationToken, Task<byte[]>> verify, CancellationToken token,
-        ReleaseVerificationPin? pin = null)
+        ReleaseVerificationPin? pin = null,
+        Func<StagedWindowsPackage, CancellationToken, Task>? publishVerifiedStage = null)
     {
+        Require(publishVerifiedStage is null || pin is not null, "Installation requires explicit release identity.");
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
         deadline.CancelAfter(TimeSpan.FromMinutes(4));
         var ct = deadline.Token;
@@ -98,6 +127,10 @@ internal static class WindowsUpdatePreparation
             stage = await WindowsPackageStaging.StageAsync(input,
                 new ExpectedWindowsPackage(version, expected.SourceSha, expected.ArchiveBytes, expected.ArchiveSha256), workspace, ct);
             ct.ThrowIfCancellationRequested();
+            // Publication is reachable only after signed provenance, stable
+            // release identity, and complete verified native stage readback.
+            if (publishVerifiedStage is not null)
+                await publishVerifiedStage(stage, ct);
             return new PreparedWindowsUpdate(stage.Version, stage.SourceSha, stage.ArchiveSha256,
                 expected.Immutable, stage.PayloadBytes, stage.FileCount);
         }
