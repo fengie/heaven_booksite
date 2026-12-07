@@ -51,6 +51,45 @@ internal static class Program
             }
             catch { return 1; }
         }
+        if (args.Length == 5 && (args[0] == "--install-release" || args[0] == "--self-test-install-release"))
+        {
+            // A user explicitly supplies the trusted verifier and both release
+            // pins. No GUI path or metadata discovery can activate a preview.
+            try
+            {
+                if (!Version.TryParse(args[2], out var version) || version.Build < 0 ||
+                    version.Revision != -1 || version.ToString(3) != args[2]) return 2;
+                var pin = new ReleaseVerificationPin(args[3], args[4]);
+                if (args[0] == "--self-test-install-release")
+                    InstallTransactionChecks.VerifyRetainedInstallationAsync(args[1], version, pin)
+                        .GetAwaiter().GetResult();
+                else
+                    WindowsUpdatePreparation.InstallReleaseAsync(args[1], version, pin, default)
+                        .GetAwaiter().GetResult();
+                return 0;
+            }
+            catch { return 1; }
+        }
+        if (args.SequenceEqual(new[] { "--rollback-installed" }))
+        {
+            try
+            {
+                WindowsInstallTransaction.RollbackAsync(WindowsInstallTransaction.LocalRoot(create: false),
+                    WindowsInstallTransaction.CheckInstalledHealthAsync, default).GetAwaiter().GetResult();
+                return 0;
+            }
+            catch { return 1; }
+        }
+        if (args.SequenceEqual(new[] { "--launch-installed" }))
+        {
+            try
+            {
+                WindowsInstallTransaction.LaunchCurrentAsync(WindowsInstallTransaction.LocalRoot(create: false), default)
+                    .GetAwaiter().GetResult();
+                return 0;
+            }
+            catch { return 1; }
+        }
         if (args.Length != 0) return 2;
         ApplicationConfiguration.Initialize();
         Application.Run(new DesktopHost(new Product("Heaven Booksite", "HeavenBooksite", "fengie/heaven_booksite", ReadDefaultOrigin())));
