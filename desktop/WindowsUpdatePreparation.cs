@@ -13,6 +13,10 @@ namespace Heaven.Desktop;
 internal sealed record PreparedWindowsUpdate(Version Version, string SourceSha, string ArchiveSha256,
     bool Immutable, long PayloadBytes, int FileCount);
 
+// An optional externally selected identity prevents a known retained release
+// from silently moving before an explicit verification transaction.
+internal sealed record ReleaseVerificationPin(string SourceSha, string ArchiveSha256);
+
 internal static class WindowsUpdatePreparation
 {
     private const string Repository = "fengie/heaven_booksite";
@@ -35,22 +39,30 @@ internal static class WindowsUpdatePreparation
     // Explicit operator route. The caller selects a previously trusted gh.exe;
     // no PATH lookup, tool installation, sign-in prompt, or credential reading.
     // The CLI can use its existing configured authentication for attestations.
-    public static async Task<PreparedWindowsUpdate> VerifyReleaseAsync(string trustedGh, Version version, CancellationToken token)
+    public static async Task<PreparedWindowsUpdate> VerifyReleaseAsync(string trustedGh, Version version, CancellationToken token,
+        ReleaseVerificationPin? pin = null)
     {
         var executable = ValidateVerifierPath(trustedGh);
         using var client = WindowsReleaseCheck.CreatePublicClient();
         return await VerifyAsync(client, version, Path.GetTempPath(),
-            (archive, expected, ct) => VerifyWithGhAsync(executable, archive, expected, ct), token);
+            (archive, expected, ct) => VerifyWithGhAsync(executable, archive, expected, ct), token, pin);
     }
 
     internal static async Task<PreparedWindowsUpdate> VerifyAsync(HttpClient client, Version version, string root,
-        Func<string, WindowsReleaseObservation, CancellationToken, Task<byte[]>> verify, CancellationToken token)
+        Func<string, WindowsReleaseObservation, CancellationToken, Task<byte[]>> verify, CancellationToken token,
+        ReleaseVerificationPin? pin = null)
     {
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
         deadline.CancelAfter(TimeSpan.FromMinutes(4));
         var ct = deadline.Token;
         ct.ThrowIfCancellationRequested();
+        if (pin is not null)
+            Require(IsLowerHex(pin.SourceSha, 40) && IsLowerHex(pin.ArchiveSha256, 64),
+                "Invalid expected release identity.");
         var expected = await WindowsReleaseCheck.ObserveVersionAsync(client, version, ct);
+        if (pin is not null)
+            Require(expected.SourceSha == pin.SourceSha && expected.ArchiveSha256 == pin.ArchiveSha256,
+                "Release differs from the explicitly expected identity.");
         var basePath = Path.GetFullPath(root);
         AssertPlainDirectory(basePath);
         Require(new DriveInfo(Path.GetPathRoot(basePath)!).AvailableFreeSpace >=
@@ -101,6 +113,9 @@ internal static class WindowsUpdatePreparation
             if (!retainWorkspace) CleanupWorkspace(workspace, archive, checksums, stage?.DirectoryPath);
         }
     }
+
+    private static bool IsLowerHex(string value, int length) =>
+        value.Length == length && value.All(c => c is >= '0' and <= '9' or >= 'a' and <= 'f');
 
     private static bool AllowedAssetRedirect(Uri uri) =>
         uri.IsAbsoluteUri && uri.Scheme == Uri.UriSchemeHttps && uri.Port == 443 &&
