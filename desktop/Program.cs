@@ -44,6 +44,10 @@ internal sealed class DesktopHost : Form
     private readonly Button back = new() { Text = "Back", AutoSize = true, Enabled = false };
     private readonly Button refresh = new() { Text = "Reload", AutoSize = true, Enabled = false };
     private readonly Label status = new() { AutoSize = true, Text = "Enter the approved HTTPS address." };
+    private readonly Button checkUpdates = new() { Text = "Check updates", AutoSize = true };
+    private readonly Button openRelease = new() { Text = "Open release", AutoSize = true, Enabled = false };
+    private readonly Label updateStatus = new() { AutoSize = true, Text = "Updates not checked." };
+    private WindowsReleaseObservation? availableRelease;
     private readonly Panel content = new() { Dock = DockStyle.Fill };
     private BrowserSession? session;
     private WebView2? view;
@@ -58,15 +62,20 @@ internal sealed class DesktopHost : Form
         Width = 1160; Height = 850; MinimumSize = new Size(480, 420);
         AutoScaleMode = AutoScaleMode.Dpi;
         var toolbar = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, Padding = new Padding(6), WrapContents = true };
-        toolbar.Controls.AddRange(new Control[] { address, connect, back, refresh, status });
+        toolbar.Controls.AddRange(new Control[] { address, connect, back, refresh, status, checkUpdates, openRelease, updateStatus });
         Controls.Add(content); Controls.Add(toolbar);
         connect.Click += async (_, _) => await ConnectAsync();
+        checkUpdates.Click += async (_, _) => await CheckForUpdateAsync();
+        openRelease.Click += (_, _) => OpenReleasePage();
         back.Click += (_, _) => { if (view?.CoreWebView2?.CanGoBack == true) view.CoreWebView2.GoBack(); };
         refresh.Click += (_, _) => view?.CoreWebView2?.Reload();
         FormClosing += (_, _) => lifetime.Cancel();
         FormClosed += (_, _) => session?.Dispose();
         Shown += async (_, _) =>
         {
+            // One bounded startup metadata check; no recurring process,
+            // download, installation, focus change, or dependency on the backend.
+            var updateCheck = CheckForUpdateAsync();
             try
             {
                 var file = Path.Combine(state, "origin.txt");
@@ -84,8 +93,54 @@ internal sealed class DesktopHost : Form
                     await ConnectAsync(rememberOrigin: false);
                 }
             }
-            catch { status.Text = "Enter the approved HTTPS address."; }
+            catch { if (!IsDisposed) status.Text = "Enter the approved HTTPS address."; }
+            await updateCheck;
         };
+    }
+
+    private async Task CheckForUpdateAsync()
+    {
+        if (!checkUpdates.Enabled || lifetime.IsCancellationRequested || IsDisposed) return;
+        checkUpdates.Enabled = false;
+        openRelease.Enabled = false;
+        availableRelease = null;
+        updateStatus.Text = "Checking release metadata...";
+        try
+        {
+            var version = typeof(Program).Assembly.GetName().Version
+                ?? throw new InvalidDataException("Installed version unavailable.");
+            var found = await WindowsReleaseCheck.FindAsync(version, lifetime.Token);
+            if (IsDisposed || lifetime.IsCancellationRequested) return;
+            availableRelease = found;
+            if (found is null)
+                updateStatus.Text = "No newer preview listed (v" + version.ToString(3) + ").";
+            else
+            {
+                // Even immutable metadata is not an authenticated update package.
+                updateStatus.Text = "Preview v" + found.Version.ToString(3) +
+                    (found.Immutable ? " listed; signature not verified." : " listed; mutable, manual only.");
+                openRelease.Enabled = true;
+            }
+        }
+        catch
+        {
+            if (!IsDisposed && !lifetime.IsCancellationRequested)
+                updateStatus.Text = "Update check unavailable. Retry manually.";
+        }
+        finally
+        {
+            if (!IsDisposed && !lifetime.IsCancellationRequested) checkUpdates.Enabled = true;
+        }
+    }
+
+    private void OpenReleasePage()
+    {
+        var release = availableRelease;
+        if (release is null || IsDisposed || lifetime.IsCancellationRequested) return;
+        // The URL is constructed from validated canonical version components,
+        // never from release prose, an API-provided URL, or the active backend.
+        try { Process.Start(new ProcessStartInfo(release.ReleasePage.AbsoluteUri) { UseShellExecute = true }); }
+        catch { updateStatus.Text = "Could not open the release page."; }
     }
 
     private async Task ConnectAsync(bool rememberOrigin = true)
