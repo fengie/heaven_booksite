@@ -89,14 +89,10 @@ jobs:
         run: |
           version=$(python3 -c 'import xml.etree.ElementTree as E; print(E.parse("desktop/HeavenBooksite.Desktop.csproj").findtext("./PropertyGroup/Version"))')
           [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
-          releases=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq ".[] | select(.tag_name == \"v$version\") | .draft")
-          if [[ -z "$releases" ]]; then
-            printf 'version=%s\n' "$version" >> "$GITHUB_OUTPUT"
-          elif [[ "$releases" == false ]]; then
-            echo "Windows version v$version already released; preserve its bytes."
-          else
-            echo "Existing draft for v$version requires release reconciliation." >&2
-            exit 1
+          selected=$(node desktop/release-selection.mjs "$version")
+          if [[ -n "$selected" ]]; then
+            [[ "$selected" == "$version" ]]
+            printf 'version=%s\n' "$selected" >> "$GITHUB_OUTPUT"
           fi
 
   windows-release:
