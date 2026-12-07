@@ -70,6 +70,33 @@ jobs:
           } finally { $process.Dispose() }
           Write-Host 'Native staging verified actual candidate ZIP and removed its disposable stage.'
           "version=$version" >> $env:GITHUB_OUTPUT
+      # The previous real release is a fixed acceptance fixture, not a new
+      # release or an installation. No additional token permission is granted.
+      - name: Verify the retained signed release with the exact native candidate
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+        shell: pwsh
+        timeout-minutes: 5
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $gh = Join-Path $env:ProgramFiles 'GitHub CLI\gh.exe'
+          if (-not (Test-Path -LiteralPath $gh -PathType Leaf)) { throw 'Preinstalled trusted GitHub CLI unavailable.' }
+          $candidateExe = Join-Path $env:RUNNER_TEMP 'booksite-windows-candidate/HeavenBooksite.exe'
+          $start = [System.Diagnostics.ProcessStartInfo]::new($candidateExe)
+          $start.UseShellExecute = $false
+          $start.CreateNoWindow = $true
+          foreach ($argument in @('--verify-release', $gh, '0.1.0',
+            '743e626f091486b1827e5387d88e8f5ad1cd78fc',
+            '620b31e320bd24d76d98afe0c7575e57a0256a6debea7912472bbff2dfb84f53')) {
+            $start.ArgumentList.Add($argument)
+          }
+          $process = [System.Diagnostics.Process]::Start($start)
+          try {
+            if (-not $process.WaitForExit(260000)) { $process.Kill($true); throw 'Retained release verification timed out.' }
+            if ($process.ExitCode -ne 0) { throw 'Retained release native verification failed.' }
+          } finally { $process.Dispose() }
+          Write-Host 'Exact retained v0.1.0 release, signed provenance, native stage and cleanup verified.'
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: booksite-windows-candidate-${{ github.event.pull_request.head.sha || github.sha }}
