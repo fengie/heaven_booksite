@@ -36,7 +36,7 @@ internal static class Program
             }
             catch { return 1; }
         }
-        if (args.Length == 3 && args[0] == "--verify-release")
+        if (args.Length is 3 or 5 && args[0] == "--verify-release")
         {
             // Deliberately explicit and verification-only. The ordinary GUI
             // never selects or executes a local verifier or installs an update.
@@ -44,7 +44,8 @@ internal static class Program
             {
                 if (!Version.TryParse(args[2], out var version) || version.Build < 0 ||
                     version.Revision != -1 || version.ToString(3) != args[2]) return 2;
-                WindowsUpdatePreparation.VerifyReleaseAsync(args[1], version, default)
+                var pin = args.Length == 5 ? new ReleaseVerificationPin(args[3], args[4]) : null;
+                WindowsUpdatePreparation.VerifyReleaseAsync(args[1], version, default, pin)
                     .GetAwaiter().GetResult();
                 return 0;
             }
