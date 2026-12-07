@@ -41,6 +41,14 @@
       "backgroundChecks": false,
       "manualCheck": false,
       "settingsToggle": false
+    },
+    {
+      "target": "windows",
+      "delivery": "transactional-self-update",
+      "checkOnStartup": true,
+      "backgroundChecks": true,
+      "manualCheck": true,
+      "settingsToggle": true
     }
   ]
 }

@@ -2,7 +2,7 @@
   "schema": "heaven-toolbox/update-policy/v1",
   "repository": "fengie/heaven_booksite",
   "branch": "main",
-  "kind": "source",
+  "kind": "product",
   "source_update": {
     "required": true,
     "strategy": "ff-only",
@@ -10,6 +10,14 @@
     "controller": "heaven-toolbox/repo-autoupdate"
   },
   "runtime_update": {
-    "mode": "none"
+    "mode": "apply-script",
+    "apply_script": "scripts/Apply-BooksiteH1.ps1",
+    "verify_script": "scripts/Test-BooksiteH1.ps1",
+    "target_host": "HEAVEN",
+    "evidence_paths": [
+      "scripts/Apply-BooksiteH1.ps1",
+      "scripts/Test-BooksiteH1.ps1",
+      "scripts/h1-runtime.sh"
+    ]
   }
 }

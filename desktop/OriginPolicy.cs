@@ -23,6 +23,14 @@ internal sealed class OriginPolicy
         return new OriginPolicy(new Uri(uri.GetLeftPart(UriPartial.Authority) + "/"));
     }
 
+    // A previously selected recovery origin wins. An invalid saved origin must
+    // not silently redirect the user's authenticated session to another server.
+    public static OriginPolicy? SelectStartupOrigin(string? savedOrigin, string? releaseOrigin)
+    {
+        var selected = savedOrigin ?? releaseOrigin;
+        return selected is null ? null : Parse(selected);
+    }
+
     public bool Allows(string input) => TryHttps(input, out var uri) &&
         string.Equals(uri.IdnHost, Origin.IdnHost, StringComparison.OrdinalIgnoreCase) &&
         uri.Port == Origin.Port;
