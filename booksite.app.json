@@ -6,7 +6,7 @@
     "displayName": "Shattered Dao Heart",
     "description": "The Shattered Dao Heart reader and author-owned publishing site for novels, profiles, and discussions."
   },
-  "targets": ["web"],
+  "targets": ["web", "windows"],
   "capabilities": ["network.http", "data.local-store"],
   "experience": {
     "pages": [
