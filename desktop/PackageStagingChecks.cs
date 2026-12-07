@@ -50,6 +50,41 @@ internal static class PackageStagingChecks
         if (!condition) throw new Exception("Package staging fixture: " + label);
     }
 
+    // Existing CI invokes the exact candidate executable on its actual ZIP.
+    // This is a disposable integrity/staging check, never an installation.
+    public static async Task VerifyCandidateAsync(string archivePath, string versionText,
+        string source, string digest, string sizeText)
+    {
+        if (!System.Version.TryParse(versionText, out var version) || version.Build < 0 ||
+            version.Revision != -1 || version.ToString(3) != versionText ||
+            !long.TryParse(sizeText, System.Globalization.NumberStyles.None,
+                System.Globalization.CultureInfo.InvariantCulture, out var size))
+            throw new InvalidDataException("Invalid candidate identity.");
+        var root = Path.Combine(Path.GetTempPath(), "booksite-package-self-test-" + Guid.NewGuid().ToString("N"));
+        if (Directory.Exists(root) || File.Exists(root)) throw new IOException("Fixture root already exists.");
+        Directory.CreateDirectory(root);
+        try
+        {
+            await using var input = new FileStream(archivePath, FileMode.Open, FileAccess.Read, FileShare.Read,
+                65536, FileOptions.Asynchronous | FileOptions.SequentialScan);
+            var result = await WindowsPackageStaging.StageAsync(input,
+                new ExpectedWindowsPackage(version, source, size, digest), root, default);
+            Require(Path.GetDirectoryName(result.DirectoryPath) == root &&
+                result.Version == version && result.SourceSha == source &&
+                result.ArchiveSha256 == digest && result.FileCount > 0, "actual candidate identity");
+            // StageAsync has already checked the complete owned tree. No staged
+            // executable is ever invoked by this verification-only entry point.
+            Directory.Delete(result.DirectoryPath, recursive: true);
+            Require(!Directory.EnumerateFileSystemEntries(root).Any(), "actual candidate cleanup");
+        }
+        finally
+        {
+            // If staging reports unknown cleanup, retain evidence instead of
+            // recursively deleting an unverified tree.
+            if (!Directory.EnumerateFileSystemEntries(root).Any()) Directory.Delete(root);
+        }
+    }
+
     public static async Task RunAsync()
     {
         // A private, disposable fixture root. No actual installation, user profile,
