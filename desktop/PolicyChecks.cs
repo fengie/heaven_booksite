@@ -1,6 +1,8 @@
 using System.Net;
 using System.Net.Http;
 using System.Text;
+using System.Text.Json;
+using System.Security.Cryptography;
 
 namespace Heaven.Desktop;
 
@@ -8,6 +10,7 @@ internal static class PolicyChecks
 {
     public static async Task RunAsync()
     {
+        await VerifyReleaseDiscoveryAsync();
         const string releaseOrigin = "https://release.example.test";
         const string savedOrigin = "https://recovery.example.test:14443";
         Require(OriginPolicy.SelectStartupOrigin(null, null) is null, "unconfigured first launch");
@@ -58,6 +61,139 @@ internal static class PolicyChecks
             using var invalid = new HttpClient(fixture);
             try { await BackendProbe.ReadAsync(invalid, origin, "fengie/heaven_booksite", default); throw new Exception("accepted invalid backend"); }
             catch (InvalidDataException) { }
+        }
+    }
+
+    // The packaged self-test uses only synthetic HTTP. No GitHub credentials,
+    // real downloads, installed update, or production endpoint is contacted.
+    private static async Task VerifyReleaseDiscoveryAsync()
+    {
+        const string source = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+        const string other = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+        const string digest = "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc";
+        const string inventory = "/repos/fengie/heaven_booksite/releases?per_page=30&page=1";
+        const string tagPath = "/repos/fengie/heaven_booksite/git/ref/tags/v0.10.0";
+        const string releasePath = "/repos/fengie/heaven_booksite/releases/tags/v0.10.0";
+        object Release(string version, long id, bool immutable = false, bool draft = false, bool prerelease = true,
+            string revision = source, bool badDigest = false, bool extraAsset = false)
+        {
+            var tag = "v" + version;
+            var name = "HeavenBooksite-" + tag + "-win-x64.zip";
+            var sums = Encoding.ASCII.GetBytes(digest + "  " + name + "\n");
+            var assets = new List<object> {
+                new { id = id * 10 + 1, name, state = "uploaded", size = 46393649,
+                    digest = "sha256:" + digest },
+                new { id = id * 10 + 2, name = "SHA256SUMS.txt", state = "uploaded", size = sums.Length,
+                    digest = "sha256:" + (badDigest ? new string('f', 64) :
+                        Convert.ToHexString(SHA256.HashData(sums)).ToLowerInvariant()) }
+            };
+            if (extraAsset) assets.Add(new { id = id * 10 + 3, name = "unknown.zip" });
+            return new { id, tag_name = tag, draft, prerelease, immutable, target_commitish = revision,
+                published_at = "2026-12-06T10:00:00Z", assets,
+                html_url = "https://untrusted.example.test/download", body = "Untrusted provider prose" };
+        }
+        object Tag(string revision) => new { @ref = "refs/tags/v0.10.0", @object = new { type = "commit", sha = revision } };
+        var latest = Release("0.10.0", 17);
+        var older = Release("0.9.0", 16);
+        var calls = new List<string>();
+        var tagReads = 0;
+        async Task<WindowsReleaseObservation?> Check(Func<HttpRequestMessage, HttpResponseMessage> reply,
+            Version? version = null)
+        {
+            using var client = new HttpClient(new ReleaseFixture(reply));
+            return await WindowsReleaseCheck.FindAsync(client, version ?? new Version(0, 9, 0), default);
+        }
+        HttpResponseMessage Json(object body) => new(HttpStatusCode.OK) {
+            Content = new StringContent(JsonSerializer.Serialize(body), Encoding.UTF8, "application/json") };
+        HttpResponseMessage Valid(HttpRequestMessage request)
+        {
+            var path = request.RequestUri!.PathAndQuery;
+            calls.Add(path);
+            return path switch {
+                inventory => Json(new[] { older, latest }),
+                tagPath => Json(Tag(source)),
+                releasePath => Json(latest),
+                _ => throw new Exception("unexpected release request")
+            };
+        }
+        var found = await Check(Valid);
+        Require(found?.Version == new Version(0, 10, 0) && found.SourceSha == source &&
+            found.ArchiveSha256 == digest && !found.Immutable &&
+            found.ReleasePage.AbsoluteUri == "https://github.com/fengie/heaven_booksite/releases/tag/v0.10.0",
+            "release numeric ordering and fixed trusted page");
+        Require(calls.SequenceEqual(new[] { inventory, tagPath, releasePath, tagPath }), "reconcile release and tag");
+        calls.Clear();
+        Require(await Check(Valid, new Version(0, 10, 0)) is null && calls.SequenceEqual(new[] { inventory }),
+            "no newer preview");
+        Require(await Check(Valid, new Version(1, 0, 0)) is null, "never suggest downgrade");
+        var frozen = Release("0.10.0", 17, immutable: true);
+        Require((await Check(request => request.RequestUri!.PathAndQuery switch {
+            inventory => Json(new[] { frozen }),
+            tagPath => Json(Tag(source)), releasePath => Json(frozen),
+            _ => throw new Exception("unexpected request")
+        }))?.Immutable == true, "immutable metadata remains a distinct observation");
+
+        async Task Denied(Func<HttpRequestMessage, HttpResponseMessage> reply, string label)
+        {
+            try { await Check(reply); throw new Exception("accepted invalid release: " + label); }
+            catch (InvalidDataException) { }
+        }
+        foreach (var invalid in new[] {
+            Release("0.10.0", 17, draft: true), Release("0.10.0", 17, prerelease: false),
+            Release("0.10.0", 17, revision: "main"), Release("0.10.0", 17, badDigest: true),
+            Release("0.10.0", 17, extraAsset: true)
+        }) await Denied(request => request.RequestUri!.PathAndQuery == inventory ? Json(new[] { invalid }) :
+            throw new Exception("invalid metadata must not cause another request"), "release identity");
+        await Denied(_ => Json(new[] { latest, latest }), "duplicate release");
+        await Denied(request => request.RequestUri!.PathAndQuery switch {
+            inventory => Json(new[] { latest }), tagPath => Json(Tag(other)),
+            _ => throw new Exception("wrong tag should not advance")
+        }, "tag drift");
+        await Denied(request => request.RequestUri!.PathAndQuery switch {
+            inventory => Json(new[] { latest }), tagPath => Json(Tag(source)),
+            releasePath => Json(Release("0.10.0", 17, immutable: true)),
+            _ => throw new Exception("changed release")
+        }, "release moved");
+        await Denied(request => request.RequestUri!.PathAndQuery switch {
+            inventory => Json(new[] { latest }),
+            tagPath => Json(Tag(++tagReads == 1 ? source : other)), releasePath => Json(latest),
+            _ => throw new Exception("unexpected request")
+        }, "tag moved during observation");
+        await Denied(_ => new HttpResponseMessage(HttpStatusCode.Redirect), "redirect");
+        await Denied(_ => new HttpResponseMessage(HttpStatusCode.Forbidden), "provider failure");
+        await Denied(_ => new HttpResponseMessage(HttpStatusCode.OK) {
+            Content = new StringContent(new string('x', 2097153)) }, "oversized response");
+        var pages = 0;
+        await Denied(_ => {
+            var page = pages++;
+            return Json(Enumerable.Range(0, 30).Select(i => Release("0.0." + (page * 30 + i), page * 30 + i + 1)).ToArray());
+        }, "incomplete inventory");
+        Require(pages == 8, "bounded release inventory");
+        using var cancelled = new CancellationTokenSource();
+        cancelled.Cancel();
+        using var noRequest = new HttpClient(new ReleaseFixture(_ => throw new Exception("unexpected cancelled request")));
+        try
+        {
+            await WindowsReleaseCheck.FindAsync(noRequest, new Version(0, 9, 0), cancelled.Token);
+            throw new Exception("cancelled release check continued");
+        }
+        catch (OperationCanceledException) { }
+    }
+
+    private sealed class ReleaseFixture(Func<HttpRequestMessage, HttpResponseMessage> reply) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
+        {
+            token.ThrowIfCancellationRequested();
+            Require(request.Method == HttpMethod.Get && request.RequestUri!.Scheme == "https" &&
+                request.RequestUri.Host == "api.github.com" && request.RequestUri.Port == 443 &&
+                request.RequestUri.AbsolutePath.StartsWith("/repos/fengie/heaven_booksite/", StringComparison.Ordinal),
+                "fixed read-only release route");
+            Require(request.Headers.Authorization is null && request.Headers.UserAgent.Count > 0,
+                "public metadata request, no authorization");
+            var response = reply(request);
+            response.RequestMessage = request;
+            return Task.FromResult(response);
         }
     }
 
