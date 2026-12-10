@@ -6,6 +6,7 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import test from 'node:test';
 import { chromium } from 'playwright';
 import sharp from 'sharp';
@@ -83,7 +84,7 @@ test('the owner can upload, preview, publish and withdraw a chapter from a real 
   const publicationState = page.locator('aside li').filter({ has: page.locator('a[aria-current="page"]') })
     .locator('.publication-state');
   const publishedLink = page.getByRole('link', { name: 'View published chapter' });
-  const prose = 'Synthetic text for the Booksite browser check.';
+  const prose = 'Synthetic text for the Booksite browser check. 江水東流。';
   const paragraphs = Array.from({ length: 36 }, (_, index) => `Synthetic passage ${index + 1}. The river bent toward the old bridge.`);
   const importedChapter = ['***', prose, '***', '***', ...paragraphs, '***'].join('\n\n');
   const submit = async (button, status) => {
@@ -1021,6 +1022,29 @@ test('the owner can upload, preview, publish and withdraw a chapter from a real 
   assert.equal(editionPacket.schema, 'heaven-booksite/edition-review/v1');
   assert.deepEqual(editionPacket.editions.map(({ side, chapters }) => [side, chapters.map(chapter => chapter.body)]),
     [['left', [await page.getByLabel('Saved text').first().inputValue()]], ['right', [prose]]]);
+  const [readableReview] = await Promise.all([
+    page.waitForEvent('download'),
+    page.getByRole('button', { name: 'Download readable review copy' }).click()
+  ]);
+  assert.equal(readableReview.suggestedFilename(), 'booksite-edition-review.txt');
+  const reviewPath = join(directory, 'edition-review.txt');
+  await readableReview.saveAs(reviewPath);
+  const reviewer = await browser.newContext({ offline: true });
+  try {
+    const received = await reviewer.newPage();
+    const networkRequests = [];
+    received.on('request', request => {
+      if (/^https?:/.test(request.url())) networkRequests.push(request.url());
+    });
+    await received.goto(pathToFileURL(reviewPath).href);
+    const readingCopy = await received.locator('body').textContent();
+    assert.match(readingCopy, /Left edition[\s\S]*Right edition/);
+    assert.ok(editionPacket.editions.every(side => side.chapters.every(chapter =>
+      readingCopy.includes(chapter.body) && readingCopy.includes(chapter.revision))));
+    assert.deepEqual(networkRequests, []);
+  } finally {
+    await reviewer.close();
+  }
   await page.getByLabel('Correspondence name').fill('Opening comparison');
   await page.getByRole('button', { name: 'Save correspondence' }).click();
   await page.getByRole('link', { name: 'Opening comparison' }).waitFor();

@@ -481,7 +481,7 @@ test('owner novels preserve existing chapters and give each novel a private draf
   assert.doesNotMatch(await (await fetch(url + '/sitemap.xml')).text(), /second-novel/);
   const privateHtml = await (await fetch(url + editor + '?chapter=first', { headers: { authorization } })).text();
   const revision = privateHtml.match(/name="revision" value="([^"]+)"/)[1];
-  assert.equal((await post('/studio', { ...chapter, title: 'Original SDH chapter', body: 'SDH prose.', intent: 'publish' })).status, 303);
+  assert.equal((await post('/studio', { ...chapter, title: 'Original SDH chapter <review>', body: 'SDH prose.', intent: 'publish' })).status, 303);
   assert.equal((await post(editor, { ...chapter, body: 'Second novel prose.', revision, intent: 'publish' })).status, 303);
   assert.equal((await post(editor, { ...chapter, slug: 'next', number: '2', intent: 'publish' })).status, 303);
   const settings = editor + '/settings';
@@ -518,6 +518,7 @@ test('owner novels preserve existing chapters and give each novel a private draf
   assert.match(comparison, /Second novel prose[\s\S]*Private text here/);
   assert.match(comparison, /Highlighted differences/);
   assert.match(comparison, /Download selected chapters for review/);
+  assert.equal((comparison.match(/name="proof"/g) ?? []).length, 1);
   const mappingFields = [['name', 'Reviewed <split>'], ['leftChapter', 'first'], ['rightChapter', 'next'],
     ['rightChapter', 'first'], ['proof', comparison.match(/name="proof" value="([a-f0-9]{64})"/)[1]]];
   const reviewPath = compare + '&export=review';
@@ -534,6 +535,17 @@ test('owner novels preserve existing chapters and give each novel a private draf
   assert.equal(editionPacket.schema, 'heaven-booksite/edition-review/v1');
   assert.deepEqual(editionPacket.editions.map(({ side, chapters }) => [side, chapters.map(chapter => chapter.body)]),
     [['left', ['SDH prose.']], ['right', ['Second novel prose.', 'Private text here.']]]);
+  const textFields = [...reviewFields, ['format', 'text']];
+  const reviewDocument = await post(reviewPath, textFields);
+  assert.equal(reviewDocument.status, 200);
+  assert.equal(reviewDocument.headers.get('cache-control'), 'no-store');
+  assert.equal(reviewDocument.headers.get('content-type'), 'text/plain; charset=utf-8');
+  assert.equal(reviewDocument.headers.get('content-disposition'), 'attachment; filename="booksite-edition-review.txt"');
+  const readable = await reviewDocument.text();
+  assert.match(readable, /Original SDH chapter <review>/);
+  assert.match(readable, /SDH prose\.[\s\S]*Second novel prose\.[\s\S]*Private text here\./);
+  assert.ok(editionPacket.editions.every(side => side.chapters.every(chapter => readable.includes(chapter.revision))));
+  assert.equal((await post(reviewPath, [...textFields, ['format', 'json']])).status, 400);
   assert.equal((await post(compare, mappingFields, { origin })).status, 401);
   assert.equal((await post(compare, mappingFields, { authorization, origin: 'https://elsewhere.test' })).status, 403);
   const savedMapping = await post(compare, mappingFields);
@@ -619,6 +631,7 @@ test('owner novels preserve existing chapters and give each novel a private draf
   assert.equal((await post(editor, { ...chapter, revision: sourceRevision, body: 'New source prose.', intent: 'draft' })).status, 303);
   assert.equal((await post(compare, mappingFields)).status, 409);
   assert.equal((await post(reviewPath, reviewFields)).status, 409);
+  assert.equal((await post(reviewPath, textFields)).status, 409);
   const forkEdit = await (await fetch(url + forkEditor + '?chapter=first', { headers: { authorization } })).text();
   assert.match(forkEdit, /Second novel prose/);
   assert.doesNotMatch(forkEdit, /New source prose/);

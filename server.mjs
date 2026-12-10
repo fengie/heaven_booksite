@@ -38,6 +38,18 @@ const noStore = { 'Cache-Control': 'no-store' };
 const studioMessages = new Map([['draft', 'Draft saved.'], ['publish', 'Chapter published.'],
   ['unpublish', 'Chapter unpublished. The draft is still available.']]);
 
+function editionReviewText(editions) {
+  const sections = editions.map(({ side, chapters }) => {
+    const heading = side === 'left' ? 'Left edition' : 'Right edition';
+    const passages = chapters.map(({ number, title, revision, body }) => {
+      const label = number === 0 ? 'Prologue' : 'Chapter ' + number;
+      return `${label} · ${title.replace(/[\r\n]+/g, ' ')}\nSaved revision ${revision}\n\n${body}`;
+    });
+    return [heading, ...(passages.length ? passages : ['No chapter selected.'])].join('\n\n');
+  });
+  return '\uFEFF' + ['Booksite edition review', ...sections].join('\n\n') + '\n';
+}
+
 async function requireChapterMount(directory) {
   const root = await realpath(directory).catch(() => null);
   const mounts = await readFile('/proc/self/mountinfo', 'utf8').catch(() => '');
@@ -572,7 +584,10 @@ export function createBooksite({ directory, origin, ownerToken, allowLoopbackPre
             if (writing) {
               const expected = form.getAll('proof').length === 1 ? form.get('proof') : null;
               if (reviewExport) {
-                if (!validEditionDigest(expected) || !anchors.some(side => side.length))
+                const formats = form.getAll('format');
+                const format = formats[0] ?? 'json';
+                if (!validEditionDigest(expected) || !anchors.some(side => side.length) ||
+                    formats.length > 1 || !['json', 'text'].includes(format))
                   return failure(400, 'Check the review selection', 'Select at least one saved chapter before downloading.');
                 if (expected !== proof)
                   return failure(409, 'Comparison changed', 'Open the current comparison before downloading a review copy.');
@@ -582,12 +597,15 @@ export function createBooksite({ directory, origin, ownerToken, allowLoopbackPre
                     number: draft.number, title: draft.title, revision: anchors[i][j][1], body: draft.body
                   }))
                 })) };
-                const download = JSON.stringify(packet, null, 2) + '\n';
+                const plain = format === 'text';
+                const download = plain ? editionReviewText(packet.editions) : JSON.stringify(packet, null, 2) + '\n';
                 const bytes = Buffer.byteLength(download);
                 if (bytes > maxDraftExportBytes)
                   return failure(413, 'Review copy is too large', 'Select fewer chapters for the 8 MiB download limit.');
-                return send(200, download, { ...noStore, 'Content-Type': 'application/json; charset=utf-8',
-                  'Content-Disposition': 'attachment; filename="booksite-edition-review.json"', 'Content-Length': bytes });
+                return send(200, download, { ...noStore,
+                  'Content-Type': plain ? 'text/plain; charset=utf-8' : 'application/json; charset=utf-8',
+                  'Content-Disposition': `attachment; filename="booksite-edition-review.${plain ? 'txt' : 'json'}"`,
+                  'Content-Length': bytes });
               }
               const name = form.getAll('name').length === 1 ? form.get('name').trim() : '';
               if (!name || name.length > 80 || !validEditionDigest(expected) || !anchors.some(side => side.length))

@@ -80,6 +80,11 @@ internal static class PolicyChecks
             "owner edition review attachment");
         Require(origin.AllowsStudioExport(book + "/account/novels" + editionReviewQuery.Replace(".original", "two"),
             "application/json", editionReviewAttachment, 512), "member edition review attachment");
+        const string readableReviewAttachment = "attachment; filename=\"booksite-edition-review.txt\"";
+        Require(origin.AllowsStudioExport(book + "/studio/novels" + editionReviewQuery,
+            "text/plain; charset=utf-8", readableReviewAttachment, 512), "offline edition review attachment");
+        Require(!origin.AllowsStudioExport(book + "/studio/novels" + editionReviewQuery,
+            "text/html", readableReviewAttachment, 512), "offline edition review requires plain text");
         Require(!origin.AllowsStudioExport(book + "/studio" + editionReviewQuery, "application/json", editionReviewAttachment, 512),
             "edition review requires the novel studio");
         Require(!origin.AllowsStudioExport(book + "/studio/novels" + editionReviewQuery, "application/json", editionReviewAttachment, 8 * 1024 * 1024 + 1),

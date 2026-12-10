@@ -203,13 +203,14 @@ ${safe(draft.body)}</textarea></label></section>`).join('') || '<p>No chapter se
       <p><button class="button primary" type="submit">Compare selected chapters</button></p></form>` : ''}
     ${hasComparison ? `<div class="chapter-alternatives">${selected.map(reading).join('')}</div>
       ${chapterDifferences(drafts[0], drafts[1])}
-      <form method="post" action="${prefix}?${safe(address)}&amp;export=review">
-      ${selectionFields}
-      <button class="button" type="submit">Download selected chapters for review</button></form>
       <form method="post" action="${prefix}?${safe(address)}" class="actions">
       ${selectionFields}
       <label>Correspondence name<input name="name" maxlength="80" required></label>
-      <button class="button" type="submit">Save correspondence</button></form>` : ''}
+      <button class="button" type="submit">Save correspondence</button>
+      <button class="button" type="submit" name="format" value="json" formnovalidate
+        formaction="${prefix}?${safe(address)}&amp;export=review">Download selected chapters for review</button>
+      <button class="button" type="submit" name="format" value="text" formnovalidate
+        formaction="${prefix}?${safe(address)}&amp;export=review">Download readable review copy</button></form>` : ''}
     ${worldbuilding ? editionWorldbuilding(selected) : ''}</section>`, links, true);
 }
 

@@ -70,8 +70,9 @@ internal sealed class OriginPolicy
                 || SavedDraftReviewQuery.IsMatch(uri.Query) && file == "booksite-saved-draft-review.json")
             || (uri.AbsolutePath == "/studio/novels" || uri.AbsolutePath == "/account/novels")
             && EditionReviewQuery.IsMatch(uri.Query)
-            && mediaType.Equals("application/json", StringComparison.OrdinalIgnoreCase)
-            && file == "booksite-edition-review.json" && bytes <= 8 * 1024 * 1024
+            && bytes <= 8 * 1024 * 1024
+            && (mediaType.Equals("application/json", StringComparison.OrdinalIgnoreCase) && file == "booksite-edition-review.json"
+                || mediaType.Equals("text/plain", StringComparison.OrdinalIgnoreCase) && file == "booksite-edition-review.txt")
             || novel && uri.Query == "?view=import-source"
             && mediaType.Equals("text/plain", StringComparison.OrdinalIgnoreCase)
             && file == "booksite-import-source.txt" && bytes <= 3 * 1024 * 1024

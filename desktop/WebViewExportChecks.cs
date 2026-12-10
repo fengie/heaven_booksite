@@ -61,6 +61,7 @@ internal static class WebViewExportChecks
             new Fixture(Review, "application/json", "booksite-chapter-review.json", "{\"fixture\":true}", true),
             new Fixture(SavedDraftReview, "application/json", "booksite-saved-draft-review.json", "{\"savedDraft\":true}", true),
             new Fixture(EditionReview, "application/json", "booksite-edition-review.json", "{\"editionReview\":true}", true),
+            new Fixture(EditionReview, "text/plain", "booksite-edition-review.txt", "Synthetic readable review.", true),
             new Fixture(Source, "text/plain", "booksite-import-source.txt", "Synthetic source.", true),
             new Fixture("/studio?view=draft-export", "text/plain", "booksite-saved-drafts.txt", "Synthetic saved draft.", true),
             new Fixture("/studio?view=draft-export&draftSet=current", "text/plain", "booksite-current-drafts.txt", "Synthetic current draft.", true),
