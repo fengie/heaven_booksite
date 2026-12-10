@@ -615,6 +615,11 @@ test('the owner can upload, preview, publish and withdraw a chapter from a real 
   await page.getByText('Archived alternatives (1)').click();
   await page.getByRole('button', { name: 'Restore Alternate opening' }).click();
   assert.equal(await page.getByLabel('Right text').inputValue(), 'Private browser alternative.');
+  await page.getByText('Highlighted differences', { exact: true }).click();
+  const differences = page.locator('.chapter-differences');
+  assert.match(await differences.locator('.difference-left').textContent(), /Synthetic text/);
+  assert.match(await differences.locator('.difference-right').textContent(), /Private browser alternative/);
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 360);
   assert.doesNotMatch(await (await fetch(origin + chapter)).text(), /Private browser alternative/);
   await page.setViewportSize({ width: 1200, height: 900 });
   await page.getByRole('link', { name: 'Chapter editor' }).click();

@@ -244,6 +244,14 @@ h2{font-size:2rem;margin:.3em 0}
 .studio textarea{resize:vertical;font-family:var(--serif)}
 .chapter-alternatives{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:1.5rem;margin-block-start:1.25rem}
 .chapter-alternatives>section{border-block-start:1px solid var(--line);padding-block-start:.8rem}
+.chapter-differences{margin-block-start:1.5rem}
+.chapter-difference{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:1rem;margin-block:1rem}
+.chapter-difference>div{padding:.65rem .8rem;background:var(--paper);border-inline-start:3px solid var(--accent)}
+.chapter-difference p{white-space:pre-wrap;overflow-wrap:anywhere}
+.chapter-difference h3{font-size:1rem}
+.chapter-difference .difference-right{grid-column:2}
+.chapter-difference .difference-left{border-inline-start-style:dashed}
+@media(max-width:700px){.chapter-difference{grid-template-columns:minmax(0,1fr)}.chapter-difference .difference-right{grid-column:1}}
 @media(max-width:700px){.chapter-alternatives{grid-template-columns:minmax(0,1fr)}}
 .opening-comparison{margin-block:.75rem 1.25rem;container-type:inline-size}
 .studio .illustration-option{display:flex;align-items:center;gap:.55rem;margin-block:1rem}

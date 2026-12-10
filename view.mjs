@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { coverDesigns, publishedCover } from './cover-design.mjs';
 import { chapterOpenings, chapterSeal, selectChapterOpening } from './chapter-design.mjs';
+import { compareChapterParagraphs } from './chapter-differences.mjs';
 
 export const title = 'Shattered Dao Heart';
 const author = 'YouHui WuGui';
@@ -370,6 +371,17 @@ ${submitted.illustration === true ? '<p>Illustration space selected.</p>' : ''}
 ${copy}<a href="${studioUrl(links.novel)}?chapter=${safe(slug)}">Open latest saved chapter</a></section>`, links, true);
 }
 
+function chapterDifferences(left, right) {
+  const { changes, coarse } = compareChapterParagraphs(left.body, right.body);
+  const side = (paragraphs, label, className) => paragraphs.length
+    ? `<div class="${className}"><h3>${label}</h3>${paragraphs.map(paragraph => `<p>${safe(paragraph)}</p>`).join('')}</div>` : '';
+  return `<details class="chapter-differences"><summary>Highlighted differences</summary>
+  ${coarse ? '<p>The unmatched middle is shown as one block because this comparison exceeds the paragraph alignment limit.</p>' : ''}
+  ${changes.length ? changes.map(change => `<section class="chapter-difference">
+    ${side(change.left, 'Only on the left', 'difference-left')}
+    ${side(change.right, 'Only on the right', 'difference-right')}</section>`).join('') : '<p>The saved paragraphs match.</p>'}</details>`;
+}
+
 export function studioAlternatives(record, links, left, right, unsaved) {
   const editor = studioUrl(links.novel);
   const { draft, alternatives = [], alternativeBases = [], revision, preferredAlternative } = record;
@@ -422,6 +434,7 @@ export function studioAlternatives(record, links, left, right, unsaved) {
   <label>Right version<select name="right">${options(second.id)}</select></label>
   <button class="button" type="submit">Compare versions</button></form>` : ''}
   <div class="chapter-alternatives">${pane(first, 'Left')}${pane(second, 'Right')}</div>
+  ${second ? chapterDifferences(first, second) : ''}
   ${archived.length ? `<details><summary>Archived alternatives (${archived.length})</summary><ul>${archived.map(choice =>
     `<li>${safe(choice.name)}${management(choice, 'restore', 'Restore ' + choice.name)}</li>`).join('')}</ul></details>` : ''}
   </section>`, links, true);

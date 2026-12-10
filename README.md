@@ -6,6 +6,8 @@ The studio chapter list flags unpublished changes on chapters that are already l
 
 Open **Chapter alternatives** after saving a chapter to start a named version from the current draft or an empty editor. Choose any two versions to compare. Save each alternative independently or copy text into a new alternative. The fork retains the saved base for reference. Choose **Prefer** to make a version the default in the comparison. Archive other alternatives to remove them from the selectors and restore them from **Archived alternatives**. These actions leave the current draft and published chapter intact. A chapter can hold up to 16 alternatives, including archived versions.
 
+Open **Highlighted differences** to compare the saved paragraphs of the selected pair. The view groups adjacent additions, removals and rewrites. Very large unmatched sections appear as one block with both versions intact.
+
 ## Local preview
 
 Continue Reading saves your position in the current published chapter in this browser. When the author revises the chapter, it can follow a saved paragraph that still appears exactly once. If the paragraph is gone or repeated, Continue Reading resets to the chapter’s beginning.
