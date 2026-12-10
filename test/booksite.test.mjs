@@ -44,7 +44,24 @@ test('chapter alternatives are private, editable independently and survive a res
     revision: '', intent: 'publish' };
   assert.equal((await post('/studio', chapter)).status, 303);
   const chapterPath = '/studio?chapter=opening';
-  const revision = (await openPrivate(chapterPath)).match(/name="revision" value="([^"]+)"/)[1];
+  const chapterEditor = await openPrivate(chapterPath);
+  const revision = chapterEditor.match(/name="revision" value="([^"]+)"/)[1];
+  const draftReview = chapterPath + '&view=review-draft&alternative=review-download';
+  assert.match(chapterEditor, /Download saved draft for review/);
+  const draftProof = chapterEditor.match(/name="proof" value="([a-f0-9]{64})"/)[1];
+  assert.equal((await post(draftReview, { proof: draftProof }, { origin })).status, 401);
+  assert.equal((await post(draftReview, { proof: draftProof }, { authorization, origin: 'https://elsewhere.example' })).status, 403);
+  assert.equal((await post(draftReview + '&left=draft', { proof: draftProof })).status, 400);
+  assert.equal((await fetch(url + draftReview, { headers: { authorization } })).headers.get('content-disposition'), null);
+  const savedDraftCopy = await post(draftReview, { proof: draftProof });
+  assert.equal(savedDraftCopy.status, 200);
+  assert.equal(savedDraftCopy.headers.get('cache-control'), 'no-store');
+  assert.equal(savedDraftCopy.headers.get('content-disposition'), 'attachment; filename="booksite-saved-draft-review.json"');
+  const draftPacket = await savedDraftCopy.json();
+  assert.equal(draftPacket.schema, 'heaven-booksite/saved-draft-review/v1');
+  assert.deepEqual(draftPacket.versions.map(({ side, name, body }) => ({ side, name, body })), [
+    { side: 'draft', name: 'Current saved draft', body: 'Published river checkpoint' }
+  ]);
   const fork = chapterPath + '&alternative=fork';
   assert.equal((await post(fork, { revision, name: 'Secret', from: 'saved' }, { origin })).status, 401);
   assert.equal((await post(fork, { revision, name: 'Secret', from: 'saved' },
@@ -236,6 +253,7 @@ test('chapter alternatives are private, editable independently and survive a res
     assert.doesNotMatch(await openPrivate(draftComparison), /Private revised baseline|Private paired revision/);
   }
   assert.equal((await post(draftPairRoute, draftPair)).status, 303);
+  assert.equal((await post(draftReview, { proof: draftProof })).status, 409);
   await stop();
   url = await start();
   const reopenedPair = await openPrivate(draftComparison);

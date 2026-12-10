@@ -64,6 +64,16 @@ internal static class PolicyChecks
             "owner review attachment");
         Require(origin.AllowsStudioExport(book + "/account/novels/one" + reviewQuery, "application/json; charset=utf-8",
             reviewAttachment, 512), "member review attachment");
+        const string draftReviewQuery = "?chapter=opening&view=review-draft&alternative=review-download";
+        const string draftReviewAttachment = "attachment; filename=\"booksite-saved-draft-review.json\"";
+        Require(origin.AllowsStudioExport(book + "/studio" + draftReviewQuery, "application/json", draftReviewAttachment, 512),
+            "owner saved draft review attachment");
+        Require(origin.AllowsStudioExport(book + "/account/novels/one" + draftReviewQuery, "application/json", draftReviewAttachment, 512),
+            "member saved draft review attachment");
+        Require(!origin.AllowsStudioExport(book + "/studio" + draftReviewQuery, "application/json", reviewAttachment, 512),
+            "saved draft review rejects the paired attachment filename");
+        Require(!origin.AllowsStudioExport(book + "/studio" + draftReviewQuery + "&left=draft", "application/json", draftReviewAttachment, 512),
+            "saved draft review rejects unexpected selections");
         Require(origin.AllowsStudioExport(source, "text/plain; charset=utf-8", sourceAttachment, 3 * 1024 * 1024),
             "owner imported manuscript source");
         const string drafts = "/studio?view=draft-export";

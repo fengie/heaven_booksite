@@ -16,17 +16,18 @@ const validCheckpoint = item => validAlternativeId(item?.revision) &&
 export const validEditionDigest = value => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
 export const editionDigest = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 export function chapterReviewSnapshot(record, editionKey, left, right) {
-  if (left === right) return null;
+  const savedDraftOnly = right === undefined;
+  if (left === right || (savedDraftOnly && left !== 'draft')) return null;
   const { draft, alternatives = [], revision } = record;
-  const ids = [left, right];
+  const ids = savedDraftOnly ? [left] : [left, right];
   const versions = ids.map(id => id === 'draft' ? { name: 'Current saved draft', body: draft.body, revision } :
     alternatives.find(choice => choice.id === id && !choice.archived));
   if (!versions.every(Boolean)) return null;
   return {
-    schema: 'heaven-booksite/chapter-review/v1',
+    schema: savedDraftOnly ? 'heaven-booksite/saved-draft-review/v1' : 'heaven-booksite/chapter-review/v1',
     chapter: { number: draft.number, title: draft.title },
     versions: versions.map(({ name, body, revision: storedRevision }, index) => ({
-      side: index === 0 ? 'left' : 'right',
+      side: savedDraftOnly ? 'draft' : index === 0 ? 'left' : 'right',
       name,
       revision: editionDigest([editionKey, draft.slug, ids[index], storedRevision ?? null, name, body]),
       body

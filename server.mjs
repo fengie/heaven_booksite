@@ -366,18 +366,23 @@ export function createBooksite({ directory, origin, ownerToken, allowLoopbackPre
           if (!selected) return failure(404, 'Chapter not found', 'Choose a saved chapter in the studio.');
           if (alternativeAction === 'review-download') {
             const form = await readFields(request, 2048);
+            const savedDraftOnly = url.searchParams.get('view') === 'review-draft';
             const sides = ['left', 'right'].map(side => url.searchParams.getAll(side));
+            const invalidSelection = savedDraftOnly ? url.searchParams.size !== 3 :
+              sides.some(ids => ids.length !== 1 || (ids[0] !== 'draft' && !validAlternativeId(ids[0])));
             const proof = form?.get('proof');
-            if (form?.getAll('proof').length !== 1 || !validEditionDigest(proof) ||
-                sides.some(ids => ids.length !== 1 || (ids[0] !== 'draft' && !validAlternativeId(ids[0]))))
-              return failure(400, 'Check the review selection', 'Choose two saved versions in your chapter comparison.');
-            const snapshot = chapterReviewSnapshot(selected, scopedNavigation.novel?.slug ?? '.original', sides[0][0], sides[1][0]);
+            if (form?.getAll('proof').length !== 1 || !validEditionDigest(proof) || invalidSelection)
+              return failure(400, 'Check the review selection', 'Open the saved draft or comparison before downloading.');
+            const snapshot = chapterReviewSnapshot(selected, scopedNavigation.novel?.slug ?? '.original',
+              savedDraftOnly ? 'draft' : sides[0][0], savedDraftOnly ? undefined : sides[1][0]);
             if (!snapshot || editionDigest(snapshot) !== proof)
-              return failure(409, 'Comparison changed', 'Open the current comparison before downloading a review copy.');
+              return failure(409, savedDraftOnly ? 'Saved draft changed' : 'Comparison changed',
+                'Open the current saved version before downloading a review copy.');
             const download = JSON.stringify(snapshot, null, 2) + '\n';
+            const filename = savedDraftOnly ? 'booksite-saved-draft-review.json' : 'booksite-chapter-review.json';
             return send(200, download, {
               ...noStore, 'Content-Type': 'application/json; charset=utf-8',
-              'Content-Disposition': 'attachment; filename="booksite-chapter-review.json"',
+              'Content-Disposition': `attachment; filename="${filename}"`,
               'Content-Length': Buffer.byteLength(download)
             });
           }

@@ -16,7 +16,7 @@ Open **Highlighted differences** to compare the saved paragraphs of the selected
 
 Use **Download saved drafts** for a private text copy of the edition’s current chapter drafts in reading order. **Download preferred versions** uses each preferred alternative where one is set and otherwise uses the current draft. Both downloads contain chapter text and headings. Alternative histories and worldbuilding stay in the studio.
 
-Open **Share for review** to download a private JSON copy of the two saved versions in the comparison. The file identifies the exact revisions. A save in another tab requires reopening the comparison before downloading. Share the file with your chosen reviewer. The reviewer can read the copy without a Booksite account, and changes to the file never update the studio.
+Choose **Download saved draft for review** in the chapter editor, or **Share for review** in a comparison to download its two saved versions. The private JSON identifies the exact revisions. A save in another tab requires reopening the editor or comparison before downloading. Share the file with your chosen reviewer. The reviewer can read the copy without a Booksite account, and changes to the file never update the studio.
 
 Turn on **Scroll versions together** to keep the editors at the same relative point. Editor positions and selection offsets are remembered in the current tab, including when saving or switching versions of that chapter.
 

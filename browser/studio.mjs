@@ -576,6 +576,20 @@ test('the owner can upload, preview, publish and withdraw a chapter from a real 
   assert.match(await stalePage.getByLabel('Chapter text').inputValue(), /Revised ending\.$/);
   assert.equal(await stalePage.getByLabel('Chapter opening').inputValue(), '');
   await stalePage.close();
+  const chapterEditor = page.getByLabel('Chapter text');
+  const savedText = await chapterEditor.inputValue();
+  await chapterEditor.fill('Unsaved text must stay in the editor.');
+  const [singleReview] = await Promise.all([
+    page.waitForEvent('download'),
+    page.getByRole('button', { name: 'Download saved draft for review', exact: true }).click()
+  ]);
+  assert.equal(singleReview.suggestedFilename(), 'booksite-saved-draft-review.json');
+  const singlePacket = JSON.parse(await readFile(await singleReview.path(), 'utf8'));
+  assert.equal(singlePacket.schema, 'heaven-booksite/saved-draft-review/v1');
+  assert.equal(singlePacket.versions.length, 1);
+  assert.equal(singlePacket.versions[0].body, savedText);
+  assert.equal(await chapterEditor.inputValue(), 'Unsaved text must stay in the editor.');
+  await chapterEditor.fill(savedText);
   const [draftDownload] = await Promise.all([
     page.waitForEvent('download'),
     page.getByRole('link', { name: 'Download saved drafts', exact: true }).click()

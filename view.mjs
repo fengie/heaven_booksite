@@ -662,6 +662,7 @@ export function studio(records, selected, links, message = '', { loadedAlternati
   const novel = links.novel;
   const editor = studioUrl(novel);
   const chapter = selected?.draft;
+  const draftReview = selected && chapterReviewSnapshot(selected, novel?.slug ?? '.original', 'draft');
   const editorText = loadedAlternative?.body ?? chapter?.body ?? '';
   const sample = chapter ?? { number: null, title: 'Chapter title' };
   const openingLabel = opening => opening[0].toUpperCase() + opening.slice(1);
@@ -718,6 +719,9 @@ ${chapter ? `<a href="${editor}?chapter=${chapter.slug}&amp;view=preview">Previe
 ${selected?.sourceDigest ? `<a href="${editor}?chapter=${chapter.slug}&amp;view=fork-base">Preview edition base</a>` : ''}
 ${selected?.published ? `<a href="${chapterUrl(selected.published, novel)}">View published chapter</a>` : ''}</div>
 </form>
+${draftReview ? `<form method="post" action="${editor}?chapter=${chapter.slug}&amp;view=review-draft&amp;alternative=review-download">
+<input type="hidden" name="proof" value="${editionDigest(draftReview)}">
+<button class="button" type="submit">Download saved draft for review</button></form>` : ''}
 ${selected?.published ? `<details class="unpublish"><summary>Take the chapter offline</summary>
 <form method="post" action="${editor}"><input type="hidden" name="slug" value="${chapter.slug}">
 <input type="hidden" name="revision" value="${safe(selected.revision)}">
