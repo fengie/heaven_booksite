@@ -69,6 +69,8 @@ test('invited accounts can discuss published chapters and posts within their own
   }
   assert.equal((await fetch(url + foreignEdition.replace('/account/', '/studio/'),
     { headers: { authorization } })).status, 400);
+  assert.equal((await post('/account/novels', { ...novel, slug: 'foreign-fork', forkFrom: 'reader-story' },
+    { cookie: secondCookie })).status, 404);
   assert.equal((await post(novelEditor, { ...chapter, intent: 'publish' }, { cookie: secondCookie })).status, 404);
   const editor = await (await fetch(url + novelEditor + '?chapter=sample', { headers: { cookie } })).text();
   const revision = editor.match(/name="revision" value="([^"]+)"/)[1];

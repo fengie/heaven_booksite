@@ -14,6 +14,8 @@ Open **Saved revisions** on an alternative to read its earlier text. **Restore a
 
 Use **Manage novels → Compare editions** to compare saved drafts from two novels you author. Select the corresponding chapters yourself, including split chapters or an unmatched passage. The comparison reads the saved revisions and does not change either edition or its published chapters.
 
+When creating a novel, use **Start from** to fork the saved drafts of another novel you author. Each inherited chapter starts private. Edits are stored separately, and **Preview edition base** still opens the text saved at the fork. The fork carries chapter text and layout. Posts, discussions, publication snapshots, and alternative histories stay with the original novel.
+
 ## Local preview
 
 Continue Reading saves your position in the current published chapter in this browser. When the author revises the chapter, it can follow a saved paragraph that still appears exactly once. If the paragraph is gone or repeated, Continue Reading resets to the chapter’s beginning.

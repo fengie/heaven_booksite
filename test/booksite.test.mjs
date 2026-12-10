@@ -200,6 +200,33 @@ test('owner novels preserve existing chapters and give each novel a private draf
     { headers: { authorization } })).status, 404);
   assert.equal((await fetch(url + compare + '&rightChapter=first&rightChapter=first',
     { headers: { authorization } })).status, 400);
+  const forkRequest = { slug: 'second-edition', title: 'Second edition', synopsis: '', forkFrom: 'second-novel' };
+  const forks = await Promise.all([post('/studio/novels', forkRequest), post('/studio/novels', forkRequest)]);
+  assert.deepEqual(forks.map(response => response.status).sort(), [303, 409]);
+  const forkEditor = '/studio/novels/second-edition';
+  const sourceEdit = await (await fetch(url + editor + '?chapter=first', { headers: { authorization } })).text();
+  const sourceRevision = sourceEdit.match(/name="revision" value="([^"]+)"/)[1];
+  assert.equal((await post(editor, { ...chapter, revision: sourceRevision, body: 'New source prose.', intent: 'draft' })).status, 303);
+  const forkEdit = await (await fetch(url + forkEditor + '?chapter=first', { headers: { authorization } })).text();
+  assert.match(forkEdit, /Second novel prose/);
+  assert.doesNotMatch(forkEdit, /New source prose/);
+  assert.equal((await fetch(url + '/novels/second-edition')).status, 404);
+  const forkRevision = forkEdit.match(/name="revision" value="([^"]+)"/)[1];
+  assert.equal((await post(forkEditor, { ...chapter, number: '4', revision: forkRevision,
+    body: 'Independent fork prose.', intent: 'draft' })).status, 303);
+  await stop();
+  url = await start();
+  const frozenPath = forkEditor + '?chapter=first&view=fork-base';
+  assert.equal((await fetch(url + frozenPath)).status, 401);
+  const frozen = await (await fetch(url + frozenPath, { headers: { authorization } })).text();
+  assert.match(frozen, /Private edition base/);
+  assert.match(frozen, /Second novel prose/);
+  assert.doesNotMatch(frozen, /Independent fork prose|New source prose/);
+  const editedFork = await (await fetch(url + forkEditor + '?chapter=first', { headers: { authorization } })).text();
+  assert.match(editedFork, /Independent fork prose/);
+  assert.match(editedFork, /name="number"[^>]+value="4"/);
+  assert.match(await (await fetch(url + novel + '/read/first')).text(), /Second novel prose/);
+  assert.equal((await fetch(url + '/novels/second-edition/read/first')).status, 404);
 });
 
 test('drafts are private, explicit publication persists, and stale edits cannot replace it', async t => {

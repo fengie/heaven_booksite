@@ -123,6 +123,9 @@ ${novels.length >= (person ? 2 : 1) ? `<p><a href="${prefix}?view=editions">Comp
 <label>Novel URL slug<input name="slug" required maxlength="96" pattern="[a-z0-9]+(-[a-z0-9]+)*"></label>
 <label>Novel title<input name="title" required maxlength="160"></label>
 <label>Synopsis<textarea name="synopsis" rows="5" maxlength="1500"></textarea></label>
+<label>Start from<select name="forkFrom"><option value="">Empty novel</option>
+${person ? '' : `<option value=".original">${title}</option>`}${novels.map(novel =>
+  `<option value="${novel.slug}">${safe(novel.title)}</option>`).join('')}</select></label>
 <button class="button primary" type="submit">Create novel</button></form></section>`, links, true);
 }
 
@@ -386,10 +389,10 @@ ${chapterHeading(chapter, opening, 'h1', novel)}${readingControls}
 ${navigation}${chapterIllustration(chapter, opening)}${chapterProse(chapter, opening, true)}${chapterTurns}${discussionView(links.discussion)}</article>`, links);
 }
 
-export function draftPreview(chapter, links, { unsaved = false } = {}) {
+export function draftPreview(chapter, links, { unsaved = false, forkBase = false } = {}) {
   const opening = selectChapterOpening(chapter, links.novel);
   const notice = unsaved ? 'Unsaved preview. Your changes are still in the editor tab.' :
-    `Private draft preview · <a href="${studioUrl(links.novel)}?chapter=${chapter.slug}">Return to editor</a>`;
+    `${forkBase ? 'Private edition base' : 'Private draft preview'} · <a href="${studioUrl(links.novel)}?chapter=${chapter.slug}">Return to editor</a>`;
   return layout('Draft preview', `<article class="reader" data-reading-preview>
 <p class="notice">${notice}</p>
 ${chapterHeading(chapter, opening, 'h1', links.novel)}${readingControls}
@@ -548,6 +551,7 @@ ${records.length ? `<ul>${chapterList}</ul>` : '<p>No chapters yet.</p>'}</aside
 <button class="button primary" name="intent" value="publish">Publish chapter</button>
 ${chapter ? `<a href="${editor}?chapter=${chapter.slug}&amp;view=preview">Preview saved draft</a>
 <a href="${editor}?chapter=${chapter.slug}&amp;view=alternatives">Chapter alternatives</a>` : ''}
+${selected?.sourceDigest ? `<a href="${editor}?chapter=${chapter.slug}&amp;view=fork-base">Preview edition base</a>` : ''}
 ${selected?.published ? `<a href="${chapterUrl(selected.published, novel)}">View published chapter</a>` : ''}</div>
 </form>
 ${selected?.published ? `<details class="unpublish"><summary>Take the chapter offline</summary>

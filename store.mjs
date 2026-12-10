@@ -1,6 +1,6 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { constants } from 'node:fs';
-import { access, link, mkdir, open, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises';
+import { access, link, mkdir, open, readFile, readdir, rename, rm, rmdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { memberHandle } from './community.mjs';
 
@@ -22,6 +22,7 @@ async function syncDirectory(directory) {
 
 export function createNovelCatalog(directory) {
   const root = join(directory, '.novels');
+  const editionBases = join(root, '.edition-bases');
   const libraries = new Map();
   const edits = new Map();
   const folder = slug => join(root, slug);
@@ -32,7 +33,10 @@ export function createNovelCatalog(directory) {
       if (novel.slug !== slug || typeof novel.title !== 'string' || !novel.title ||
           typeof novel.synopsis !== 'string' || (novel.owner !== undefined &&
           (typeof novel.owner !== 'string' || novel.owner === 'owner' || !memberHandle.test(novel.owner) ||
-            typeof novel.authorName !== 'string' || !novel.authorName))) throw new Error('Invalid saved novel.');
+            typeof novel.authorName !== 'string' || !novel.authorName)) ||
+          (novel.edition !== undefined && (!validAlternativeId(novel.edition?.id) ||
+            !(novel.edition.source === '.original' || validSlug(novel.edition.source)))))
+        throw new Error('Invalid saved novel.');
       return novel;
     } catch (error) {
       if (error.code === 'ENOENT') return null;
@@ -88,12 +92,56 @@ export function createNovelCatalog(directory) {
       if (edits.get(slug) === operation) edits.delete(slug);
     });
   }
-  function chapters(slug) {
+  function chapters(novel) {
+    const { slug, edition } = novel;
     if (!validSlug(slug)) throw new Error('Invalid novel address.');
-    if (!libraries.has(slug)) libraries.set(slug, createLibrary(join(folder(slug), 'chapters')));
+    if (edition && !validAlternativeId(edition.id)) throw new Error('Invalid edition base.');
+    if (!libraries.has(slug)) libraries.set(slug, createLibrary(join(folder(slug), 'chapters'),
+      edition ? join(editionBases, edition.id) : undefined));
     return libraries.get(slug);
   }
-  return { read, list, create, edit, chapters };
+  async function forkEdition(novel, source, sourceKey) {
+    if (!validSlug(novel.slug) || !(sourceKey === '.original' || validSlug(sourceKey)))
+      throw new Error('Invalid edition address.');
+    if (await read(novel.slug)) return 'exists';
+    const id = randomUUID();
+    const base = join(editionBases, id);
+    await mkdir(editionBases, { recursive: true, mode: 0o700 });
+    await mkdir(base, { mode: 0o700 });
+    const written = [];
+    let publicationStarted = false;
+    let visible = false;
+    try {
+      await source.snapshotDrafts(async record => {
+        const draft = record.draft;
+        const file = join(base, draft.slug + '.json');
+        written.push(file);
+        await writeFile(file, JSON.stringify({
+          revision: randomUUID(), draft, published: null,
+          sourceRevision: record.revision ?? null,
+          sourceDigest: createHash('sha256').update(JSON.stringify(draft)).digest('hex')
+        }) + '\n', { flag: 'wx', mode: 0o600, flush: true });
+      });
+      if (written.length === 0) return 'empty';
+      await syncDirectory(base);
+      await syncDirectory(editionBases);
+      publicationStarted = true;
+      visible = await create({ ...novel, edition: { id, source: sourceKey } });
+      publicationStarted = false;
+      return visible ? 'created' : 'exists';
+    } finally {
+      // A failure after the marker link is uncertain. Keep its immutable base
+      // unless the local record can positively show it belongs to another fork.
+      if (!visible) {
+        const current = publicationStarted ? await read(novel.slug).catch(() => undefined) : null;
+        if (current !== undefined && current?.edition?.id !== id) {
+          for (const file of written) await rm(file, { force: true });
+          await rmdir(base);
+        }
+      }
+    }
+  }
+  return { read, list, create, edit, chapters, forkEdition };
 }
 
 const validStoredChapter = (chapter, slug) => chapter?.slug === slug &&
@@ -114,21 +162,22 @@ const recordMetadata = record => ({
       (record.draft.opening ?? '') !== (record.published.opening ?? '')))
 });
 
-export function createLibrary(directory) {
+export function createLibrary(directory, baseDirectory) {
   let pending = Promise.resolve();
   let indexPromise;
   const historyDirectory = join(directory, '.chapter-revisions');
   const checkpointFile = revision => join(historyDirectory, revision + '.json');
 
   async function ready() {
+    if (baseDirectory) await access(baseDirectory, constants.R_OK);
     await mkdir(directory, { recursive: true, mode: 0o700 });
     await access(directory, constants.R_OK | constants.W_OK);
   }
 
-  async function read(slug) {
+  async function readRecord(location, slug) {
     if (!validSlug(slug)) return null;
     try {
-      const record = JSON.parse(await readFile(join(directory, slug + '.json'), 'utf8'));
+      const record = JSON.parse(await readFile(join(location, slug + '.json'), 'utf8'));
       if (!validStoredChapter(record?.draft, slug) || (record.published != null && !validStoredChapter(record.published, slug)))
         throw new Error('Invalid saved chapter record.');
       if (record.alternatives !== undefined && (!Array.isArray(record.alternatives) ||
@@ -154,12 +203,23 @@ export function createLibrary(directory) {
     }
   }
 
+  async function readForkBase(slug) {
+    if (!baseDirectory) return null;
+    const record = await readRecord(baseDirectory, slug);
+    if (record && (record.published !== null ||
+        record.sourceDigest !== createHash('sha256').update(JSON.stringify(record.draft)).digest('hex')))
+      throw new Error('Invalid private edition base.');
+    return record;
+  }
+  const read = async slug => await readRecord(directory, slug) ?? readForkBase(slug);
+
   async function loadIndex() {
     await ready();
     const files = await readdir(directory, { withFileTypes: true });
-    const slugs = files.filter(file => file.isFile() && file.name.endsWith('.json'))
-      .map(file => file.name.slice(0, -5)).filter(validSlug);
-    const entries = await Promise.all(slugs.map(async slug => {
+    if (baseDirectory) files.push(...await readdir(baseDirectory, { withFileTypes: true }));
+    const slugs = new Set(files.filter(file => file.isFile() && file.name.endsWith('.json'))
+      .map(file => file.name.slice(0, -5)).filter(validSlug));
+    const entries = await Promise.all([...slugs].map(async slug => {
       const record = await read(slug);
       return record && [slug, recordMetadata(record)];
     }));
@@ -176,6 +236,18 @@ export function createLibrary(directory) {
 
   async function list() {
     return Array.from((await index()).values());
+  }
+
+  function snapshotDrafts(visit) {
+    const operation = pending.then(async () => {
+      for (const slug of (await index()).keys()) {
+        const record = await read(slug);
+        if (!record) throw new Error('An edition source chapter disappeared during the fork.');
+        await visit(record);
+      }
+    });
+    pending = operation.catch(() => {});
+    return operation;
   }
 
   function change(slug, update) {
@@ -296,6 +368,6 @@ export function createLibrary(directory) {
     });
   }
 
-  return { read, list, ready, save, forkAlternative, saveAlternative, manageAlternative,
+  return { read, list, ready, save, readForkBase, snapshotDrafts, forkAlternative, saveAlternative, manageAlternative,
     readAlternativeCheckpoint, restoreAlternativeCheckpoint };
 }

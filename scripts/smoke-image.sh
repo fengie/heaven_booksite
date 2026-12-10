@@ -163,6 +163,20 @@ verify_checkpoint() {
   test "$(curl --silent --show-error --max-time 5 --output /dev/null --write-out '%{http_code}' "$path")" = 401
 }
 verify_checkpoint
+test "$(curl --silent --show-error --max-time 5 --output /dev/null --write-out '%{http_code}' \
+  --user "owner:$token" --header "Origin: $origin" --data-urlencode 'slug=smoke-edition' \
+  --data-urlencode 'title=Smoke edition' --data-urlencode 'synopsis=' --data-urlencode 'forkFrom=.original' \
+  "$url/studio/novels")" = 303
+verify_edition() {
+  local base="$url/studio/novels/smoke-edition?chapter=smoke-chapter&view=fork-base"
+  local preview
+  preview=$(curl --fail --silent --show-error --max-time 5 --user "owner:$token" "$base")
+  [[ "$preview" == *"Private edition base"* && "$preview" == *"Synthetic private revision."* ]]
+  test "$(curl --silent --show-error --max-time 5 --output /dev/null --write-out '%{http_code}' "$base")" = 401
+  test "$(curl --silent --show-error --max-time 5 --output /dev/null --write-out '%{http_code}' \
+    "$url/novels/smoke-edition/read/smoke-chapter")" = 404
+}
+verify_edition
 community_fixture=$(BOOKSITE_OWNER_TOKEN="$token" node "$(dirname "$0")/smoke-community.mjs" seed "$url" "$origin")
 
 docker stop "$container" >/dev/null
@@ -192,7 +206,7 @@ verify_compose_release() {
   verify_public_chapter
   verify_private_preview
   verify_chapter_permissions
-  if [[ "$1" == "$image" ]]; then verify_checkpoint; fi
+  if [[ "$1" == "$image" ]]; then verify_checkpoint; verify_edition; fi
 }
 verify_compose_release "$image" "$revision"
 printf '%s' "$community_fixture" | BOOKSITE_OWNER_TOKEN="$token" node "$(dirname "$0")/smoke-community.mjs" verify "$url" "$origin"

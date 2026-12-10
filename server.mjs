@@ -172,7 +172,7 @@ export function createBooksite({ directory, origin, ownerToken, allowLoopbackPre
   const publishedNovels = async owner => (await Promise.all((await novels.list())
     .filter(novel => owner === undefined || (novel.owner ?? 'owner') === owner)
     .map(async novel => await novelVisible(novel) ?
-      { novel, chapters: await publishedChapters(novels.chapters(novel.slug)) } : null)))
+      { novel, chapters: await publishedChapters(novels.chapters(novel)) } : null)))
     .filter(entry => entry?.chapters.length);
   async function postWorks(owner) {
     const works = (await publishedNovels(owner)).map(({ novel }) => ({
@@ -369,6 +369,11 @@ export function createBooksite({ directory, origin, ownerToken, allowLoopbackPre
         if (!reading) return allowRead();
         const selected = slug ? await active.read(slug) : null;
         if (slug && !selected) return failure(404, 'Chapter not found', 'Choose a saved chapter in the studio.');
+        if (selected && url.searchParams.get('view') === 'fork-base') {
+          const base = await active.readForkBase(slug);
+          return base ? send(200, draftPreview(base.draft, scopedNavigation, { forkBase: true }), noStore) :
+            failure(404, 'Fork base not found', 'Choose a chapter inherited from the source edition.');
+        }
         if (selected && url.searchParams.get('view') === 'preview')
           return send(200, draftPreview(selected.draft, scopedNavigation), noStore);
         if (selected && url.searchParams.get('view') === 'alternative-history') {
@@ -402,7 +407,7 @@ export function createBooksite({ directory, origin, ownerToken, allowLoopbackPre
                 if (wanted.some(slugs => slugs.length > 4 || new Set(slugs).size !== slugs.length || !slugs.every(validSlug)))
                   return failure(400, 'Check the chapter selection', 'Choose up to four distinct chapters on each side.');
                 for (const [i, edition] of requested.entries()) {
-                  const active = edition.novel ? novels.chapters(edition.key) : library;
+                  const active = edition.novel ? novels.chapters(edition.novel) : library;
                   const outline = ordered((await active.list()).map(record => record.draft));
                   const chosen = new Set(wanted[i]);
                   const chapters = await Promise.all(outline.filter(chapter => chosen.has(chapter.slug))
@@ -423,7 +428,19 @@ export function createBooksite({ directory, origin, ownerToken, allowLoopbackPre
           if (!validSlug(slug) || !details) return failure(400, 'Check the novel fields', 'Use a URL slug, a title, and a short synopsis.');
           const novel = { slug, ...details };
           if (person) Object.assign(novel, { owner, authorName: person.name });
-          if (!await novels.create(novel)) return failure(409, 'Novel address already used', 'Choose another novel URL slug.');
+          const sourceKey = form.getAll('forkFrom').length <= 1 ? form.get('forkFrom') ?? '' : null;
+          if (sourceKey === null) return failure(400, 'Check the source edition', 'Choose one source edition.');
+          if (sourceKey) {
+            const sourceNovel = await novels.read(sourceKey);
+            const source = sourceKey === '.original' && !person ? library :
+              sourceNovel && (sourceNovel.owner ?? 'owner') === owner ? novels.chapters(sourceNovel) : null;
+            if (!source) return failure(404, 'Source edition not found', 'Choose an edition you author.');
+            const result = await novels.forkEdition(novel, source, sourceKey);
+            if (result === 'empty') return failure(409, 'No saved chapters', 'Save a chapter in the source edition before forking it.');
+            if (result !== 'created') return failure(409, 'Novel address already used', 'Choose another novel URL slug.');
+          } else if (!await novels.create(novel)) {
+            return failure(409, 'Novel address already used', 'Choose another novel URL slug.');
+          }
           return send(303, '', { ...noStore, Location: prefix + '/' + novel.slug });
         }
         const selected = /^([^/]+)(\/settings)?$/.exec(route.slice(prefix.length + 1));
@@ -451,7 +468,7 @@ export function createBooksite({ directory, origin, ownerToken, allowLoopbackPre
           if (result === 'conflict') return send(409, editNovelDetails(novel, links, { submitted: details }), noStore);
           return send(303, '', { ...noStore, Location: route + '?status=saved' });
         }
-        return await chapterEditor(novels.chapters(novel.slug), { ...navigation, novel });
+        return await chapterEditor(novels.chapters(novel), { ...navigation, novel });
       };
       if (route === '/healthz' && reading) {
         const headers = { ...noStore, 'Content-Type': 'text/plain; charset=utf-8' };
@@ -571,7 +588,7 @@ export function createBooksite({ directory, origin, ownerToken, allowLoopbackPre
       if (novelRoute) {
         const novel = await novels.read(novelRoute[1]);
         if (novel && await novelVisible(novel)) {
-          const active = novels.chapters(novel.slug);
+          const active = novels.chapters(novel);
           const chapters = await publishedChapters(active);
           const scopedNavigation = { ...navigation, novel };
           if (!novelRoute[2] && chapters.length) {

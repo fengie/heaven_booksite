@@ -708,6 +708,17 @@ test('the owner can upload, preview, publish and withdraw a chapter from a real 
   assert.equal(await page.getByLabel('Saved text').last().inputValue(), prose);
   await page.setViewportSize({ width: 320, height: 840 });
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 320);
+  await page.getByRole('link', { name: 'Manage novels' }).click();
+  await page.getByLabel('Novel URL slug').fill('browser-edition');
+  await page.getByLabel('Novel title').fill('Browser edition');
+  await page.getByLabel('Start from').selectOption('.original');
+  await page.getByRole('button', { name: 'Create novel' }).click();
+  await page.waitForURL('/studio/novels/browser-edition');
+  await page.getByRole('link', { name: 'Synthetic Chapter', exact: true }).click();
+  await page.getByRole('link', { name: 'Preview edition base' }).click();
+  await page.getByText('Private edition base', { exact: false }).waitFor();
+  assert.match(await page.locator('.prose').textContent(), /Synthetic text/);
+  assert.equal((await fetch(origin + '/novels/browser-edition')).status, 404);
   await page.setViewportSize({ width: 1200, height: 900 });
   await page.goto('/chapters');
   assert.equal(await page.getByRole('link', { name: /Continue reading/ }).count(), 0);
