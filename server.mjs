@@ -6,9 +6,9 @@ import { pathToFileURL } from 'node:url';
 import { chapterOpenings } from './chapter-design.mjs';
 import { commentId, createCommunity, memberHandle } from './community.mjs';
 import { createProfile, imageForPost, maxImageBytes, postId } from './profile.mjs';
-import { createLibrary, createNovelCatalog, validSlug } from './store.mjs';
+import { createLibrary, createNovelCatalog, validAlternativeId, validSlug } from './store.mjs';
 import { draftPreview, editNovelDetails, editProfilePost, home, index, inviteStudio, layout, installApp, novelShelf, novelStudio, ordered, profilePage,
-  profilePost, profileStudio, reader, signInPage, sitemap, studio, studioConflict, title } from './view.mjs';
+  profilePost, profileStudio, reader, signInPage, sitemap, studio, studioAlternatives, studioConflict, title } from './view.mjs';
 
 const maxBodyBytes = 2 * 1024 * 1024;
 const maxConcurrentPostUploads = 2;
@@ -302,6 +302,40 @@ export function createBooksite({ directory, origin, ownerToken, allowLoopbackPre
         return failure(404, 'Page not found', 'Open the profile studio to manage posts.');
       };
       const chapterEditor = async (active, scopedNavigation) => {
+        const slug = url.searchParams.get('chapter');
+        const alternativeAction = url.searchParams.get('alternative');
+        if (writing && alternativeAction !== null) {
+          const selected = validSlug(slug) ? await active.read(slug) : null;
+          if (!selected) return failure(404, 'Chapter not found', 'Choose a saved chapter in the studio.');
+          const form = await readFields(request);
+          const field = key => form?.getAll(key).length === 1 ? form.get(key) : null;
+          const revision = field('revision');
+          const name = field('name')?.trim();
+          const invalid = () => failure(400, 'Check the alternative', 'Use a name of up to 80 characters and text within the chapter limit.');
+          if (!name || name.length > 80 || (revision !== '' && !validAlternativeId(revision))) return invalid();
+          const comparison = new URLSearchParams({ chapter: slug, view: 'alternatives' });
+          const returnTo = () => send(303, '', { ...noStore, Location: route + '?' + comparison });
+          if (alternativeAction === 'fork') {
+            const from = field('from');
+            if (from !== 'saved' && from !== 'empty') return invalid();
+            const id = await active.forkAlternative(slug, name, revision, from === 'empty');
+            if (!id) return failure(409, 'Alternative not created', 'Reload the saved chapter or check its alternative limit.');
+            comparison.set('right', id);
+            return returnTo();
+          }
+          if (alternativeAction !== 'save') return invalid();
+          const id = field('id');
+          const body = field('body')?.replaceAll('\r\n', '\n');
+          if (!validAlternativeId(id) || !validAlternativeId(revision) || body === undefined || body.length > 180000)
+            return invalid();
+          for (const side of ['left', 'right']) {
+            const choice = url.searchParams.get(side);
+            if (choice === 'draft' || validAlternativeId(choice)) comparison.set(side, choice);
+          }
+          if (await active.saveAlternative(slug, id, revision, name, body)) return returnTo();
+          return send(409, studioAlternatives(await active.read(slug), scopedNavigation,
+            comparison.get('left'), comparison.get('right'), { name, body }), noStore);
+        }
         if (writing) {
           const input = await readForm(request);
           if (!input) return failure(400, 'Check the chapter fields', 'Use a unique chapter slug, a title, and a text file within the upload limit.');
@@ -311,11 +345,13 @@ export function createBooksite({ directory, origin, ownerToken, allowLoopbackPre
           return send(303, '', { ...noStore, Location: route + '?chapter=' + input.slug + '&status=' + input.intent });
         }
         if (!reading) return allowRead();
-        const slug = url.searchParams.get('chapter');
         const selected = slug ? await active.read(slug) : null;
         if (slug && !selected) return failure(404, 'Chapter not found', 'Choose a saved chapter in the studio.');
         if (selected && url.searchParams.get('view') === 'preview')
           return send(200, draftPreview(selected.draft, scopedNavigation), noStore);
+        if (selected && url.searchParams.get('view') === 'alternatives')
+          return send(200, studioAlternatives(selected, scopedNavigation, url.searchParams.get('left'),
+            url.searchParams.get('right')), noStore);
         const message = studioMessages.get(url.searchParams.get('status'));
         const records = (await active.list()).sort((a, b) => a.draft.number - b.draft.number);
         return send(200, studio(records, selected, scopedNavigation, message), noStore);

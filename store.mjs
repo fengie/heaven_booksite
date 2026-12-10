@@ -6,6 +6,9 @@ import { memberHandle } from './community.mjs';
 
 export const slugPattern = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 export const validSlug = slug => typeof slug === 'string' && slug.length <= 96 && slugPattern.test(slug);
+export const validAlternativeId = id => typeof id === 'string' &&
+  /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(id);
+const maxAlternatives = 16;
 
 export function createNovelCatalog(directory) {
   const root = join(directory, '.novels');
@@ -116,6 +119,18 @@ export function createLibrary(directory) {
       const record = JSON.parse(await readFile(join(directory, slug + '.json'), 'utf8'));
       if (!validStoredChapter(record?.draft, slug) || (record.published != null && !validStoredChapter(record.published, slug)))
         throw new Error('Invalid saved chapter record.');
+      if (record.alternatives !== undefined && (!Array.isArray(record.alternatives) ||
+          record.alternatives.length > maxAlternatives || !record.alternatives.every(alternative =>
+            validAlternativeId(alternative?.id) && validAlternativeId(alternative.revision) &&
+            typeof alternative.baseRevision === 'string' && typeof alternative.name === 'string' &&
+            alternative.name.length > 0 && alternative.name.length <= 80 &&
+            typeof alternative.body === 'string' && alternative.body.length <= 180000) ||
+          new Set(record.alternatives.map(alternative => alternative.id)).size !== record.alternatives.length))
+        throw new Error('Invalid saved chapter alternatives.');
+      if (record.alternativeBases !== undefined && (!Array.isArray(record.alternativeBases) ||
+          record.alternativeBases.length > maxAlternatives || !record.alternativeBases.every(base =>
+            typeof base?.revision === 'string' && validStoredChapter(base.chapter, slug))))
+        throw new Error('Invalid saved chapter alternative bases.');
       return record;
     } catch (error) {
       if (error.code === 'ENOENT') return null;
@@ -147,17 +162,13 @@ export function createLibrary(directory) {
     return Array.from((await index()).values());
   }
 
-  function save(slug, chapter, intent, revision) {
+  function change(slug, update) {
     const operation = pending.then(async () => {
       await ready();
       const previous = await read(slug);
-      if ((previous?.revision ?? '') !== revision || (intent === 'unpublish' && !previous?.published)) return false;
+      const next = update(previous);
+      if (!next) return false;
       const entries = await index();
-      const next = {
-        revision: randomUUID(),
-        draft: intent === 'unpublish' ? previous.draft : chapter,
-        published: intent === 'publish' ? chapter : intent === 'unpublish' ? null : previous?.published ?? null
-      };
       const temp = join(directory, '.' + randomUUID() + '.tmp');
       try {
         await writeFile(temp, JSON.stringify(next) + '\n', { flag: 'wx', mode: 0o600, flush: true });
@@ -183,5 +194,40 @@ export function createLibrary(directory) {
     return operation;
   }
 
-  return { read, list, ready, save };
+  function save(slug, chapter, intent, revision) {
+    return change(slug, previous => {
+      if ((previous?.revision ?? '') !== revision || (intent === 'unpublish' && !previous?.published)) return false;
+      return {
+        ...previous,
+        revision: randomUUID(),
+        draft: intent === 'unpublish' ? previous.draft : chapter,
+        published: intent === 'publish' ? chapter : intent === 'unpublish' ? null : previous?.published ?? null
+      };
+    });
+  }
+
+  async function forkAlternative(slug, name, revision, empty) {
+    const id = randomUUID();
+    const saved = await change(slug, previous => {
+      const alternatives = previous?.alternatives ?? [];
+      if (!previous || (previous.revision ?? '') !== revision || alternatives.length >= maxAlternatives) return false;
+      const bases = previous.alternativeBases ?? [];
+      return { ...previous, alternativeBases: bases.some(base => base.revision === revision)
+        ? bases : [...bases, { revision, chapter: previous.draft }], alternatives: [...alternatives, {
+        id, name, revision: randomUUID(), baseRevision: revision, body: empty ? '' : previous.draft.body
+      }] };
+    });
+    return saved ? id : null;
+  }
+
+  function saveAlternative(slug, id, revision, name, body) {
+    return change(slug, previous => {
+      const alternatives = previous?.alternatives;
+      if (!alternatives?.some(alternative => alternative.id === id && alternative.revision === revision)) return false;
+      return { ...previous, alternatives: alternatives.map(alternative => alternative.id === id
+        ? { ...alternative, name, body, revision: randomUUID() } : alternative) };
+    });
+  }
+
+  return { read, list, ready, save, forkAlternative, saveAlternative };
 }

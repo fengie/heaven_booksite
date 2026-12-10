@@ -1,3 +1,24 @@
+const alternativeForms = Array.from(document.querySelectorAll('[data-alternative-editor]'));
+if (alternativeForms.length) {
+  const changed = form => ['name', 'body'].some(key => {
+    const field = form.elements[key];
+    return field.value !== field.defaultValue;
+  });
+  const guard = event => { event.preventDefault(); event.returnValue = true; };
+  const sync = () => {
+    if (alternativeForms.some(changed)) window.addEventListener('beforeunload', guard);
+    else window.removeEventListener('beforeunload', guard);
+  };
+  for (const form of alternativeForms) {
+    form.addEventListener('input', sync);
+    form.addEventListener('submit', () => {
+      if (!alternativeForms.some(other => other !== form && changed(other)))
+        window.removeEventListener('beforeunload', guard);
+    });
+  }
+  window.addEventListener('pageshow', sync);
+}
+
 const fileInput = document.querySelector('[data-import]');
 if (fileInput) {
   const form = fileInput.form;

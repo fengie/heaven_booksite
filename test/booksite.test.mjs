@@ -18,6 +18,71 @@ test('author studio HTTP is available only as an explicitly selected loopback pr
   }
 });
 
+test('chapter alternatives are private, editable independently and survive a restart', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'booksite-alternatives-'));
+  const ownerToken = 'synthetic-owner-token-for-test-only-1234';
+  const authorization = 'Basic ' + Buffer.from('owner:' + ownerToken).toString('base64');
+  const origin = 'https://booksite.example.test';
+  let site;
+  const stop = () => new Promise(resolve => site.close(resolve));
+  t.after(async () => {
+    if (site?.listening) await stop();
+    await rm(directory, { recursive: true, force: true, maxRetries: 3 });
+  });
+  async function start() {
+    site = createBooksite({ directory, origin, ownerToken });
+    await new Promise(resolve => site.listen(0, '127.0.0.1', resolve));
+    return 'http://127.0.0.1:' + site.address().port;
+  }
+  let url = await start();
+  const post = (path, fields, headers = { authorization, origin }) => fetch(url + path, {
+    method: 'POST', redirect: 'manual', headers, body: new URLSearchParams(fields)
+  });
+  const openPrivate = async path => (await fetch(url + path, { headers: { authorization } })).text();
+  const chapter = { number: '0', slug: 'opening', title: 'Opening', body: 'Published river checkpoint',
+    revision: '', intent: 'publish' };
+  assert.equal((await post('/studio', chapter)).status, 303);
+  const chapterPath = '/studio?chapter=opening';
+  const revision = (await openPrivate(chapterPath)).match(/name="revision" value="([^"]+)"/)[1];
+  const fork = chapterPath + '&alternative=fork';
+  assert.equal((await post(fork, { revision, name: 'Secret', from: 'saved' }, { origin })).status, 401);
+  assert.equal((await post(fork, { revision, name: 'Secret', from: 'saved' },
+    { authorization, origin: 'https://elsewhere.example' })).status, 403);
+  async function createAlternative(name, from) {
+    const result = await post(fork, { revision, name, from });
+    assert.equal(result.status, 303);
+    return new URL(result.headers.get('location'), url).searchParams.get('right');
+  }
+  const first = await createAlternative('First <private>', 'saved');
+  const second = await createAlternative('Second private', 'empty');
+  assert.notEqual(first, second);
+  const compare = chapterPath + '&view=alternatives&left=' + first + '&right=' + second;
+  const page = await openPrivate(compare);
+  assert.match(page, /First &lt;private&gt;/);
+  assert.match(page, /<textarea name="body"[^>]*>Published river checkpoint<\/textarea>/);
+  assert.match(page, /<textarea name="body"[^>]*><\/textarea>/);
+  const altRevision = page.match(new RegExp('name="id" value="' + first + '"><input type="hidden" name="revision" value="([^"]+)"'))[1];
+  const edit = { id: first, revision: altRevision, name: 'Renamed option', body: 'Private alternate passage' };
+  const saves = await Promise.all([post(compare + '&alternative=save', edit),
+    post(compare + '&alternative=save', { ...edit, body: 'Other unsaved passage' })]);
+  assert.deepEqual(saves.map(response => response.status).sort(), [303, 409]);
+  const conflict = await saves.find(response => response.status === 409).text();
+  assert.match(conflict, /Copy your unsaved text/);
+  assert.match(conflict, /Private alternate passage|Other unsaved passage/);
+  assert.equal((await post('/studio', { ...chapter, revision, intent: 'draft', body: 'New current draft' })).status, 303);
+  assert.equal((await post(fork, { revision, name: 'Stale fork', from: 'saved' })).status, 409);
+  await stop();
+  url = await start();
+  const restored = await openPrivate(compare);
+  assert.match(restored, /Renamed option/);
+  assert.match(restored, /Second private/);
+  assert.match(restored, /Original text<textarea[^>]*>Published river checkpoint<\/textarea>/);
+  const publicPage = await (await fetch(url + '/read/opening')).text();
+  assert.match(publicPage, /Published river checkpoint/);
+  assert.doesNotMatch(publicPage, /alternate passage|unsaved passage|Renamed option|New current draft/);
+  assert.equal((await fetch(url + compare)).status, 401);
+});
+
 test('owner novels preserve existing chapters and give each novel a private draft namespace', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'booksite-novels-'));
   const ownerToken = 'synthetic-owner-token-for-test-only-1234';

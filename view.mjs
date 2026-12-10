@@ -370,6 +370,47 @@ ${submitted.illustration === true ? '<p>Illustration space selected.</p>' : ''}
 ${copy}<a href="${studioUrl(links.novel)}?chapter=${safe(slug)}">Open latest saved chapter</a></section>`, links, true);
 }
 
+export function studioAlternatives(record, links, left, right, unsaved) {
+  const editor = studioUrl(links.novel);
+  const { draft, alternatives = [], alternativeBases = [], revision } = record;
+  const choices = [{ id: 'draft', name: 'Current saved draft', body: draft.body }, ...alternatives];
+  const first = choices.find(choice => choice.id === left) ?? choices[0];
+  const otherChoices = choices.filter(choice => choice.id !== first.id);
+  const second = otherChoices.find(choice => choice.id === right) ?? otherChoices[0];
+  const comparison = new URLSearchParams({ chapter: draft.slug, view: 'alternatives',
+    left: first.id, ...(second ? { right: second.id } : {}) });
+  const options = current => choices.map(choice =>
+    `<option value="${choice.id}"${choice.id === current ? ' selected' : ''}>${safe(choice.name)}</option>`).join('');
+  const pane = (choice, side) => {
+    if (!choice) return '<section><p>Create an alternative to start comparing.</p></section>';
+    const text = `<label>${side} text<textarea name="body" rows="20" maxlength="180000"${choice.revision ? '' : ' readonly'}>${safe(choice.body)}</textarea></label>`;
+    const base = alternativeBases.find(item => item.revision === choice.baseRevision);
+    return `<section><h2>${safe(choice.name)}</h2><p>${choice.body.match(/\S+/g)?.length ?? 0} words</p>
+    ${choice.revision ? `<form method="post" action="${editor}?${safe(comparison)}&amp;alternative=save" data-alternative-editor>
+    <input type="hidden" name="id" value="${choice.id}"><input type="hidden" name="revision" value="${choice.revision}">
+    <label>${side} name<input name="name" value="${safe(choice.name)}" maxlength="80" required></label>
+    ${text}<button class="button" type="submit">Save ${side.toLowerCase()}</button></form>` : text}
+    ${base ? `<details><summary>Read fork base</summary><label>Original text<textarea rows="12" readonly>${safe(base.chapter.body)}</textarea></label></details>` : ''}</section>`;
+  };
+  return layout('Chapter alternatives', `<section class="studio"><p><a href="${editor}?chapter=${draft.slug}">← Chapter editor</a></p>
+  <h1>Chapter alternatives</h1><p>${safe(draft.title)}</p>
+  ${unsaved ? `<section class="notice"><h2>Alternative changed</h2>
+  <p>Review the latest version below. Copy your unsaved text before leaving this page.</p>
+  <label>Unsaved name<input value="${safe(unsaved.name)}" readonly></label>
+  <label>Unsaved text<textarea rows="10" readonly>${safe(unsaved.body)}</textarea></label></section>` : ''}
+  <form method="post" action="${editor}?chapter=${draft.slug}&amp;alternative=fork" class="actions">
+  <input type="hidden" name="revision" value="${safe(revision)}">
+  <label>New alternative name<input name="name" maxlength="80" required></label>
+  <label>Start from<select name="from"><option value="saved">Current saved draft</option><option value="empty">Empty draft</option></select></label>
+  <button class="button" type="submit">Create alternative</button></form>
+  ${second ? `<form method="get" action="${editor}" class="actions">
+  <input type="hidden" name="chapter" value="${draft.slug}"><input type="hidden" name="view" value="alternatives">
+  <label>Left version<select name="left">${options(first.id)}</select></label>
+  <label>Right version<select name="right">${options(second.id)}</select></label>
+  <button class="button" type="submit">Compare versions</button></form>` : ''}
+  <div class="chapter-alternatives">${pane(first, 'Left')}${pane(second, 'Right')}</div></section>`, links, true);
+}
+
 export function studio(records, selected, links, message = '') {
   const novel = links.novel;
   const editor = studioUrl(novel);
@@ -413,7 +454,8 @@ ${records.length ? `<ul>${chapterList}</ul>` : '<p>No chapters yet.</p>'}</aside
 <div class="actions"><button class="button" name="intent" value="draft">Save draft</button>
 <button class="button" name="intent" value="preview" formtarget="_blank">Preview unsaved chapter</button>
 <button class="button primary" name="intent" value="publish">Publish chapter</button>
-${chapter ? `<a href="${editor}?chapter=${chapter.slug}&amp;view=preview">Preview saved draft</a>` : ''}
+${chapter ? `<a href="${editor}?chapter=${chapter.slug}&amp;view=preview">Preview saved draft</a>
+<a href="${editor}?chapter=${chapter.slug}&amp;view=alternatives">Chapter alternatives</a>` : ''}
 ${selected?.published ? `<a href="${chapterUrl(selected.published, novel)}">View published chapter</a>` : ''}</div>
 </form>
 ${selected?.published ? `<details class="unpublish"><summary>Take the chapter offline</summary>

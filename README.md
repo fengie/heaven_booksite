@@ -4,6 +4,8 @@ The author’s chapter site. Readers can browse chapters, read with adjustable t
 
 The studio chapter list flags unpublished changes on chapters that are already live. Use **Preview unsaved chapter** to see the editor’s current text and chapter opening in a separate tab. The editor keeps your changes until you save, and the reader bookmark stays with the published chapter. Use **Preview saved draft** and **View published chapter** to check the stored versions. If another studio tab saves first, the older tab rejects the update and shows its unsaved text so you can copy it. Open the latest saved chapter and reconcile the edits before submitting again.
 
+Open **Chapter alternatives** after saving a chapter to start a named version from the current draft or an empty editor. Choose any two versions to compare. Save each alternative independently or copy text into a new alternative. The fork retains the saved base for reference. Alternatives stay private and saves leave the current draft and published chapter intact. A chapter can hold up to 16 alternatives.
+
 ## Local preview
 
 Continue Reading saves your position in the current published chapter in this browser. When the author revises the chapter, it can follow a saved paragraph that still appears exactly once. If the paragraph is gone or repeated, Continue Reading resets to the chapter’s beginning.
