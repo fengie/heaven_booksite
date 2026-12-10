@@ -186,7 +186,7 @@ export async function extractDocumentSource(source, { binaryExtractors = {} } = 
   const bytes = Buffer.from(source.bytes);
   const format = binaryFormat(source.metadata);
   binarySignature(format, bytes);
-  let text, warnings = [];
+  let text, warnings = [], ancillary = [];
   if (format === 'text' || format === 'markdown') {
     text = decodeText(bytes);
   } else {
@@ -203,11 +203,18 @@ export async function extractDocumentSource(source, { binaryExtractors = {} } = 
       fail('INVALID_EXTRACTOR_RESULT');
     text = result.text;
     warnings = result.warnings;
+    if (result.ancillary !== undefined) {
+      if (!Array.isArray(result.ancillary) || result.ancillary.length > 128 ||
+          result.ancillary.some(item => !item || typeof item.type !== 'string' ||
+            typeof item.id !== 'string' || item.id.length > 1024 || typeof item.text !== 'string'))
+        fail('INVALID_EXTRACTOR_RESULT');
+      ancillary = result.ancillary.map(({ type, id, text }) => ({ type, id, text: normalizeText(text) }));
+    }
   }
-  if (text.length > MAX_TEXT) fail('DOCUMENT_TEXT_LIMIT');
+  if (text.length + ancillary.reduce((n, item) => n + item.text.length, 0) > MAX_TEXT) fail('DOCUMENT_TEXT_LIMIT');
   text = normalizeText(text);
   if (!text.trim()) warnings = [...warnings, 'NO_BODY_TEXT'];
   return { format, sourceDigest: digest(bytes),
-    sections: [{ id: 'body', path: [source.metadata?.name ?? 'Document'], text, ancillary: [] }],
+    sections: [{ id: 'body', path: [source.metadata?.name ?? 'Document'], text, ancillary }],
     warnings: [...new Set(warnings)] };
 }
