@@ -223,11 +223,15 @@ if "$initial"; then
   exit 1
 fi
 
+previous_identity=
 if "$change_origin"; then
   previous_sha=$candidate_sha
   previous=$candidate
 else
   previous_sha=$4
+  if [[ -n "$managed_cache" ]]; then
+    previous_identity=$(node "$root/scripts/managed-image-cache.mjs" --identity "$managed_cache" "$3" "$previous_sha") || previous_identity=
+  fi
   previous=$(node "$root/scripts/import-verified-image.mjs" "$3" "$previous_sha")
   previous_origin=$candidate_origin
 fi
@@ -256,7 +260,8 @@ if replace_release "$candidate" "$candidate_sha" "${origin_check[@]}"; then
   trap - INT TERM
   if [[ -n "$managed_cache" ]]; then
     # A cache problem cannot undo a verified deployment. Later replacements retry retirement.
-    node "$root/scripts/managed-image-cache.mjs" "$managed_cache" "$candidate_sha" "$previous_sha" || :
+    node "$root/scripts/managed-image-cache.mjs" "$managed_cache" "$candidate_sha" "$previous_sha" \
+      "$project:$BOOKSITE_CHAPTER_VOLUME" "$previous_identity" || :
   fi
   printf 'Verified Booksite release %s on the existing chapter volume.\n' "$candidate_sha"
 else

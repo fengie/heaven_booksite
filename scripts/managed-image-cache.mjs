@@ -1,4 +1,4 @@
-import { lstat, mkdir, readdir, realpath, unlink, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, readFile, readdir, realpath, unlink, writeFile } from 'node:fs/promises';
 import { basename, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
@@ -28,28 +28,57 @@ export async function openManagedImageCache(root, { create = true } = {}) {
   return directory;
 }
 
-async function fileStatus(file) {
+async function ownedFile(file) {
   try {
-    const stat = await lstat(file);
-    return stat.isFile() && stat.uid === process.getuid() && stat.nlink === 1 ? 'owned' : 'unknown';
+    const stat = await lstat(file, { bigint: true });
+    return stat.isFile() && stat.uid === BigInt(process.getuid()) && stat.nlink === 1n ? stat : null;
   } catch (error) {
-    if (error.code === 'ENOENT') return 'missing';
+    if (error.code === 'ENOENT') return null;
     throw error;
   }
 }
 
+async function ownedMetadata(file) {
+  const stat = await ownedFile(file);
+  return stat && (stat.mode & 0o077n) === 0n && stat.size <= 1024n ? readFile(file, 'utf8') : null;
+}
+
+export async function managedArchiveIdentity(directory, archive, revision) {
+  if (!revisionPattern.test(revision ?? '')) throw new Error('A verified Booksite revision is required.');
+  directory = resolve(directory);
+  await checkCache(directory);
+  if (resolve(archive) !== imageArchive(directory, revision)) return '';
+  const stat = await ownedFile(archive);
+  return stat ? ['v1', stat.dev, stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs].join(':') : '';
+}
+
+async function bindDeployment(directory, scope) {
+  const binding = join(directory, '.deployment');
+  try {
+    await writeFile(binding, scope, { flag: 'wx', mode: 0o600 });
+  } catch (error) {
+    if (error.code !== 'EEXIST') throw error;
+  }
+  if (await ownedMetadata(binding) !== scope) throw new Error('The managed image cache belongs to another deployment.');
+}
+
 // The caller holds both Compose locks and has just verified the replacement.
-export async function retireSupersededImages(directory, current, previous) {
-  if (!directory || !revisionPattern.test(current ?? '') || !revisionPattern.test(previous ?? '') || current === previous) {
-    throw new Error('Provide the verified current and previous Booksite revisions.');
+export async function retireSupersededImages(directory, current, previous, scope, previousIdentity) {
+  if (!directory || !revisionPattern.test(current ?? '') || !revisionPattern.test(previous ?? '') ||
+      current === previous || typeof scope !== 'string' || scope.length > 1024 ||
+      !/^[a-z0-9][a-z0-9_-]*:[a-zA-Z0-9][a-zA-Z0-9_.-]*$/.test(scope)) {
+    throw new Error('Provide the verified Booksite revisions and the owning deployment.');
   }
   directory = resolve(directory);
   await checkCache(directory);
 
-  // Record only images that were independently verified while actually serving.
-  if (await fileStatus(imageArchive(directory, previous)) === 'owned') {
+  await bindDeployment(directory, scope);
+
+  // Both the supplied rollback path and its identity must match the file
+  // selected before import and verified while still serving.
+  if (previousIdentity && await managedArchiveIdentity(directory, imageArchive(directory, previous), previous) === previousIdentity) {
     try {
-      await writeFile(join(directory, previous + '.served'), '', { flag: 'wx', mode: 0o600 });
+      await writeFile(join(directory, previous + '.served'), previousIdentity, { flag: 'wx', mode: 0o600 });
     } catch (error) {
       if (error.code !== 'EEXIST') throw error;
     }
@@ -59,18 +88,23 @@ export async function retireSupersededImages(directory, current, previous) {
     const match = retired.exec(entry);
     if (!match || match[1] === current || match[1] === previous) continue;
     const marker = join(directory, entry);
-    if (await fileStatus(marker) !== 'owned') continue;
+    const verifiedIdentity = await ownedMetadata(marker);
+    if (!verifiedIdentity) continue;
     const archive = imageArchive(directory, match[1]);
-    const status = await fileStatus(archive);
-    if (status === 'unknown') continue;
-    if (status === 'owned') await unlink(archive);
+    if (await managedArchiveIdentity(directory, archive, match[1]) !== verifiedIdentity) continue;
+    await unlink(archive);
     await unlink(marker);
   }
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   try {
-    await retireSupersededImages(...process.argv.slice(2));
+    const [action, ...args] = process.argv.slice(2);
+    if (action === '--identity' && args.length === 3) {
+      process.stdout.write(await managedArchiveIdentity(...args));
+    } else {
+      await retireSupersededImages(action, ...args);
+    }
   } catch {
     console.error('Booksite managed image retirement did not complete.');
     process.exitCode = 1;

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -31,7 +31,10 @@ function fixture(t, { initial = false, stopped = false, verifyHttps = false, cha
   if (managedCache) {
     mkdirSync(cache, { mode: 0o700 });
     writeFileSync(retiredArchive, 'retired synthetic image');
-    writeFileSync(join(cache, retiredSha + '.served'), '');
+    const stat = statSync(retiredArchive, { bigint: true });
+    const identity = ['v1', stat.dev, stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs].join(':');
+    writeFileSync(join(cache, '.deployment'), 'fixture:fixture-chapters', { mode: 0o600 });
+    writeFileSync(join(cache, retiredSha + '.served'), identity, { mode: 0o600 });
   }
   mkdirSync(lockDir);
   mkdirSync(backupDirectory, {mode: 0o700});

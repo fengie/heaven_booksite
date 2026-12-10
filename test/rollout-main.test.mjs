@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { rolloutMain } from '../scripts/rollout-main.mjs';
-import { imageArchive, openManagedImageCache, retireSupersededImages } from '../scripts/managed-image-cache.mjs';
+import { imageArchive, managedArchiveIdentity, openManagedImageCache, retireSupersededImages } from '../scripts/managed-image-cache.mjs';
 
 const candidate = 'b'.repeat(40);
 const previous = 'a'.repeat(40);
@@ -113,16 +113,42 @@ test('managed retirement keeps the verified pair, preparation files and legacy i
   const suspect = 'e'.repeat(40);
   await symlink(imageArchive(directory, oldest), imageArchive(cache, suspect));
   await writeFile(join(cache, suspect + '.served'), '');
-  await retireSupersededImages(cache, previous, oldest);
+  const scope = 'fixture:chapters';
+  const identity = revision => managedArchiveIdentity(cache, imageArchive(cache, revision), revision);
+  await retireSupersededImages(cache, previous, oldest, scope, await identity(oldest));
   assert.equal(await readFile(imageArchive(cache, oldest), 'utf8'), oldest);
-  await retireSupersededImages(cache, candidate, previous);
-  await retireSupersededImages(cache, candidate, previous);
+  await assert.rejects(retireSupersededImages(cache, candidate, previous, 'foreign:volume', await identity(previous)),
+    /belongs to another deployment/);
+  assert.equal(await readFile(imageArchive(cache, oldest), 'utf8'), oldest);
+  await retireSupersededImages(cache, candidate, previous, scope, await identity(previous));
+  await retireSupersededImages(cache, candidate, previous, scope, await identity(previous));
   assert.deepEqual(new Set(await readdir(cache)), new Set([
     archive(candidate), archive(previous), archive(pending), archive(suspect),
-    previous + '.served', suspect + '.served'
+    previous + '.served', suspect + '.served', '.deployment'
   ]));
   assert.equal(await readFile(imageArchive(directory, oldest), 'utf8'), 'separate historical archive');
-  await assert.rejects(retireSupersededImages(directory, candidate, previous), /private Booksite managed image cache/);
+  await assert.rejects(retireSupersededImages(directory, candidate, previous, scope, ''), /private Booksite managed image cache/);
+});
+
+test('retirement preserves a cache file when only its same-revision historical copy was verified', linux, async t => {
+  const { directory } = await fixture(t);
+  const cache = await openManagedImageCache(directory);
+  const older = 'c'.repeat(40);
+  const unrelated = imageArchive(cache, older);
+  await writeFile(unrelated, 'unverified cache copy');
+  await writeFile(imageArchive(directory, older), 'verified historical copy');
+  const scope = 'fixture:chapters';
+  const historicalIdentity = await managedArchiveIdentity(cache, imageArchive(directory, older), older);
+  assert.equal(historicalIdentity, '');
+  await retireSupersededImages(cache, previous, older, scope, historicalIdentity);
+  await retireSupersededImages(cache, candidate, previous, scope, '');
+  assert.equal(await readFile(unrelated, 'utf8'), 'unverified cache copy');
+  const verifiedIdentity = await managedArchiveIdentity(cache, unrelated, older);
+  await retireSupersededImages(cache, previous, older, scope, verifiedIdentity);
+  await rm(unrelated);
+  await writeFile(unrelated, 'replacement copy');
+  await retireSupersededImages(cache, candidate, previous, scope, '');
+  assert.equal(await readFile(unrelated, 'utf8'), 'replacement copy');
 });
 
 test('an unrelated build or a changed main does not reach Compose', linux, async t => {

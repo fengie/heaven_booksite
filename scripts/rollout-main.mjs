@@ -56,12 +56,14 @@ export async function rolloutMain(archiveDirectory, previous, run = exec, fetchR
   const archiveRoot = await lstat(directory);
   if (!archiveRoot.isDirectory() || archiveRoot.uid !== process.getuid() || (archiveRoot.mode & 0o077))
     throw new Error('Use a private archive directory owned by the deployment account.');
-  const cache = await openManagedImageCache(directory, { create: managedCache });
-  const downloadDirectory = managedCache ? cache : directory;
+  let cache = managedCache ? await openManagedImageCache(directory) : undefined;
+  const downloadDirectory = cache ?? directory;
   const archivePath = async revision => {
+    const historical = imageArchive(directory, revision);
+    if (!managedCache && await archiveExists(historical)) return historical;
+    if (cache === undefined) cache = await openManagedImageCache(directory, { create: false });
     const managed = cache && imageArchive(cache, revision);
     if (managed && await archiveExists(managed)) return managed;
-    const historical = imageArchive(directory, revision);
     if (!managedCache || await archiveExists(historical)) return historical;
     return managed;
   };
