@@ -79,10 +79,29 @@ export async function rolloutMain(archiveDirectory, previous, run = exec, fetchR
     }
   };
   const candidateExists = await archiveExists(candidatePath);
-  let pending = !candidateExists && managedCache ? await pendingManagedImage(cache, candidate) : null;
-  if (pending) {
-    await verifyDownload(pending);
-  } else if (!candidateExists) {
+  let pending = null;
+  let recovering = false;
+  let rejectedPending;
+  if (!candidateExists && managedCache) {
+    pending = await pendingManagedImage(cache, candidate, true);
+    if (pending) {
+      await verifyDownload(pending);
+    } else {
+      pending = await pendingManagedImage(cache, candidate);
+      if (pending) {
+        try {
+          await verifyDownload(pending);
+        } catch (error) {
+          // Preserve rejected bytes and recover using one separately verified
+          // download. Never overwrite another writer's pending slot.
+          rejectedPending = error;
+          recovering = true;
+          pending = null;
+        }
+      }
+    }
+  }
+  if (!candidateExists && !pending) {
     const listBuilds = async filter => {
       const { stdout } = await run('gh', ['run', 'list', '--repo', repository, '--workflow', workflow,
         '--branch', 'main', '--commit', candidate, '--event', 'push', ...filter,
@@ -100,7 +119,7 @@ export async function rolloutMain(archiveDirectory, previous, run = exec, fetchR
           throw Object.assign(new Error('The exact signed Booksite release is still building.'), { code: 'BOOKSITE_RELEASE_PENDING' });
         }
       }
-      throw new Error('The exact Booksite main revision has no successful release build yet.');
+      throw rejectedPending ?? new Error('The exact Booksite main revision has no successful release build yet.');
     }
     const stage = await mkdtemp(join(directory, '.download-'));
     try {
@@ -113,7 +132,7 @@ export async function rolloutMain(archiveDirectory, previous, run = exec, fetchR
         if ((await readdir(stage)).length !== 1) throw new Error('Unexpected files in the Booksite download.');
         await syncArchivePath(file);
         await syncArchivePath(stage);
-        const managed = managedImageArchive(cache, candidate);
+        const managed = managedImageArchive(cache, candidate, recovering);
         // Moving the nonempty directory enrolls one verified file atomically.
         // A competing nonempty slot is preserved and independently verified.
         try {
@@ -121,7 +140,7 @@ export async function rolloutMain(archiveDirectory, previous, run = exec, fetchR
           pending = managed;
         } catch (error) {
           if (error.code !== 'EEXIST' && error.code !== 'ENOTEMPTY') throw error;
-          pending = await pendingManagedImage(cache, candidate);
+          pending = await pendingManagedImage(cache, candidate, recovering);
           if (pending) await verifyDownload(pending);
           else if (!await archiveExists(candidatePath)) throw error;
         }

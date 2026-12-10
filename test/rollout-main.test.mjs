@@ -40,7 +40,8 @@ async function fixture(t, { builds = [build], observedBuilds = [], moveMain = fa
       } else if (args[0] === 'attestation') {
         assert.equal(args[1], 'verify');
         assert.ok(args[2].startsWith(join(directory, '.download-')) ||
-          args[2] === managedImageArchive(join(directory, 'managed-images'), candidate));
+          args[2] === managedImageArchive(join(directory, 'managed-images'), candidate) ||
+          args[2] === managedImageArchive(join(directory, 'managed-images'), candidate, true));
         assert.equal(await readFile(args[2], 'utf8'), 'synthetic image');
         assert.deepEqual(args.slice(3), ['--repo', 'fengie/heaven_booksite',
           '--signer-workflow', 'fengie/heaven_booksite/.github/workflows/booksite.yml',
@@ -162,8 +163,47 @@ test('a managed rollout resumes an attested archive interrupted before publicati
   const [root, enrollment] = await Promise.all([lstat(retained, { bigint: true }), lstat(staged, { bigint: true })]);
   assert.equal(root.ino, enrollment.ino);
   assert.equal(root.nlink, 2n);
-  assert.equal(calls.some(call => call[1] === 'run'), false);
+  assert.equal(calls.some(call => call[1] === 'run' && call[2] === 'download'), false);
   assert.equal(calls.at(-1)[0], 'bash');
+});
+
+test('a corrupt pending archive is preserved and replaced by an independently attested download', linux, async t => {
+  const { directory, calls, run } = await fixture(t);
+  const cache = await openManagedImageCache(directory, { scope });
+  const bad = managedImageArchive(cache, candidate);
+  const recovered = managedImageArchive(cache, candidate, true);
+  await mkdir(dirname(bad), { mode: 0o700 });
+  await writeFile(bad, 'corrupt pending bytes');
+  await writeFile(imageArchive(directory, previous), 'original rollback');
+  const options = { expectedMain: candidate, managedCache: true, env };
+  const attest = async (command, args, settings) => {
+    if (command === 'gh' && args[0] === 'attestation' && args[2] === bad)
+      throw new Error('Rejected corrupt pending bytes');
+    return run(command, args, settings);
+  };
+  const retained = imageArchive(directory, candidate);
+  const rejectBoth = async (command, args, settings) => {
+    if (command === 'gh' && args[0] === 'attestation') throw new Error('Attestation unavailable');
+    return run(command, args, settings);
+  };
+  await assert.rejects(rolloutMain(directory, previous, rejectBoth, undefined, options), /attestation verification failed/);
+  await assert.rejects(lstat(retained), { code: 'ENOENT' });
+  await assert.rejects(lstat(recovered), { code: 'ENOENT' });
+  await rolloutMain(directory, previous, attest, undefined, options);
+  assert.equal(await readFile(retained, 'utf8'), 'synthetic image');
+  assert.equal(await readFile(bad, 'utf8'), 'corrupt pending bytes');
+  assert.equal(await readFile(imageArchive(directory, previous), 'utf8'), 'original rollback');
+  assert.equal((await lstat(retained, { bigint: true })).ino, (await lstat(recovered, { bigint: true })).ino);
+  await rm(retained);
+  await rolloutMain(directory, previous, attest, undefined, options);
+  assert.equal(await readFile(retained, 'utf8'), 'synthetic image');
+  const identity = await managedArchiveIdentity(cache, retained, candidate);
+  assert.ok(identity);
+  await retireSupersededImages(cache, 'c'.repeat(40), candidate, scope, identity);
+  await retireSupersededImages(cache, 'd'.repeat(40), 'c'.repeat(40), scope, '');
+  await assert.rejects(readFile(retained), { code: 'ENOENT' });
+  assert.equal(await readFile(bad, 'utf8'), 'corrupt pending bytes');
+  assert.equal(calls.filter(call => call[1] === 'run' && call[2] === 'download').length, 2);
 });
 
 test('a concurrent verified download retains its archive slot and is reverified', linux, async t => {

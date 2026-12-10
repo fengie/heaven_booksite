@@ -8,7 +8,8 @@ const retired = /^([a-f0-9]{40})\.served$/;
 const deploymentPattern = /^[a-z0-9][a-z0-9_-]*:[a-zA-Z0-9][a-zA-Z0-9_.-]*$/;
 
 export const imageArchive = (directory, revision) => join(directory, 'booksite-image-' + revision + '.tar.gz');
-export const managedImageArchive = (directory, revision) => join(directory, revision, 'booksite-image.tar.gz');
+export const managedImageArchive = (directory, revision, recovery = false) =>
+  join(directory, recovery ? revision + '.recovered' : revision, 'booksite-image.tar.gz');
 
 export async function syncArchivePath(path) {
   const handle = await open(path, 'r');
@@ -78,8 +79,7 @@ async function ownedFile(file, links = 1n) {
 
 const stableIdentity = stat => ['v3', stat.dev, stat.ino, stat.birthtimeNs, stat.size, stat.mtimeNs].join(':');
 
-async function managedFile(directory, revision, links) {
-  const file = managedImageArchive(directory, revision);
+async function managedFile(file, links) {
   try {
     return await isPrivateDirectory(dirname(file)) ? ownedFile(file, links) : null;
   } catch (error) {
@@ -88,10 +88,20 @@ async function managedFile(directory, revision, links) {
   }
 }
 
-export async function pendingManagedImage(directory, revision) {
+export async function pendingManagedImage(directory, revision, recovery = false) {
   if (!revisionPattern.test(revision ?? '')) throw new Error('A verified Booksite revision is required.');
   await checkCache(directory);
-  return await managedFile(directory, revision, 1n) ? managedImageArchive(directory, revision) : null;
+  const file = managedImageArchive(directory, revision, recovery);
+  return await managedFile(file, 1n) ? file : null;
+}
+
+async function findEnrollment(directory, revision, links, matches) {
+  for (const recovery of [false, true]) {
+    const file = managedImageArchive(directory, revision, recovery);
+    const stat = await managedFile(file, links);
+    if (stat && matches(stat)) return file;
+  }
+  return null;
 }
 
 async function ownedMetadata(file) {
@@ -105,8 +115,9 @@ export async function managedArchiveIdentity(directory, archive, revision) {
   await checkCache(directory);
   if (resolve(archive) !== imageArchive(dirname(directory), revision)) return '';
   const stat = await ownedFile(archive, 2n);
-  const enrollment = await managedFile(directory, revision, 2n);
-  return stat && enrollment && stat.dev === enrollment.dev && stat.ino === enrollment.ino
+  const enrollment = stat && await findEnrollment(directory, revision, 2n,
+    linked => stat.dev === linked.dev && stat.ino === linked.ino);
+  return enrollment
     ? stableIdentity(stat) + ':' + stat.ctimeNs : '';
 }
 
@@ -150,16 +161,20 @@ export async function retireSupersededImages(directory, current, previous, scope
     const verifiedIdentity = await ownedMetadata(marker);
     if (!verifiedIdentity) continue;
     const archive = imageArchive(dirname(directory), match[1]);
-    const enrollment = managedImageArchive(directory, match[1]);
+    let enrollment;
     if (await managedArchiveIdentity(directory, archive, match[1]) === verifiedIdentity) {
+      enrollment = await findEnrollment(directory, match[1], 2n,
+        stat => stableIdentity(stat) + ':' + stat.ctimeNs === verifiedIdentity);
+      if (!enrollment) continue;
       await unlink(archive);
     } else {
       // If cleanup stopped after removing the root name, unlink changed ctime.
       // Resume only the exact surviving inode and only while the root is absent.
       if (await archiveStat(archive)) continue;
-      const remaining = await managedFile(directory, match[1], 1n);
-      if (!remaining || remaining.birthtimeNs <= 0n ||
-          stableIdentity(remaining) !== verifiedIdentity.slice(0, verifiedIdentity.lastIndexOf(':'))) continue;
+      const identity = verifiedIdentity.slice(0, verifiedIdentity.lastIndexOf(':'));
+      enrollment = await findEnrollment(directory, match[1], 1n,
+        stat => stat.birthtimeNs > 0n && stableIdentity(stat) === identity);
+      if (!enrollment) continue;
     }
     await unlink(enrollment);
     try {

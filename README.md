@@ -167,6 +167,8 @@ The Toolbox repository updater can call `scripts/Apply-BooksiteH1.ps1` and `scri
 
 Use a private release directory for each deployment, including when restoring an older updater. The H1 updater binds the directory to its Compose project and chapter volume before opening the archives. It moves an attested download into a private slot in `managed-images`, then hard-links it to the original pathname for older updaters. A retry can verify and finish publishing the prepared archive without downloading it again. Both names share one allocation. After a verified replacement, cleanup can retire superseded enrolled archives while keeping the running release, its rollback archive, pre-existing archives, and downloads that have yet to serve. Chapter backups follow the separate backup procedure above.
 
+If the normal pending archive fails attestation on retry, the updater preserves it and verifies a fresh download for the same exact revision in a separate recovery slot. A failed replacement leaves the previous release in service. The recovery slot is limited to one archive per revision and must pass its own attestation on subsequent retries.
+
 Once both HTTPS routes reach the running site, switch its configured origin using the already installed signed archive and full revision. Keep the same Compose project, studio credential, backend port and volume.
 
 ```sh
