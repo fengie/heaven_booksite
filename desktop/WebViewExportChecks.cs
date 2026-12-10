@@ -13,13 +13,42 @@ internal static class WebViewExportChecks
     private const string Source = "/studio/novels/fixture?view=import-source";
     private sealed record Fixture(string Route, string Media, string File, string Text, bool Allow);
 
+    private static async Task VerifyHomeNavigationAsync(BrowserSession browser, WebView2 view)
+    {
+        var core = view.CoreWebView2;
+        var status = 200;
+        var homeRequests = 0;
+        void Respond(object? sender, CoreWebView2WebResourceRequestedEventArgs e)
+        {
+            if (new Uri(e.Request.Uri).AbsolutePath != "/")
+            {
+                e.Response = core.Environment.CreateWebResourceResponse(null, 404, "Not found", "");
+                return;
+            }
+            homeRequests++;
+            var html = Encoding.UTF8.GetBytes("<title>Booksite navigation fixture</title><p>Local fixture</p>");
+            e.Response = core.Environment.CreateWebResourceResponse(new MemoryStream(html), status,
+                status == 200 ? "OK" : "Unavailable", "Content-Type: text/html\r\nCache-Control: no-store\r\n");
+        }
+        core.WebResourceRequested += Respond;
+        try
+        {
+            if (!await browser.LoadHomeAsync(view, CancellationToken.None) ||
+                await core.ExecuteScriptAsync("document.title") != "\"Booksite navigation fixture\"")
+                throw new InvalidOperationException("A usable hidden Booksite view did not load.");
+            status = 503;
+            if (await browser.LoadHomeAsync(view, CancellationToken.None) || homeRequests != 2)
+                throw new InvalidOperationException("A failed Booksite response passed the reconnect check.");
+        }
+        finally { core.WebResourceRequested -= Respond; }
+    }
 
     public static int Run()
     {
 
         using var form = new Form { ShowInTaskbar = false, Opacity = 0, StartPosition = FormStartPosition.Manual,
             Location = new Point(-32000, -32000), Size = new Size(480, 320) };
-        using var view = new WebView2 { Dock = DockStyle.Fill };
+        using var view = new WebView2 { Dock = DockStyle.Fill, Visible = false };
         form.Controls.Add(view);
         string root = Directory.CreateTempSubdirectory("booksite-native-export-").FullName;
         using var browser = new BrowserSession(form, "Booksite test", OriginPolicy.Parse(Base));
@@ -42,6 +71,8 @@ internal static class WebViewExportChecks
                 browserProcess = Process.GetProcessById(checked((int)core.BrowserProcessId));
                 core.AddWebResourceRequestedFilter(Base + "/*", CoreWebView2WebResourceContext.All,
                     CoreWebView2WebResourceRequestSourceKinds.All);
+                await VerifyHomeNavigationAsync(browser, view);
+                view.Visible = true;
                 foreach (var fixture in tests)
                 {
                     var started = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
