@@ -63,4 +63,6 @@ From a trusted executable containing this adapter, explicitly use --launch-insta
 
 Automatic installation remains disabled, including for mutable previews. The consumer verifier/trust distribution, stable launcher and shortcut adoption, actual H2 installation/launch and old-to-new production release acceptance remain pending under #96. No new Windows release is implied by a source integration.
 
+An installation failure returns a stage code. Code 2 means an invalid version argument. Codes 10 through 18 identify, in order, the local verifier, release identity, workspace preparation, download and checksum readback, signed provenance, package staging, activation, fixture readback, and cleanup. For a cleanup failure, reconcile the installed selection before retrying. The stage code carries no provider output, local path, or credentials.
+
 The website and mobile app continue using the same Booksite backend. Preserve existing #93/#95. No recurring workflow or separate data store is needed.

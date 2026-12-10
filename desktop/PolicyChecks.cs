@@ -94,6 +94,28 @@ internal static class PolicyChecks
             "application/json", editionReviewAttachment, 512), "edition review rejects extra query parameters");
         Require(origin.AllowsStudioExport(source, "text/plain; charset=utf-8", sourceAttachment, 3 * 1024 * 1024),
             "owner imported manuscript source");
+        const string archive = "/studio/novels/one?view=bulk-import-original&source=source-1";
+        const string archiveAttachment = "attachment; filename=\"booksite-source-1.zip\"";
+        Require(origin.AllowsStudioExport(book + archive, "application/octet-stream", archiveAttachment, 16 * 1024 * 1024),
+            "owner exact private original archive");
+        Require(origin.AllowsStudioExport(book + archive, "application/octet-stream", archiveAttachment, 0),
+            "empty retained original is recoverable");
+        Require(!origin.AllowsStudioExport(book + archive, "application/octet-stream", archiveAttachment, null),
+            "unknown original length refused");
+        Require(!origin.AllowsStudioExport(book + archive, "application/octet-stream", archiveAttachment, 16 * 1024 * 1024 + 1),
+            "oversized original refused");
+        Require(!origin.AllowsStudioExport(book + archive, "text/html", archiveAttachment, 32),
+            "wrong original media refused");
+        Require(!origin.AllowsStudioExport(book + archive.Replace("source-1", "source-2"), "application/octet-stream", archiveAttachment, 32),
+            "original route must match exact attachment identity");
+        Require(!origin.AllowsStudioExport(book + archive.Replace("/studio/", "/account/"), "application/octet-stream", archiveAttachment, 32),
+            "member original route refused");
+        Require(!origin.AllowsStudioExport(book + archive.Replace("/studio/", "/read/"), "application/octet-stream", archiveAttachment, 32),
+            "public original route refused");
+        Require(!origin.AllowsStudioExport(book + archive + "&extra=1", "application/octet-stream", archiveAttachment, 32),
+            "unexpected original query refused");
+        Require(!origin.AllowsStudioExport(book + archive, "application/octet-stream", archiveAttachment.Replace(".zip", ".exe"), 32),
+            "executable original name refused");
         const string drafts = "/studio?view=draft-export";
         const string draftAttachment = "attachment; filename=\"booksite-saved-drafts.txt\"";
         Require(origin.AllowsStudioExport(book + drafts, "text/plain", draftAttachment, 8 * 1024 * 1024),

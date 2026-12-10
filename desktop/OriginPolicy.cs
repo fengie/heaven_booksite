@@ -81,10 +81,17 @@ internal sealed class OriginPolicy
     private static readonly Regex EditionReviewQuery = new(@"^\?view=editions&left=" + EditionKey +
         "&right=" + EditionKey + "&export=review$", RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
+    private static readonly Regex BulkOriginalQuery = new(@"^\?view=bulk-import-original&source=(source-(?:[1-9]|[1-9][0-9]|1[01][0-9]|12[0-8]))$",
+        RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
+    private static readonly Regex BulkOriginalName = new(@"^booksite-(source-(?:[1-9]|[1-9][0-9]|1[01][0-9]|12[0-8]))\.(?:txt|md|pdf|docx|epub|zip|json|bin)$",
+        RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
+    private static readonly Regex OwnerNovelEditor = new(@"^/studio/novels/" + NovelSlug + "$",
+        RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
+
     public bool AllowsStudioExport(string input, string mime, string disposition, ulong? bytes)
     {
         if (string.IsNullOrEmpty(input) || input.Length > 1024 || string.IsNullOrWhiteSpace(mime) ||
-            bytes is null or 0 || !Allows(input) ||
+            bytes is null || !Allows(input) ||
             !ContentDispositionHeaderValue.TryParse(disposition, out var attachment) ||
             !attachment.DispositionType.Equals("attachment", StringComparison.OrdinalIgnoreCase) ||
             attachment.Parameters.Count != 1)
@@ -93,6 +100,15 @@ internal sealed class OriginPolicy
         if (uri.Fragment.Length != 0) return false;
         var mediaType = mime.Split(';', 2)[0].Trim();
         var file = attachment.FileName?.Trim('"');
+        var originalQuery = BulkOriginalQuery.Match(uri.Query);
+        if (originalQuery.Success && OwnerNovelEditor.IsMatch(uri.AbsolutePath))
+        {
+            var originalName = BulkOriginalName.Match(file ?? "");
+            return mediaType.Equals("application/octet-stream", StringComparison.OrdinalIgnoreCase)
+                && bytes <= 16 * 1024 * 1024 && originalName.Success
+                && originalName.Groups[1].Value == originalQuery.Groups[1].Value;
+        }
+        if (bytes == 0) return false;
         var novel = NovelEditor.IsMatch(uri.AbsolutePath);
         return (uri.AbsolutePath == "/studio" || novel)
             && mediaType.Equals("application/json", StringComparison.OrdinalIgnoreCase)

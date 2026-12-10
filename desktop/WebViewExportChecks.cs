@@ -63,6 +63,10 @@ internal static class WebViewExportChecks
             new Fixture(EditionReview, "application/json", "booksite-edition-review.json", "{\"editionReview\":true}", true),
             new Fixture(EditionReview, "text/plain", "booksite-edition-review.txt", "Synthetic readable review.", true),
             new Fixture(Source, "text/plain", "booksite-import-source.txt", "Synthetic source.", true),
+            new Fixture("/studio/novels/fixture?view=bulk-import-original&source=source-1",
+                "application/octet-stream", "booksite-source-1.zip", "Synthetic archive bytes.", true),
+            new Fixture("/studio/novels/fixture?view=bulk-import-original&source=source-2",
+                "application/octet-stream", "booksite-source-1.zip", "Wrong archive identity.", false),
             new Fixture("/studio?view=draft-export", "text/plain", "booksite-saved-drafts.txt", "Synthetic saved draft.", true),
             new Fixture("/studio?view=draft-export&draftSet=current", "text/plain", "booksite-current-drafts.txt", "Synthetic current draft.", true),
             new Fixture("/read/opening?view=import-source", "text/plain", "booksite-import-source.txt", "Outside export.", false)
