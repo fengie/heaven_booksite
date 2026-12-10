@@ -19,6 +19,57 @@ if (alternativeForms.length) {
   window.addEventListener('pageshow', sync);
 }
 
+const comparison = document.querySelector('[data-comparison-chapter]');
+if (comparison) {
+  const editors = [...comparison.querySelectorAll('[data-comparison-text]')];
+  const together = document.querySelector('[data-sync-comparison]');
+  const chapter = location.pathname + '?chapter=' + comparison.dataset.comparisonChapter;
+  const storageKey = 'booksite-comparison-position';
+  const expectedScroll = new WeakMap();
+  const setScroll = (editor, top) => {
+    editor.scrollTop = top;
+    expectedScroll.set(editor, editor.scrollTop);
+  };
+  let positions = {};
+  try {
+    const stored = JSON.parse(sessionStorage.getItem(storageKey));
+    if (stored?.chapter === chapter && stored.positions && typeof stored.positions === 'object') {
+      positions = stored.positions;
+      if (together) together.checked = stored.together === true;
+    }
+  } catch {}
+  for (const editor of editors) {
+    const position = positions[editor.dataset.comparisonText];
+    if (!position || ![position.top, position.start, position.end].every(Number.isFinite)) continue;
+    editor.setSelectionRange(position.start, position.end);
+    setScroll(editor, position.top);
+  }
+  window.addEventListener('pagehide', () => {
+    for (const editor of editors) {
+      positions[editor.dataset.comparisonText] = {
+        top: editor.scrollTop, start: editor.selectionStart, end: editor.selectionEnd
+      };
+    }
+    try {
+      sessionStorage.setItem(storageKey, JSON.stringify({ chapter, positions, together: together?.checked ?? false }));
+    } catch {}
+  });
+  const scrollRange = editor => editor.scrollHeight - editor.clientHeight;
+  for (const editor of editors) {
+    const other = editors.find(candidate => candidate !== editor);
+    if (!together || !other) continue;
+    editor.addEventListener('scroll', () => {
+      const expected = expectedScroll.get(editor);
+      expectedScroll.delete(editor);
+      if (editor.scrollTop === expected) return;
+      if (!together.checked || !scrollRange(editor)) return;
+      const top = editor.scrollTop * scrollRange(other) / scrollRange(editor);
+      if (Math.abs(other.scrollTop - top) <= 1) return;
+      setScroll(other, top);
+    });
+  }
+}
+
 const fileInput = document.querySelector('[data-import]');
 if (fileInput) {
   const form = fileInput.form;

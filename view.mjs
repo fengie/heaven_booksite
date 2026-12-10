@@ -404,7 +404,7 @@ export function studioAlternatives(record, links, left, right, unsaved) {
     `<option value="${choice.id}"${choice.id === current ? ' selected' : ''}>${safe(choice.name)}</option>`).join('');
   const pane = (choice, side) => {
     if (!choice) return '<section><p>Create an alternative to start comparing.</p></section>';
-    const text = `<label>${side} text<textarea name="body" rows="20" maxlength="180000"${choice.revision ? '' : ' readonly'}>${safe(choice.body)}</textarea></label>`;
+    const text = `<label>${side} text<textarea name="body" rows="20" maxlength="180000" data-comparison-text="${choice.id}"${choice.revision ? '' : ' readonly'}>${safe(choice.body)}</textarea></label>`;
     const base = alternativeBases.find(item => item.revision === choice.baseRevision);
     return `<section><h2>${safe(choice.name)}</h2><p>${choice.body.match(/\S+/g)?.length ?? 0} words</p>
     ${choice.revision ? `<form method="post" action="${editor}?${safe(comparison)}&amp;alternative=save" data-alternative-editor>
@@ -433,7 +433,8 @@ export function studioAlternatives(record, links, left, right, unsaved) {
   <label>Left version<select name="left">${options(first.id)}</select></label>
   <label>Right version<select name="right">${options(second.id)}</select></label>
   <button class="button" type="submit">Compare versions</button></form>` : ''}
-  <div class="chapter-alternatives">${pane(first, 'Left')}${pane(second, 'Right')}</div>
+  ${second ? '<label class="illustration-option"><input type="checkbox" data-sync-comparison> Scroll versions together</label>' : ''}
+  <div class="chapter-alternatives" data-comparison-chapter="${draft.slug}">${pane(first, 'Left')}${pane(second, 'Right')}</div>
   ${second ? chapterDifferences(first, second) : ''}
   ${archived.length ? `<details><summary>Archived alternatives (${archived.length})</summary><ul>${archived.map(choice =>
     `<li>${safe(choice.name)}${management(choice, 'restore', 'Restore ' + choice.name)}</li>`).join('')}</ul></details>` : ''}

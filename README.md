@@ -8,6 +8,8 @@ Open **Chapter alternatives** after saving a chapter to start a named version fr
 
 Open **Highlighted differences** to compare the saved paragraphs of the selected pair. The view groups adjacent additions, removals and rewrites. Very large unmatched sections appear as one block with both versions intact.
 
+Turn on **Scroll versions together** to keep the editors at the same relative point. Editor positions and selection offsets are remembered in the current tab, including when saving or switching versions of that chapter.
+
 ## Local preview
 
 Continue Reading saves your position in the current published chapter in this browser. When the author revises the chapter, it can follow a saved paragraph that still appears exactly once. If the paragraph is gone or repeated, Continue Reading resets to the chapter’s beginning.

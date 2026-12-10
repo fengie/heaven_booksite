@@ -597,24 +597,40 @@ test('the owner can upload, preview, publish and withdraw a chapter from a real 
   await page.getByRole('button', { name: 'Create alternative' }).click();
   await page.getByLabel('Right name').waitFor();
   assert.match(await page.getByLabel('Right text').inputValue(), /^Synthetic text/);
-  await page.getByLabel('Right text').fill('Private browser alternative.');
+  const alternativeText = ['Private browser alternative.', ...paragraphs].join('\n\n');
+  const rightEditor = page.getByLabel('Right text');
+  const leftEditor = page.getByLabel('Left text');
+  await rightEditor.fill(alternativeText);
+  await page.getByLabel('Scroll versions together').check();
+  await rightEditor.evaluate(editor => { editor.setSelectionRange(12, 26); editor.scrollTop = 180; });
+  await page.waitForFunction(() => document.querySelector('[data-comparison-text="draft"]').scrollTop > 100);
+  const savedPosition = await rightEditor.evaluate(editor =>
+    [editor.scrollTop, editor.selectionStart, editor.selectionEnd]);
   await page.getByRole('button', { name: 'Save right' }).click();
-  assert.equal(await page.getByLabel('Right text').inputValue(), 'Private browser alternative.');
-  assert.match(await page.getByLabel('Left text').inputValue(), /^Synthetic text/);
+  assert.equal(await rightEditor.inputValue(), alternativeText);
+  const restoredPosition = await rightEditor.evaluate(editor =>
+    [editor.scrollTop, editor.selectionStart, editor.selectionEnd]);
+  assert.deepEqual(restoredPosition.slice(1), savedPosition.slice(1));
+  assert.ok(Math.abs(restoredPosition[0] - savedPosition[0]) <= 4,
+    'The same text should remain visible after the browser restores font and scroll metrics.');
+  assert.match(await leftEditor.inputValue(), /^Synthetic text/);
   const panes = page.locator('.chapter-alternatives');
   assert.equal(await panes.evaluate(node => getComputedStyle(node).gridTemplateColumns.split(' ').length), 2);
   await page.setViewportSize({ width: 360, height: 800 });
   assert.equal(await panes.evaluate(node => getComputedStyle(node).gridTemplateColumns.split(' ').length), 1);
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 360);
   await page.reload();
-  assert.equal(await page.getByLabel('Right text').inputValue(), 'Private browser alternative.');
+  assert.equal(await rightEditor.inputValue(), alternativeText);
+  assert.equal(await page.getByLabel('Scroll versions together').isChecked(), true);
+  assert.doesNotMatch(await page.evaluate(() => sessionStorage.getItem('booksite-comparison-position')),
+    /Private browser alternative|Synthetic passage/);
   await page.getByRole('button', { name: 'Prefer right' }).click();
   await page.getByText('Preferred version', { exact: true }).waitFor();
   await page.getByRole('button', { name: 'Prefer left' }).click();
   await page.getByRole('button', { name: 'Archive right' }).click();
   await page.getByText('Archived alternatives (1)').click();
   await page.getByRole('button', { name: 'Restore Alternate opening' }).click();
-  assert.equal(await page.getByLabel('Right text').inputValue(), 'Private browser alternative.');
+  assert.equal(await rightEditor.inputValue(), alternativeText);
   await page.getByText('Highlighted differences', { exact: true }).click();
   const differences = page.locator('.chapter-differences');
   assert.match(await differences.locator('.difference-left').textContent(), /Synthetic text/);
