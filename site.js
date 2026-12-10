@@ -102,6 +102,29 @@ if (comparison) {
     } catch {}
   });
   const scrollRange = editor => editor.scrollHeight - editor.clientHeight;
+  const copyStatus = document.querySelector('[data-copy-status]');
+  for (const button of comparison.querySelectorAll('[data-copy-selection]')) {
+    const source = button.closest('section').querySelector('[data-comparison-text]');
+    const destination = editors.find(editor => editor !== source);
+    button.hidden = false;
+    button.addEventListener('click', () => {
+      const text = source.value.slice(source.selectionStart, source.selectionEnd);
+      if (!text) {
+        copyStatus.textContent = 'Select text to copy first.';
+        source.focus();
+        return;
+      }
+      if (destination.value.length + text.length > destination.maxLength) {
+        copyStatus.textContent = 'The selection would exceed the other version’s length limit.';
+        return;
+      }
+      const position = destination.selectionEnd;
+      destination.setRangeText(text, position, position, 'end');
+      destination.dispatchEvent(new Event('input', { bubbles: true }));
+      destination.focus();
+      copyStatus.textContent = 'Selection copied. Save to keep the edit.';
+    });
+  }
   for (const editor of editors) {
     const other = editors.find(candidate => candidate !== editor);
     if (!together || !other) continue;

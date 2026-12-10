@@ -565,6 +565,7 @@ export function studioAlternatives(record, links, left, right, { unsaved, compos
     ${text}<button class="button" type="submit">${isDraft ? 'Save draft' : 'Save ' + side.toLowerCase()}</button></form>
     <div class="actions">
     ${second ? `<button class="button" type="button" data-compose-selection hidden>Add ${side.toLowerCase()} selection</button>` : ''}
+    ${second ? `<button class="button" type="button" data-copy-selection hidden>Copy ${side.toLowerCase()} selection to ${side === 'Left' ? 'right' : 'left'}</button>` : ''}
     ${!isDraft ? `<form method="post" action="${editor}?${safe(comparison)}&amp;alternative=edit-draft">
     <input type="hidden" name="id" value="${choice.id}">
     <input type="hidden" name="revision" value="${choice.revision}">
@@ -600,6 +601,7 @@ export function studioAlternatives(record, links, left, right, { unsaved, compos
     data-save-both-alternatives hidden><button class="button" type="submit">${first.id === 'draft' || second.id === 'draft'
       ? 'Save draft and alternative' : 'Save both alternatives'}</button></form>` : ''}
   <div class="chapter-alternatives" data-comparison-chapter="${draft.slug}">${pane(first, 'Left')}${pane(second, 'Right')}</div>
+  ${second ? '<p role="status" data-copy-status></p>' : ''}
   ${second || composition ? `<details data-composition${composition ? ' open' : ''}>
   <summary>Combine into a new alternative</summary>
   ${composition ? '<p class="notice">The chapter changed or reached its alternative limit. Your unsaved composition is below.</p>' : ''}

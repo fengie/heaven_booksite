@@ -696,6 +696,30 @@ test('the owner can upload, preview, publish and withdraw a chapter from a real 
     ]);
     assert.equal(response.status(), 303);
   }
+  await page.setViewportSize({ width: 1200, height: 900 });
+  await leftEditor.fill('Keep the source paragraph.');
+  await rightEditor.fill('Before. After.');
+  await leftEditor.evaluate(field => field.setSelectionRange(0, 0));
+  assert.equal(await page.getByRole('button', { name: 'Copy left selection to right' }).count(), 1);
+  await page.getByRole('button', { name: 'Copy left selection to right' }).click();
+  assert.equal(await page.locator('[data-copy-status]').textContent(), 'Select text to copy first.');
+  assert.equal(await rightEditor.inputValue(), 'Before. After.');
+  await rightEditor.evaluate(field => field.setSelectionRange(8, 8));
+  await leftEditor.evaluate(field => field.setSelectionRange(0, 15));
+  await page.getByRole('button', { name: 'Copy left selection to right' }).click();
+  assert.equal(await rightEditor.inputValue(), 'Before. Keep the sourceAfter.');
+  assert.equal(await leftEditor.inputValue(), 'Keep the source paragraph.');
+  assert.equal(await rightEditor.evaluate(field => field === document.activeElement), true);
+  await page.setViewportSize({ width: 360, height: 900 });
+  await leftEditor.evaluate(field => field.setSelectionRange(field.value.length, field.value.length));
+  await rightEditor.evaluate(field => field.setSelectionRange(7, 23));
+  await page.getByRole('button', { name: 'Copy right selection to left' }).click();
+  assert.equal(await leftEditor.inputValue(), 'Keep the source paragraph. Keep the source');
+  assert.equal(await rightEditor.inputValue(), 'Before. Keep the sourceAfter.');
+  await savePair(saveBoth);
+  assert.equal(await leftEditor.inputValue(), 'Keep the source paragraph. Keep the source');
+  assert.equal(await rightEditor.inputValue(), 'Before. Keep the sourceAfter.');
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 360);
   for (const width of [1200, 360]) {
     await page.setViewportSize({ width, height: 900 });
     const leftText = 'Private paired opening at width ' + width;
@@ -733,7 +757,7 @@ test('the owner can upload, preview, publish and withdraw a chapter from a real 
   const revisedBaseline = await leftEditor.inputValue() + '\n\nPrivate baseline edit from comparison.';
   await leftEditor.fill(revisedBaseline);
   await rightEditor.fill('Private alternate edit from the same comparison.');
-   await savePair(page.getByRole('button', { name: 'Save draft and alternative' }));
+  await savePair(page.getByRole('button', { name: 'Save draft and alternative' }));
   await page.reload();
   assert.equal(await leftEditor.inputValue(), revisedBaseline);
   assert.equal(await rightEditor.inputValue(), 'Private alternate edit from the same comparison.');
