@@ -76,6 +76,21 @@ export async function rolloutMain(archiveDirectory, previous, run = exec, fetchR
       throw new Error('Downloaded Booksite archive attestation verification failed.');
     }
   };
+  const findAttestedArchive = async revision => {
+    let rejection, recoveryExists = false;
+    for (const recovery of [true, false]) {
+      const file = await pendingManagedImage(cache, revision, recovery);
+      if (!file) continue;
+      if (recovery) recoveryExists = true;
+      try {
+        await verifyDownload(file, revision);
+        return { file };
+      } catch (error) {
+        rejection ??= error;
+      }
+    }
+    return { rejection, recoveryExists };
+  };
   const publishManagedArchive = async (pending, destination) => {
     // The data and private recovery pathname must survive before the root link.
     await syncArchivePath(pending);
@@ -84,35 +99,24 @@ export async function rolloutMain(archiveDirectory, previous, run = exec, fetchR
     await publishArchive(pending, destination);
   };
   if (!initial && !await archiveExists(previousPath)) {
-    const retained = cache && (await pendingManagedImage(cache, previous, true) ??
-      await pendingManagedImage(cache, previous));
-    if (!retained)
+    const retained = cache ? await findAttestedArchive(previous) : {};
+    if (retained.rejection) throw retained.rejection;
+    if (!retained.file)
       throw new Error('The previous verified archive is missing. No replacement was attempted.');
-    await verifyDownload(retained, previous);
-    await publishManagedArchive(retained, previousPath);
+    await publishManagedArchive(retained.file, previousPath);
   }
   const candidateExists = await archiveExists(candidatePath);
   let pending = null;
   let recovering = false;
   let rejectedPending;
   if (!candidateExists && managedCache) {
-    pending = await pendingManagedImage(cache, candidate, true);
-    if (pending) {
-      await verifyDownload(pending);
-    } else {
-      pending = await pendingManagedImage(cache, candidate);
-      if (pending) {
-        try {
-          await verifyDownload(pending);
-        } catch (error) {
-          // Preserve rejected bytes and recover using one separately verified
-          // download. Never overwrite another writer's pending slot.
-          rejectedPending = error;
-          recovering = true;
-          pending = null;
-        }
-      }
-    }
+    const retained = await findAttestedArchive(candidate);
+    pending = retained.file ?? null;
+    if (retained.recoveryExists) throw retained.rejection;
+    // Preserve rejected bytes and use one separately verified download only
+    // when the recovery slot is free.
+    rejectedPending = retained.rejection;
+    recovering = Boolean(rejectedPending);
   }
   if (!candidateExists && !pending) {
     const listBuilds = async filter => {

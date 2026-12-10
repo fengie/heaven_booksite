@@ -228,6 +228,38 @@ test('a concurrent verified download retains its archive slot and is reverified'
   assert.ok(calls.some(call => call[1] === 'attestation' && call[3] === staged));
 });
 
+test('a rejected recovery copy cannot hide an attested primary archive', linux, async t => {
+  const { directory, calls, run } = await fixture(t, { builds: [] });
+  const cache = await openManagedImageCache(directory, { scope });
+  const primary = managedImageArchive(cache, candidate);
+  const recovered = managedImageArchive(cache, candidate, true);
+  for (const file of [primary, recovered]) await mkdir(dirname(file), { mode: 0o700 });
+  await writeFile(primary, 'synthetic image');
+  await writeFile(recovered, 'rejected recovery bytes');
+  const rollback = imageArchive(directory, previous);
+  await writeFile(rollback, 'original rollback');
+  const attest = async (command, args, settings) => {
+    if (command === 'gh' && args[0] === 'attestation' && args[2] === recovered)
+      throw new Error('Recovery attestation rejected');
+    return run(command, args, settings);
+  };
+  const options = { expectedMain: candidate, managedCache: true, env };
+  const rejectBoth = (command, args, settings) => {
+    if (command === 'gh' && args[0] === 'attestation') throw new Error('Attestation unavailable');
+    return run(command, args, settings);
+  };
+  await assert.rejects(rolloutMain(directory, previous, rejectBoth, undefined, options), /attestation verification failed/);
+  const retained = imageArchive(directory, candidate);
+  await assert.rejects(lstat(retained), { code: 'ENOENT' });
+  assert.equal(calls.some(call => call[0] === 'bash' || call[2] === 'download'), false);
+  await rolloutMain(directory, previous, attest, undefined, options);
+  assert.equal((await lstat(retained, { bigint: true })).ino, (await lstat(primary, { bigint: true })).ino);
+  assert.equal(await readFile(recovered, 'utf8'), 'rejected recovery bytes');
+  assert.equal(await readFile(rollback, 'utf8'), 'original rollback');
+  assert.equal(calls.some(call => call[1] === 'run' && call[2] === 'download'), false);
+  assert.equal(calls.at(-1)[0], 'bash');
+});
+
 test('a failed download sync cannot publish an archive or reach Compose', linux, async t => {
   const { directory, calls, run } = await fixture(t);
   await writeFile(imageArchive(directory, previous), 'original rollback');
