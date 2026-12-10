@@ -12,6 +12,13 @@ if [[ "${1:-}" == --verify-https ]]; then
   shift
 fi
 
+managed_cache=
+if [[ "${1:-}" == --managed-cache ]]; then
+  [[ "$verify_https" == true && $# == 6 && -n "$2" ]] || usage
+  managed_cache=$2
+  shift 2
+fi
+
 initial=false
 change_origin=false
 verify_current=false
@@ -247,6 +254,10 @@ trap 'restore_previous; exit 130' INT
 trap 'restore_previous; exit 143' TERM
 if replace_release "$candidate" "$candidate_sha" "${origin_check[@]}"; then
   trap - INT TERM
+  if [[ -n "$managed_cache" ]]; then
+    # A cache problem cannot undo a verified deployment. Later replacements retry retirement.
+    node "$root/scripts/managed-image-cache.mjs" "$managed_cache" "$candidate_sha" "$previous_sha" || :
+  fi
   printf 'Verified Booksite release %s on the existing chapter volume.\n' "$candidate_sha"
 else
   trap - INT TERM

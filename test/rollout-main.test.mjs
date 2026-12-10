@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { rolloutMain } from '../scripts/rollout-main.mjs';
+import { imageArchive, openManagedImageCache, retireSupersededImages } from '../scripts/managed-image-cache.mjs';
 
 const candidate = 'b'.repeat(40);
 const previous = 'a'.repeat(40);
@@ -34,7 +35,8 @@ async function fixture(t, { builds = [build], observedBuilds = [], moveMain = fa
         stdout = JSON.stringify(args.includes('--status') ? builds : observedBuilds);
       } else if (args[0] === 'attestation') {
         assert.equal(args[1], 'verify');
-        assert.ok(args[2].startsWith(join(directory, '.download-')));
+        assert.ok(args[2].startsWith(join(directory, '.download-')) ||
+          args[2].startsWith(join(directory, 'managed-images', '.download-')));
         assert.equal(await readFile(args[2], 'utf8'), 'synthetic image');
         assert.deepEqual(args.slice(3), ['--repo', 'fengie/heaven_booksite',
           '--signer-workflow', 'fengie/heaven_booksite/.github/workflows/booksite.yml',
@@ -83,6 +85,44 @@ test('a rejected download leaves only the rollback image and can be retried', li
   assert.equal(calls.filter(call => call[1] === 'run' && call[2] === 'download').length, 2);
   assert.equal(calls.at(-1)[0], 'bash');
   assert.equal(await readFile(rollbackPath, 'utf8'), 'rollback image');
+});
+
+test('the normal managed rollout downloads into its own cache and uses the historical rollback', linux, async t => {
+  const { directory, calls, run } = await fixture(t);
+  const historical = imageArchive(directory, previous);
+  const cache = join(directory, 'managed-images');
+  await writeFile(historical, 'historical rollback');
+  await rolloutMain(directory, previous, run, undefined, { expectedMain: candidate, managedCache: true });
+  assert.deepEqual(calls.at(-1).slice(2), ['--verify-https', '--managed-cache', cache,
+    imageArchive(cache, candidate), candidate, historical, previous]);
+  assert.deepEqual(await readdir(cache), [archive(candidate)]);
+  assert.equal(await readFile(historical, 'utf8'), 'historical rollback');
+  await rolloutMain(directory, candidate, run);
+  assert.deepEqual(calls.at(-1).slice(2), ['--verify-current', imageArchive(cache, candidate), candidate]);
+});
+
+test('managed retirement keeps the verified pair, preparation files and legacy images', linux, async t => {
+  const { directory } = await fixture(t);
+  const cache = await openManagedImageCache(directory);
+  const oldest = 'c'.repeat(40);
+  const pending = 'd'.repeat(40);
+  for (const revision of [oldest, previous, candidate, pending]) {
+    await writeFile(imageArchive(cache, revision), revision);
+  }
+  await writeFile(imageArchive(directory, oldest), 'separate historical archive');
+  const suspect = 'e'.repeat(40);
+  await symlink(imageArchive(directory, oldest), imageArchive(cache, suspect));
+  await writeFile(join(cache, suspect + '.served'), '');
+  await retireSupersededImages(cache, previous, oldest);
+  assert.equal(await readFile(imageArchive(cache, oldest), 'utf8'), oldest);
+  await retireSupersededImages(cache, candidate, previous);
+  await retireSupersededImages(cache, candidate, previous);
+  assert.deepEqual(new Set(await readdir(cache)), new Set([
+    archive(candidate), archive(previous), archive(pending), archive(suspect),
+    previous + '.served', suspect + '.served'
+  ]));
+  assert.equal(await readFile(imageArchive(directory, oldest), 'utf8'), 'separate historical archive');
+  await assert.rejects(retireSupersededImages(directory, candidate, previous), /private Booksite managed image cache/);
 });
 
 test('an unrelated build or a changed main does not reach Compose', linux, async t => {
