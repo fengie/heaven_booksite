@@ -181,13 +181,19 @@ edition_pair='/studio/novels?view=editions&left=.original&right=smoke-edition'
 proof=$(curl --fail --silent --show-error --max-time 5 --user "owner:$token" \
   "$url$edition_pair&leftChapter=smoke-chapter&rightChapter=smoke-chapter" |
   sed -n 's/.*name="proof" value="\([a-f0-9]\{64\}\)".*/\1/p')
-[[ "$proof" =~ ^[a-f0-9]{64}$ ]]
-read -r correspondence_status correspondence_redirect < <(curl --silent --show-error --max-time 5 --output /dev/null \
-  --write-out '%{http_code} %{redirect_url}\n' --user "owner:$token" --header "Origin: $origin" \
+if [[ ! "$proof" =~ ^[a-f0-9]{64}$ ]]; then
+  printf '%s\n' 'No revision proof in the edition comparison.' >&2
+  exit 1
+fi
+mapfile -t correspondence_response < <(curl --silent --show-error --max-time 5 --output /dev/null \
+  --write-out '%{http_code}\n%header{location}\n' --user "owner:$token" --header "Origin: $origin" \
   --data-urlencode "proof=$proof" --data-urlencode 'name=Smoke correspondence' \
   --data-urlencode 'leftChapter=smoke-chapter' --data-urlencode 'rightChapter=smoke-chapter' "$url$edition_pair")
-[[ "$correspondence_status" == 303 && "$correspondence_redirect" == "$url$edition_pair&mapping="* ]]
-correspondence_path=${correspondence_redirect#"$url"}
+correspondence_path=${correspondence_response[1]-}
+if [[ ${correspondence_response[0]-} != 303 || "$correspondence_path" != "$edition_pair&mapping="* ]]; then
+  printf 'Could not save edition correspondence (HTTP %s).\n' "${correspondence_response[0]-unknown}" >&2
+  exit 1
+fi
 verify_correspondence() {
   local comparison
   comparison=$(curl --fail --silent --show-error --max-time 5 --user "owner:$token" "$url$correspondence_path")
