@@ -1,7 +1,7 @@
 const cellLimit = 250_000;
 const paragraphs = text => text.replaceAll('\r\n', '\n').split(/\n(?:[^\S\n]*\n)+/).filter(Boolean);
 
-// Compare saved prose only. Each result keeps the exact paragraph text and the
+// Each result keeps the exact paragraph text and the
 // order of both inputs, so the view never has to guess which text to display.
 export function compareChapterParagraphs(leftText, rightText) {
   const left = paragraphs(leftText);

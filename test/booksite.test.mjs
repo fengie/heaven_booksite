@@ -178,6 +178,8 @@ test('chapter alternatives are private, editable independently and survive a res
   const recoverPair = await stalePair.text();
   assert.match(recoverPair, /Unsaved left text<textarea[^>]*>Private paired opening/);
   assert.match(recoverPair, /Unsaved right text<textarea[^>]*>Private paired ending/);
+  assert.match(recoverPair, /Compare unsaved right edit with the latest saved version/);
+  assert.match(recoverPair, /Latest saved text<\/h3>[\s\S]*?Unsaved text<\/h3><p>Private paired ending<\/p>/);
   assert.doesNotMatch(await openPrivate(compare), /Private paired/);
   assert.equal((await manage('save-both', pair)).status, 303);
   await stop();

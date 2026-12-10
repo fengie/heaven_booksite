@@ -8,6 +8,8 @@ Open **Chapter alternatives** after saving a chapter to start a named version fr
 
 Use **Open [version name] in editor** to copy a saved alternative into the chapter editor as unsaved text. **Save draft** replaces the current private draft, and **Discard unsaved copy** returns to the comparison. The published chapter retains its current text until you explicitly publish a saved draft.
 
+If another tab saves first, open the conflict comparison to see the changed paragraphs in the latest saved text and your unsaved edit. Copy individual passages or load the full edit into its original comparison pane, then save when you are ready.
+
 Open **Highlighted differences** to compare the saved paragraphs of the selected pair. The view groups adjacent additions, removals and rewrites. Very large unmatched sections appear as one block with both versions intact.
 
 Use **Download saved drafts** in the author studio for a private text copy of that edition’s current chapter drafts, in reading order. The file contains saved chapter text and headings. Alternatives, worldbuilding and other editions stay in their own workspaces.

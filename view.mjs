@@ -507,15 +507,16 @@ ${submitted.illustration === true ? '<p>Illustration space selected.</p>' : ''}
 ${copy}<a href="${studioUrl(links.novel)}?chapter=${safe(slug)}">Open latest saved chapter</a></section>`, links, true);
 }
 
-function chapterDifferences(left, right) {
+function chapterDifferences(left, right, { summary = 'Highlighted differences', leftLabel = 'Only on the left',
+  rightLabel = 'Only on the right', matchText = 'The saved paragraphs match.' } = {}) {
   const { changes, coarse } = compareChapterParagraphs(left.body, right.body);
   const side = (paragraphs, label, className) => paragraphs.length
     ? `<div class="${className}"><h3>${label}</h3>${paragraphs.map(paragraph => `<p>${safe(paragraph)}</p>`).join('')}</div>` : '';
-  return `<details class="chapter-differences"><summary>Highlighted differences</summary>
+  return `<details class="chapter-differences"><summary>${summary}</summary>
   ${coarse ? '<p>The unmatched middle is shown as one block because this comparison exceeds the paragraph alignment limit.</p>' : ''}
   ${changes.length ? changes.map(change => `<section class="chapter-difference">
-    ${side(change.left, 'Only on the left', 'difference-left')}
-    ${side(change.right, 'Only on the right', 'difference-right')}</section>`).join('') : '<p>The saved paragraphs match.</p>'}</details>`;
+    ${side(change.left, leftLabel, 'difference-left')}
+    ${side(change.right, rightLabel, 'difference-right')}</section>`).join('') : `<p>${matchText}</p>`}</details>`;
 }
 
 export function studioAlternatives(record, links, left, right, { unsaved, composition } = {}) {
@@ -585,9 +586,15 @@ export function studioAlternatives(record, links, left, right, { unsaved, compos
   <p>Review the latest saved versions below. You can load your unsaved edits or copy the passages you want to keep.</p>
   ${unsaved.map(({ id, name, body }, index) => {
     const side = unsaved.length === 1 ? '' : index === 0 ? 'left ' : 'right ';
+    const saved = choices.find(choice => choice.id === id);
     return `<div data-comparison-recovery>
     <label>Unsaved ${side}name<input value="${safe(name)}" readonly></label>
     <label>Unsaved ${side}text<textarea rows="10" readonly>${editorText(body)}</textarea></label>
+    ${saved && saved.name !== name ? `<p>Latest saved name: ${safe(saved.name)}</p>` : ''}
+    ${saved ? chapterDifferences(saved, { body }, {
+      summary: `Compare unsaved ${side}edit with the latest saved version`,
+      leftLabel: 'Latest saved text', rightLabel: 'Unsaved text', matchText: 'The paragraphs match.'
+    }) : ''}
     ${id === first.id || id === second?.id ? `<button class="button" type="button" data-load-recovery="${id}" hidden>Load unsaved ${side}edit</button>` : ''}
     <p role="status"></p></div>`;
   }).join('')}</section>` : ''}

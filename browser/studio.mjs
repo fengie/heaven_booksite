@@ -757,6 +757,15 @@ test('the owner can upload, preview, publish and withdraw a chapter from a real 
   ]);
   assert.equal(stalePair.status(), 409);
   assert.equal(await rightEditor.inputValue(), 'Newer saved ending from another tab.');
+  const recoveryDifference = page.locator('[data-comparison-recovery] details')
+    .filter({ hasText: 'Compare unsaved right edit with the latest saved version' });
+  await recoveryDifference.locator('summary').click();
+  assert.match(await recoveryDifference.locator('.difference-left').innerText(), /Newer saved ending from another tab/);
+  assert.match(await recoveryDifference.locator('.difference-right').innerText(), /Recovered ending from the stale tab/);
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 360);
+  await page.setViewportSize({ width: 1200, height: 900 });
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 1200);
+  await page.setViewportSize({ width: 360, height: 900 });
   const recoverRight = page.getByRole('button', { name: 'Load unsaved right edit' });
   assert.equal(await recoverRight.count(), 1);
   await rightEditor.fill('Keep this manual edit.');
