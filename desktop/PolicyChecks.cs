@@ -33,6 +33,10 @@ internal static class PolicyChecks
         }
         var origin = OriginPolicy.Parse("https://books.example.test:14443");
         Require(origin.Allows("https://books.example.test:14443/studio?view=preview"), "same origin");
+        Require(BrowserSession.IsUsableHome(origin, origin.Origin.AbsoluteUri, true, 200), "usable browser home");
+        Require(!BrowserSession.IsUsableHome(origin, origin.Origin.AbsoluteUri, false, 200), "aborted browser home");
+        Require(!BrowserSession.IsUsableHome(origin, origin.Origin.AbsoluteUri, true, 503), "unavailable browser home");
+        Require(!BrowserSession.IsUsableHome(origin, "https://other.example.test/", true, 200), "foreign browser home");
         foreach (var denied in new[] {
             "http://books.example.test:14443/", "https://books.example.test/",
             "https://books.example.test.evil.test:14443/", "https://books.example.test:14443@evil.test/",
