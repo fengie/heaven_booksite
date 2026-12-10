@@ -179,6 +179,7 @@ if (fileInput) {
   const form = fileInput.form;
   const editor = form.elements.namedItem(fileInput.dataset.import);
   const status = form.querySelector('[data-file-status]');
+  const isUnsavedCopy = form.matches('[data-unsaved-draft-copy], [data-unsaved-manuscript]');
   const fieldNames = editor.name === 'source'
     ? ['slug', 'title', 'synopsis', 'source']
     : ['slug', 'number', 'title', 'opening', 'illustration', 'body'];
@@ -190,8 +191,7 @@ if (fileInput) {
     event.returnValue = true;
   };
   const syncGuard = () => {
-    if (form.matches('[data-unsaved-draft-copy], [data-unsaved-manuscript]') ||
-        fields.some((field, index) => value(field) !== initialValues[index])) {
+    if (isUnsavedCopy || fields.some((field, index) => value(field) !== initialValues[index])) {
       window.addEventListener('beforeunload', guard);
     } else {
       window.removeEventListener('beforeunload', guard);
@@ -259,6 +259,12 @@ if (fileInput) {
       }
       if (text.length > editor.maxLength || text.includes('\0')) {
         rejectFile('Choose a plain text or Markdown file up to ' + editor.maxLength.toLocaleString('en-US') + ' characters.');
+        return;
+      }
+      if (initialText && text.replace(/\r\n?/g, '\n') !== initialText &&
+          (isUnsavedCopy || initialText !== editor.defaultValue) &&
+          !window.confirm('Replace the unsaved text with the selected file contents?')) {
+        rejectFile('Kept your unsaved text.');
         return;
       }
       editor.value = text;

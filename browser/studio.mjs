@@ -170,7 +170,21 @@ test('the owner can upload, preview, publish and withdraw a chapter from a real 
   await page.getByText('The file could not be opened.', { exact: true }).waitFor();
   assert.equal(await filePicker.inputValue(), '');
   assert.equal(await editor.inputValue(), 'Edits made during import');
-  await filePicker.setInputFiles(chapterFile);
+  const loadReplacingEdits = async accept => {
+    const prompt = page.waitForEvent('dialog', { timeout: 3000 });
+    const loadFile = filePicker.setInputFiles(chapterFile);
+    const dialog = await prompt;
+    assert.equal(dialog.type(), 'confirm');
+    assert.match(dialog.message(), /Replace the unsaved text/);
+    if (accept) await dialog.accept();
+    else await dialog.dismiss();
+    await loadFile;
+  };
+  await loadReplacingEdits(false);
+  await page.getByText('Kept your unsaved text.', { exact: true }).waitFor();
+  assert.equal(await editor.inputValue(), 'Edits made during import');
+  assert.equal(await filePicker.inputValue(), '');
+  await loadReplacingEdits(true);
   await page.getByRole('status').filter({ hasText: 'File loaded' }).waitFor();
   await page.getByLabel('Chapter opening').selectOption('inscription');
   const illustration = page.getByRole('checkbox', { name: 'Reserve space for a chapter illustration' });
