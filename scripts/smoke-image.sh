@@ -143,6 +143,7 @@ verify_public_chapter() {
   [[ "$chapter" == *"Synthetic publishing witness."* ]]
   [[ "$chapter" != *"Synthetic private revision."* ]]
   [[ "$chapter" != *"Synthetic unpublished alternative."* ]]
+  [[ "$chapter" != *"Synthetic paired "* ]]
 }
 
 verify_public_chapter
@@ -298,6 +299,41 @@ verify_running_image "$revision" compose
 verify_private_preview "$copied_body"
 verify_public_chapter
 printf '%s\n' 'Booksite saved the restored alternative as a private draft and retained the published chapter.'
+
+# Save both alternatives on the restored volume. A stale right pane must not
+# change the left pane, and the response must retain both submitted texts.
+draft_revision=$(docker exec --user 1000:1000 "$container" node -p 'require("/data/smoke-chapter.json").revision')
+test "$(curl --silent --show-error --max-time 5 --output /dev/null --write-out '%{http_code}' \
+  --user "owner:$token" --header "Origin: $origin" --data-urlencode "revision=$draft_revision" \
+  --data-urlencode 'name=Second smoke alternative' --data-urlencode 'from=empty' \
+  "$url/studio?chapter=smoke-chapter&alternative=fork")" = 303
+read -r right_id right_revision < <(docker exec --user 1000:1000 "$container" node -p \
+  'const a = require("/data/smoke-chapter.json").alternatives[1]; a.id + " " + a.revision')
+pair="/studio?chapter=smoke-chapter&view=alternatives&left=$alternative_id&right=$right_id"
+pair_fields=(--data-urlencode "left-id=$alternative_id" --data-urlencode "left-revision=$alternative_revision"
+  --data-urlencode 'left-name=Smoke alternative' --data-urlencode 'left-body=Synthetic paired opening.'
+  --data-urlencode "right-id=$right_id" --data-urlencode 'right-name=Second smoke alternative'
+  --data-urlencode 'right-body=Synthetic paired ending.')
+post_pair() {
+  curl --silent --show-error --max-time 5 --write-out $'\n%{http_code}' \
+    --user "owner:$token" --header "Origin: $origin" "${pair_fields[@]}" \
+    --data-urlencode "right-revision=$1" "$url$pair&alternative=save-both"
+}
+stale_pair=$(post_pair "$alternative_revision")
+[[ "$stale_pair" == *$'\n409' ]]
+[[ "$stale_pair" == *'Unsaved left text'*'Synthetic paired opening.'*'Unsaved right text'*'Synthetic paired ending.'* ]]
+unchanged_pair=$(curl --fail --silent --show-error --max-time 5 --user "owner:$token" "$url$pair")
+[[ "$unchanged_pair" == *'Synthetic unpublished alternative.'* ]]
+[[ "$unchanged_pair" != *'Synthetic paired '* ]]
+saved_pair=$(post_pair "$right_revision")
+[[ "$saved_pair" == *$'\n303' ]]
+"${compose[@]}" restart booksite >/dev/null
+verify_running_image "$revision" compose
+saved_pair=$(curl --fail --silent --show-error --max-time 5 --user "owner:$token" "$url$pair")
+[[ "$saved_pair" == *'Left text'*'Synthetic paired opening.'*'Right text'*'Synthetic paired ending.'* ]]
+test "$(curl --silent --show-error --max-time 5 --output /dev/null --write-out '%{http_code}' "$url$pair")" = 401
+verify_public_chapter
+printf '%s\n' 'Booksite recovered both saved alternatives after restart and preserved the public chapter.'
 
 "${compose[@]}" down >/dev/null
 compose=()
