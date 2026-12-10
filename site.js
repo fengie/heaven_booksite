@@ -1,18 +1,20 @@
 const alternativeForms = Array.from(document.querySelectorAll('[data-alternative-editor]'));
-if (alternativeForms.length) {
-  const changed = form => ['name', 'body'].some(key => {
+const compositionForm = document.querySelector('[data-compose-alternative]');
+const writingForms = compositionForm ? [...alternativeForms, compositionForm] : alternativeForms;
+if (writingForms.length) {
+  const changed = form => form.hasAttribute('data-unsaved-composition') || ['name', 'body'].some(key => {
     const field = form.elements[key];
     return field.value !== field.defaultValue;
   });
   const guard = event => { event.preventDefault(); event.returnValue = true; };
   const sync = () => {
-    if (alternativeForms.some(changed)) window.addEventListener('beforeunload', guard);
+    if (writingForms.some(changed)) window.addEventListener('beforeunload', guard);
     else window.removeEventListener('beforeunload', guard);
   };
-  for (const form of alternativeForms) {
+  for (const form of writingForms) {
     form.addEventListener('input', sync);
     form.addEventListener('submit', () => {
-      if (!alternativeForms.some(other => other !== form && changed(other)))
+      if (!writingForms.some(other => other !== form && changed(other)))
         window.removeEventListener('beforeunload', guard);
     });
   }
@@ -24,7 +26,7 @@ if (alternativeForms.length) {
         event.preventDefault();
         return;
       }
-      window.removeEventListener('beforeunload', guard);
+      if (!compositionForm || !changed(compositionForm)) window.removeEventListener('beforeunload', guard);
     });
     saveBoth.addEventListener('formdata', event => {
       for (const [index, form] of alternativeForms.entries()) {
@@ -35,6 +37,33 @@ if (alternativeForms.length) {
     });
   }
   window.addEventListener('pageshow', sync);
+  sync();
+}
+
+if (compositionForm) {
+  const editor = compositionForm.elements.body;
+  const status = compositionForm.querySelector('[data-compose-status]');
+  for (const button of document.querySelectorAll('[data-compose-selection]')) {
+    const source = button.closest('section').querySelector('[data-comparison-text]');
+    button.hidden = false;
+    button.addEventListener('click', () => {
+      const text = source.value.slice(source.selectionStart, source.selectionEnd);
+      compositionForm.closest('details').open = true;
+      if (!text.trim()) {
+        status.textContent = 'Select text in the comparison pane first.';
+        source.focus();
+        return;
+      }
+      const separator = editor.value ? '\n\n' : '';
+      if (editor.value.length + separator.length + text.length > editor.maxLength) {
+        status.textContent = 'The selection would exceed the chapter length limit.';
+        return;
+      }
+      editor.setRangeText(separator + text, editor.value.length, editor.value.length, 'end');
+      editor.dispatchEvent(new Event('input', { bubbles: true }));
+      status.textContent = 'Selection added.';
+    });
+  }
 }
 
 const comparison = document.querySelector('[data-comparison-chapter]');

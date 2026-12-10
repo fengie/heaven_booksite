@@ -510,7 +510,7 @@ function chapterDifferences(left, right) {
     ${side(change.right, 'Only on the right', 'difference-right')}</section>`).join('') : '<p>The saved paragraphs match.</p>'}</details>`;
 }
 
-export function studioAlternatives(record, links, left, right, unsaved) {
+export function studioAlternatives(record, links, left, right, { unsaved, composition } = {}) {
   const editor = studioUrl(links.novel);
   const { draft, alternatives = [], alternativeBases = [], revision, preferredAlternative } = record;
   const preferred = preferredAlternative ?? 'draft';
@@ -554,6 +554,7 @@ export function studioAlternatives(record, links, left, right, unsaved) {
     <label>${side} name<input name="name" value="${safe(choice.name)}" maxlength="80" required></label>
     ${text}<button class="button" type="submit">Save ${side.toLowerCase()}</button></form>` : text}
     <div class="actions">
+    ${second ? `<button class="button" type="button" data-compose-selection hidden>Add ${side.toLowerCase()} selection</button>` : ''}
     ${choice.revision ? `<form method="post" action="${editor}?${safe(comparison)}&amp;alternative=edit-draft">
     <input type="hidden" name="id" value="${choice.id}">
     <input type="hidden" name="revision" value="${choice.revision}">
@@ -588,6 +589,17 @@ export function studioAlternatives(record, links, left, right, unsaved) {
   ${first?.revision && second?.revision ? `<form method="post" action="${editor}?${safe(comparison)}&amp;alternative=save-both"
     data-save-both-alternatives hidden><button class="button" type="submit">Save both alternatives</button></form>` : ''}
   <div class="chapter-alternatives" data-comparison-chapter="${draft.slug}">${pane(first, 'Left')}${pane(second, 'Right')}</div>
+  ${second || composition ? `<details data-composition${composition ? ' open' : ''}>
+  <summary>Combine into a new alternative</summary>
+  ${composition ? '<p class="notice">The chapter changed or reached its alternative limit. Your unsaved composition is below.</p>' : ''}
+  <form method="post" action="${editor}?${safe(comparison)}&amp;alternative=compose" data-compose-alternative${composition ? ' data-unsaved-composition' : ''}>
+  <input type="hidden" name="revision" value="${safe(revision)}">
+  <label>Combined alternative name<input name="name" maxlength="80" value="${safe(composition?.name ?? '')}" required></label>
+  <label>Combined text<textarea name="body" rows="12" maxlength="180000" required>
+${safe(composition?.body ?? '')}</textarea></label>
+  <p role="status" data-compose-status></p>
+  <button class="button" type="submit">Save combined alternative</button>
+  </form></details>` : ''}
   ${second ? chapterDifferences(first, second) : ''}
   ${reviewDownload}
   ${archived.length ? `<details><summary>Archived alternatives (${archived.length})</summary><ul>${archived.map(choice =>

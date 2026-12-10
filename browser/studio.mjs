@@ -689,6 +689,24 @@ test('the owner can upload, preview, publish and withdraw a chapter from a real 
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
   }
   assert.doesNotMatch(await (await fetch(origin + chapter)).text(), /Private paired/);
+  const openingSelection = 'Private paired opening';
+  const endingSelection = 'Private paired ending';
+  await page.setViewportSize({ width: 1200, height: 900 });
+  await leftEditor.evaluate((field, length) => field.setSelectionRange(0, length), openingSelection.length);
+  await page.getByRole('button', { name: 'Add left selection' }).click();
+  const combined = page.getByLabel('Combined text', { exact: true });
+  assert.equal(await combined.inputValue(), openingSelection);
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 1200);
+  await page.setViewportSize({ width: 360, height: 900 });
+  await rightEditor.evaluate((field, length) => field.setSelectionRange(0, length), endingSelection.length);
+  await page.getByRole('button', { name: 'Add right selection' }).click();
+  assert.equal(await combined.inputValue(), openingSelection + '\n\n' + endingSelection);
+  await page.getByLabel('Combined alternative name').fill('Combined browser draft');
+  await page.getByRole('button', { name: 'Save combined alternative' }).click();
+  await page.getByRole('heading', { name: 'Combined browser draft', exact: true }).waitFor();
+  assert.equal(await rightEditor.inputValue(), openingSelection + '\n\n' + endingSelection);
+  assert.equal(await leftEditor.inputValue(), 'Private paired opening at width 360');
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 360);
   await page.setViewportSize({ width: 1200, height: 900 });
   await page.getByRole('link', { name: 'Chapter editor' }).click();
   await page.getByText('Take the chapter offline', { exact: true }).click();

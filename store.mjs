@@ -457,7 +457,7 @@ export function createLibrary(directory, baseDirectory) {
     });
   }
 
-  async function forkAlternative(slug, name, revision, empty) {
+  async function forkAlternative(slug, name, revision, body) {
     const id = randomUUID();
     const saved = await change(slug, previous => {
       const alternatives = previous?.alternatives ?? [];
@@ -465,7 +465,7 @@ export function createLibrary(directory, baseDirectory) {
       const bases = previous.alternativeBases ?? [];
       return { ...previous, alternativeBases: bases.some(base => base.revision === revision)
         ? bases : [...bases, { revision, chapter: previous.draft }], alternatives: [...alternatives, {
-        id, name, revision: randomUUID(), baseRevision: revision, body: empty ? '' : previous.draft.body
+        id, name, revision: randomUUID(), baseRevision: revision, body: body ?? previous.draft.body
       }] };
     });
     return saved ? id : null;

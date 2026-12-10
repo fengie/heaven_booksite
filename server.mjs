@@ -396,12 +396,18 @@ export function createBooksite({ directory, origin, ownerToken, allowLoopbackPre
             if (alternativeAction === 'restore') comparison.set('right', id);
             return returnTo();
           }
-          if (alternativeAction === 'fork') {
+          if (alternativeAction === 'fork' || alternativeAction === 'compose') {
             const name = field('name')?.trim();
             if (!name || name.length > 80) return invalid();
-            const from = field('from');
-            if (from !== 'saved' && from !== 'empty') return invalid();
-            const id = await active.forkAlternative(slug, name, revision, from === 'empty');
+            const composing = alternativeAction === 'compose';
+            const from = composing ? 'combined' : field('from');
+            const body = composing ? field('body')?.replaceAll('\r\n', '\n') : from === 'empty' ? '' : undefined;
+            if (composing ? (!body?.trim() || body.length > 180000) : (from !== 'saved' && from !== 'empty'))
+              return invalid();
+            const id = await active.forkAlternative(slug, name, revision, body);
+            if (!id && composing)
+              return send(409, studioAlternatives(await active.read(slug), scopedNavigation,
+                comparison.get('left'), comparison.get('right'), { composition: { name, body } }), noStore);
             if (!id) return failure(409, 'Alternative not created', 'Reload the saved chapter or check its alternative limit.');
             comparison.set('right', id);
             return returnTo();
@@ -421,7 +427,7 @@ export function createBooksite({ directory, origin, ownerToken, allowLoopbackPre
               edits[1].id !== comparison.get('right'))) return invalid();
           if (await active.saveAlternatives(slug, edits)) return returnTo();
           return send(409, studioAlternatives(await active.read(slug), scopedNavigation,
-            comparison.get('left'), comparison.get('right'), edits), noStore);
+            comparison.get('left'), comparison.get('right'), { unsaved: edits }), noStore);
         }
         if (writing) {
           const input = await readForm(request);
