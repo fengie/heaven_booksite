@@ -24,6 +24,7 @@ volume=$(docker volume create)
 container=
 restored_volume=
 backup_directory=
+manuscript_file=
 compose=()
 cleanup() {
   if ((${#compose[@]})); then "${compose[@]}" down >/dev/null || true; fi
@@ -33,6 +34,7 @@ cleanup() {
     rm -f "$backup_directory/chapters.tar"
     rmdir "$backup_directory"
   fi
+  if [[ -n "$manuscript_file" ]]; then rm -f "$manuscript_file"; fi
   docker volume rm "$volume" >/dev/null
 }
 trap cleanup EXIT
@@ -167,20 +169,29 @@ verify_checkpoint() {
   test "$(curl --silent --show-error --max-time 5 --output /dev/null --write-out '%{http_code}' "$path")" = 401
 }
 verify_checkpoint
-manuscript_source=$'Prologue\n\nSynthetic imported opening.\n\n# Chapter 2: Smoke\nSynthetic imported chapter.'
+manuscript_file=$(mktemp)
+{
+  printf 'Prologue\n\nSynthetic imported opening.'
+  paragraph=$(printf '\346\226\207%.0s' {1..8500})
+  for chapter in {2..54}; do
+    printf '\n\n# Chapter %s: Smoke\n%s' "$chapter" "$paragraph"
+  done
+} > "$manuscript_file"
 manuscript_route="$url/studio/novels?view=import-manuscript"
 manuscript_fields=(--data-urlencode 'slug=smoke-manuscript' --data-urlencode 'title=Smoke manuscript'
-  --data-urlencode 'synopsis=' --data-urlencode "source=$manuscript_source")
-manuscript_preview=$(curl --fail --silent --show-error --max-time 5 --user "owner:$token" --header "Origin: $origin" \
-  "${manuscript_fields[@]}" --data-urlencode 'action=preview' "$manuscript_route")
-manuscript_proof=$(sed -nE 's/.*name="proof" value="([a-f0-9]{64})".*/\1/p' <<< "$manuscript_preview")
+  --data-urlencode 'synopsis=' --data-urlencode "source@$manuscript_file")
+manuscript_proof=$(curl --fail --silent --show-error --max-time 15 --user "owner:$token" --header "Origin: $origin" \
+  "${manuscript_fields[@]}" --data-urlencode 'action=preview' "$manuscript_route" |
+  sed -nE 's/.*name="proof" value="([a-f0-9]{64})".*/\1/p')
 [[ "$manuscript_proof" =~ ^[a-f0-9]{64}$ ]]
-test "$(curl --silent --show-error --max-time 5 --output /dev/null --write-out '%{http_code}' \
+test "$(curl --silent --show-error --max-time 15 --output /dev/null --write-out '%{http_code}' \
   --user "owner:$token" --header "Origin: $origin" "${manuscript_fields[@]}" \
   --data-urlencode 'action=commit' --data-urlencode "proof=$manuscript_proof" "$manuscript_route")" = 303
 verify_manuscript() {
   local source_route="$url/studio/novels/smoke-manuscript?view=import-source"
-  test "$(curl --fail --silent --show-error --max-time 5 --user "owner:$token" "$source_route")" = "$manuscript_source"
+  curl --fail --silent --show-error --max-time 5 --user "owner:$token" "$source_route" | cmp -s "$manuscript_file" -
+  curl --fail --silent --show-error --max-time 5 --user "owner:$token" "$url/studio/novels/smoke-manuscript" |
+    grep -F 'chapter=chapter-54' >/dev/null
   test "$(curl --silent --show-error --max-time 5 --output /dev/null --write-out '%{http_code}' "$source_route")" = 401
   test "$(curl --silent --show-error --max-time 5 --output /dev/null --write-out '%{http_code}' "$url/novels/smoke-manuscript")" = 404
 }
