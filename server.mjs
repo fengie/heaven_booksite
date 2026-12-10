@@ -608,13 +608,15 @@ export function createBooksite({ directory, origin, ownerToken, allowLoopbackPre
           if (!details || revision === null || (revision && !/^[a-f0-9-]{36}$/.test(revision)))
             return failure(400, 'Check the novel fields', 'Enter a title and a short synopsis from the novel settings page.');
           const cover = form.get('coverPostId');
-          if (form.getAll('coverPostId').length > 1 ||
-              (cover && !await publishedPhoto(profileFor(novel.owner), cover)))
+          if (form.getAll('coverPostId').length > 1)
+            return failure(400, 'Check the cover', 'Select one of your published artwork posts.');
+          const submittedCover = cover ? await publishedPhoto(profileFor(novel.owner), cover) : null;
+          if (cover && !submittedCover)
             return failure(400, 'Check the cover', 'Select one of your published artwork posts.');
           if (cover !== null) details.coverPostId = cover || null;
           const result = await novels.edit(novel.slug, owner, details, revision);
           if (result === 'missing') return missing();
-          if (result === 'conflict') return send(409, editNovelDetails(novel, links, { submitted: details }), noStore);
+          if (result === 'conflict') return send(409, editNovelDetails(novel, links, { submitted: details, submittedCover }), noStore);
           return send(303, '', { ...noStore, Location: route + '?status=saved' });
         }
         if (url.searchParams.get('view') === 'import-source') {

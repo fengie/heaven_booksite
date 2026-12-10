@@ -1026,6 +1026,23 @@ test('the owner can upload, preview, publish and withdraw a chapter from a real 
   await member.getByRole('link', { name: 'View published chapter' }).click();
   await member.waitForURL('/novels/member-story/read/second');
   await member.getByRole('heading', { name: 'Member’s Opening' }).waitFor();
+  const settingsPath = '/account/novels/member-story/settings';
+  await member.goto(settingsPath);
+  await member.getByLabel('Cover artwork (optional)').selectOption(memberPost.split('/').at(-1));
+  const staleRevision = await member.locator('input[name="revision"]').inputValue();
+  const concurrentEdit = await member.request.post(settingsPath, {
+    form: { revision: staleRevision, title: 'Synthetic Member Novel', synopsis: 'A newer saved synopsis.' },
+    headers: { origin }, maxRedirects: 0
+  });
+  assert.equal(concurrentEdit.status(), 303);
+  await member.getByRole('button', { name: 'Save novel details' }).click();
+  const savedArtwork = member.getByRole('link', { name: 'Corrected member test tile' });
+  await savedArtwork.waitFor();
+  assert.equal(await savedArtwork.getAttribute('href'), memberPost);
+  assert.equal(await member.getByRole('button', { name: 'Save novel details' }).count(), 0);
+  assert.ok(await member.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  await member.setViewportSize({ width: 1200, height: 900 });
+  assert.ok(await member.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   await member.goto('/people/test-reader');
   await member.getByRole('link', { name: 'Synthetic Member Novel' }).click();
   assert.equal(await member.getByRole('link', { name: 'Synthetic Reader' }).getAttribute('href'), '/people/test-reader');

@@ -170,6 +170,15 @@ test('invited accounts can discuss published chapters and posts within their own
   const changes = { ...details, revision: coverRevision };
   assert.equal((await post(settings, { ...changes, coverPostId: postPath.split('/').at(-1) }, { cookie })).status, 400);
   assert.equal((await post(settings, { ...changes, coverPostId }, { cookie })).status, 303);
+  const staleCover = await post(settings, { ...changes, title: 'Unsaved title', coverPostId }, { cookie });
+  assert.equal(staleCover.status, 409);
+  const conflict = await staleCover.text();
+  assert.ok(conflict.includes(`href="${coverPath}">Member artwork</a>`));
+  assert.match(conflict, /value="Unsaved title" readonly/);
+  assert.doesNotMatch(conflict, /Save novel details/);
+  const staleClear = await post(settings, { ...changes, coverPostId: '' }, { cookie });
+  assert.equal(staleClear.status, 409);
+  assert.match(await staleClear.text(), /You selected no cover artwork\./);
   const covered = await (await fetch(url + novelPage)).text();
   assert.ok(covered.includes(`src="${coverPath}/image.webp" alt="Member artwork"`));
   assert.equal((await fetch(url + coverPath + '/image.webp')).headers.get('content-type'), 'image/webp');

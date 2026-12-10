@@ -253,10 +253,14 @@ ${safe(selected?.body)}</textarea></label>
   </section>`, links, true);
 }
 
-export function editNovelDetails(novel, links, { saved, submitted, photos = [] } = {}) {
+export function editNovelDetails(novel, links, { saved, submitted, submittedCover, photos = [] } = {}) {
   const editor = studioUrl(novel);
   const settings = editor + '/settings';
   const details = submitted ?? novel;
+  const coverBase = novel.owner ? memberUrl(novel.owner) : '/profile';
+  const coverNote = submittedCover
+    ? `<p>You selected <a href="${safe(postUrl(submittedCover, coverBase))}">${safe(submittedCover.alt)}</a> as the cover artwork.</p>`
+    : submitted?.coverPostId === null ? '<p>You selected no cover artwork.</p>' : '';
   return layout('Novel settings', `<section class="studio"><a href="${editor}">← Chapter studio</a>
 <h1>Novel settings</h1>
 ${saved ? '<p role="status">Novel details saved.</p>' : ''}
@@ -267,6 +271,7 @@ ${submitted ? '<p>This novel has a newer saved version. Copy your changes before
 <label>Novel title<input name="title" required maxlength="160" value="${safe(details.title)}"${submitted ? ' readonly' : ''}></label>
 <label>Synopsis<textarea name="synopsis" rows="5" maxlength="1500"${submitted ? ' readonly' : ''}>${safe(details.synopsis)}</textarea></label>
 ${!submitted && (photos.length || novel.coverPostId) ? coverSelect(photos, novel.coverPostId) : ''}
+${coverNote}
 ${submitted ? `<a href="${settings}">Open latest saved details</a>` : '<button class="button primary" type="submit">Save novel details</button>'}
 </form></section>`, links, true);
 }
