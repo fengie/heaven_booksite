@@ -43,6 +43,24 @@ jobs:
         shell: pwsh
         run: |
           & ./desktop/Build-Windows.ps1 -OutputDirectory (Join-Path $env:RUNNER_TEMP 'booksite-windows-candidate')
+      - name: Verify approved exports through native WebView2
+        shell: pwsh
+        timeout-minutes: 2
+        run: |
+          $candidateExe = Join-Path $env:RUNNER_TEMP 'booksite-windows-candidate/HeavenBooksite.exe'
+          $start = [System.Diagnostics.ProcessStartInfo]::new($candidateExe)
+          $start.UseShellExecute = $false
+          $start.CreateNoWindow = $true
+          $start.ArgumentList.Add('--self-test-webview-exports')
+          $process = [System.Diagnostics.Process]::Start($start)
+          try {
+            if (-not $process.WaitForExit(55000)) {
+              $process.Kill($true)
+              throw 'Packaged WebView2 export test timed out.'
+            }
+            if ($process.ExitCode -ne 0) { throw 'Packaged WebView2 export test failed.' }
+          } finally { $process.Dispose() }
+          Write-Host 'WebView2 saved the approved payloads, refused an unrelated route, and cleaned its profile.'
       - name: Prepare checksummed release package
         id: package
         shell: pwsh
