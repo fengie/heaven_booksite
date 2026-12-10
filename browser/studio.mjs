@@ -677,7 +677,7 @@ test('the owner can upload, preview, publish and withdraw a chapter from a real 
   await page.getByRole('link', { name: 'Import manuscript', exact: true }).click();
   await page.getByLabel('New novel slug').fill('browser-import');
   await page.getByLabel('Novel title').fill('Browser import');
-  const manuscript = 'Prologue\n\nSynthetic opening.\n\n# Chapter 2: Echo\nA separate scene.';
+  const manuscript = 'Prologue\n\nSynthetic opening.\n\n# Chapter II: Echo\nA separate scene.';
   const manuscriptFile = page.getByLabel('Load manuscript file');
   const manuscriptEditor = page.getByLabel('Manuscript', { exact: true });
   await manuscriptFile.setInputFiles({

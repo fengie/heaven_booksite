@@ -1,7 +1,21 @@
 export const maxManuscriptLength = 180000;
 const maxChapters = 48;
-const chapterHeading = /^(?:#{1,6}[ \t]+)?(?:chapter[ \t]+([0-9]{1,5})|(prologue))(?:[ \t]*[:.\u2013\u2014-][ \t]*(.+))?[ \t]*$/i;
-const apparentHeading = /^(?:#{1,6}[ \t]+)?chapter[ \t]+[0-9]/i;
+const chapterHeading = /^(?:#{1,6}[ \t]+)?(?:chapter[ \t]+([0-9]{1,5}|[IVXLCDM]+)|(prologue))(?:(?:[ \t]*[:.\u2013\u2014-][ \t]*(.+))|\.)?[ \t]*$/i;
+const apparentHeading = /^(?:#{1,6}[ \t]+)?chapter[ \t]+(?:[0-9]|[IVXLCDM]+\b)/i;
+const standardRoman = /^M{0,3}(?:CM|CD|D?C{0,3})(?:XC|XL|L?X{0,3})(?:IX|IV|V?I{0,3})$/;
+const romanValues = { I: 1, V: 5, X: 10, L: 50, C: 100, D: 500, M: 1000 };
+
+function chapterNumber(label) {
+  if (/^[0-9]/.test(label)) return Number(label);
+  const roman = label.toUpperCase();
+  if (!standardRoman.test(roman)) return null;
+  let total = 0;
+  for (let i = 0; i < roman.length; i++) {
+    const value = romanValues[roman[i]];
+    total += value < romanValues[roman[i + 1]] ? -value : value;
+  }
+  return total;
+}
 
 export function planManuscript(input) {
   if (typeof input !== 'string' || input.length > maxManuscriptLength)
@@ -30,10 +44,12 @@ export function planManuscript(input) {
     const match = chapterHeading.exec(line);
     if (!match) {
       if (apparentHeading.test(line))
-        return { problem: 'Check the chapter heading on line ' + (index + 1) + '. Use Chapter 12 or Chapter 12: Title.' };
+        return { problem: 'Check the chapter heading on line ' + (index + 1) + '. Use Chapter 12 or Chapter XII: Title.' };
       continue;
     }
-    const number = match[2] ? 0 : Number(match[1]);
+    const number = match[2] ? 0 : chapterNumber(match[1]);
+    if (number === null)
+      return { problem: 'Check the Roman chapter number on line ' + (index + 1) + '.' };
     const title = match[3]?.trim() || (number ? 'Chapter ' + number : 'Prologue');
     if (number > 10000 || title.length > 160 || (headings.length && number <= headings.at(-1).number))
       return { problem: 'Check the number, order or title of the heading on line ' + (index + 1) + '.' };

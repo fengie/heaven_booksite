@@ -135,7 +135,7 @@ export function studioManuscriptImport(links, prefix, input = {}, { plan, proof,
   const field = key => safe(input[key] ?? '');
   return layout('Import manuscript', `<section class="studio">
   <p><a href="${prefix}">← Manage novels</a></p><h1>Import manuscript</h1>
-  <p>Create a new novel from plain text. Use <code>Prologue</code> or <code>Chapter 12: Title</code> with a blank line before and after each heading. Markdown chapter headings also work. Keep the chapter numbers in reading order.</p>
+  <p>Create a new novel from plain text. Use <code>Prologue</code>, <code>Chapter 12: Title</code>, or <code>Chapter XII</code> with a blank line before and after each heading. Markdown chapter headings also work. Keep the chapter numbers in reading order.</p>
   ${problem ? `<p class="notice" role="alert">${safe(problem)}</p>` : ''}
   <form method="post" action="${prefix}?view=import-manuscript">
   <label>New novel slug<input name="slug" required maxlength="96" pattern="[a-z0-9]+(-[a-z0-9]+)*" value="${field('slug')}"></label>

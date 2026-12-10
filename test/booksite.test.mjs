@@ -166,10 +166,20 @@ test('compiled manuscript plans preserve text and refuse uncertain destinations'
   const literal = '# Chapter 1\n\n~~~text\n# Chapter 90\n~~~\n\nMore prose.\n\n# Chapter 2\nSecond.';
   assert.equal(planManuscript(literal).chapters.length, 2);
   assert.match(planManuscript(literal).chapters[0].chapter.body, /# Chapter 90/);
+  const roman = 'CHAPTER I.\n\nFirst scene.\n\n# Chapter ii: Rain\nSecond scene.\n\n# Chapter 3\nThird scene.';
+  const parsedRoman = planManuscript(roman);
+  assert.equal(parsedRoman.source, roman);
+  assert.deepEqual(parsedRoman.chapters.map(({ chapter }) => chapter), [
+    { slug: 'chapter-1', number: 1, title: 'Chapter 1', body: 'First scene.' },
+    { slug: 'chapter-2', number: 2, title: 'Rain', body: 'Second scene.' },
+    { slug: 'chapter-3', number: 3, title: 'Chapter 3', body: 'Third scene.' }
+  ]);
 
   for (const text of [
     'Unmapped contents\n\n# Chapter 1\nScene', '# Chapter 1\nScene\n# Chapter 1\nDuplicate',
     '# Chapter 2\nScene\n# Chapter 1\nOut of order', '# Chapter 1 No separator\nScene',
+    '# Chapter II\nScene\n# Chapter 2\nDuplicate', '# Chapter 1\nScene\n# Chapter IIX\nMalformed',
+    '# Chapter 1\nScene\n# Chapter II Missing separator\nUncertain title',
     '# Chapter 1\n', '# Chapter 10001\nBeyond limit', '# Chapter 1\n' + 'x'.repeat(180000),
     '# Chapter 1\nInvalid\u0000', Array.from({ length: 49 }, (_, i) => '# Chapter ' + (i + 1) + '\nScene').join('\n')
   ]) assert.ok(planManuscript(text).problem);
