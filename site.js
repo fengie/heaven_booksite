@@ -1,20 +1,23 @@
 const alternativeForms = Array.from(document.querySelectorAll('[data-alternative-editor]'));
 const compositionForm = document.querySelector('[data-compose-alternative]');
 const writingForms = compositionForm ? [...alternativeForms, compositionForm] : alternativeForms;
-if (writingForms.length) {
+const pendingRecovery = new Set(document.querySelectorAll('[data-comparison-recovery]'));
+if (writingForms.length || pendingRecovery.size) {
   const changed = form => form.hasAttribute('data-unsaved-composition') || ['name', 'body'].some(key => {
     const field = form.elements[key];
     return field.value !== field.defaultValue;
   });
+  const hasUnsavedWork = (saving = []) =>
+    pendingRecovery.size > 0 || writingForms.some(form => !saving.includes(form) && changed(form));
   const guard = event => { event.preventDefault(); event.returnValue = true; };
   const sync = () => {
-    if (writingForms.some(changed)) window.addEventListener('beforeunload', guard);
+    if (hasUnsavedWork()) window.addEventListener('beforeunload', guard);
     else window.removeEventListener('beforeunload', guard);
   };
   for (const form of writingForms) {
     form.addEventListener('input', sync);
     form.addEventListener('submit', () => {
-      if (!writingForms.some(other => other !== form && changed(other)))
+      if (!hasUnsavedWork([form]))
         window.removeEventListener('beforeunload', guard);
     });
   }
@@ -31,6 +34,7 @@ if (writingForms.length) {
       }
       form.elements.name.value = recovery.querySelector('input').value;
       form.elements.body.value = recovery.querySelector('textarea').value;
+      pendingRecovery.delete(recovery);
       form.elements.body.focus();
       status.textContent = 'Unsaved edit loaded. Save when you are ready.';
       sync();
@@ -44,7 +48,7 @@ if (writingForms.length) {
         event.preventDefault();
         return;
       }
-      if (!compositionForm || !changed(compositionForm)) window.removeEventListener('beforeunload', guard);
+      if (!hasUnsavedWork(alternativeForms)) window.removeEventListener('beforeunload', guard);
     });
     saveBoth.addEventListener('formdata', event => {
       for (const [index, form] of alternativeForms.entries()) {

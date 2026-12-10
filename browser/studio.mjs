@@ -824,6 +824,16 @@ test('the owner can upload, preview, publish and withdraw a chapter from a real 
   ]);
   assert.equal(stalePair.status(), 409);
   assert.equal(await rightEditor.inputValue(), 'Newer saved ending from another tab.');
+  async function keepRecovery(button) {
+    const warning = page.waitForEvent('dialog', { timeout: 3000 });
+    const click = button.click();
+    const dialog = await warning;
+    assert.equal(dialog.type(), 'beforeunload');
+    await dialog.dismiss();
+    await click;
+    assert.equal(await page.getByLabel('Unsaved right text').inputValue(), recoveredEnding);
+  }
+  await keepRecovery(page.getByRole('button', { name: 'Compare versions' }));
   const recoveryDifference = page.locator('[data-comparison-recovery] details')
     .filter({ hasText: 'Compare unsaved right edit with the latest saved version' });
   await recoveryDifference.locator('summary').click();
@@ -839,6 +849,7 @@ test('the owner can upload, preview, publish and withdraw a chapter from a real 
   await recoverRight.click();
   assert.equal(await rightEditor.inputValue(), 'Keep this manual edit.');
   await rightEditor.fill('Newer saved ending from another tab.');
+  await keepRecovery(saveBoth);
   await recoverRight.click();
   await page.getByRole('button', { name: 'Load unsaved left edit' }).click();
   assert.equal(await leftEditor.inputValue(), 'Recovered opening from the stale tab.');
