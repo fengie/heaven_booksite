@@ -18,6 +18,8 @@ Name and save a reviewed chapter selection to reopen it from **Saved corresponde
 
 When creating a novel, use **Start from** to fork the saved drafts of another novel you author. Each inherited chapter starts private. Edits are stored separately, and **Preview edition base** still opens the text saved at the fork. The fork carries chapter text and layout. Posts, discussions, publication snapshots, and alternative histories stay with the original novel.
 
+Open **Worldbuilding** from the chapter studio to keep private lore, timeline notes and plot points. A fork inherits the saved notes and retains their original text when the author edits them. Select **Compare worldbuilding** in the edition comparison to see which inherited notes diverged or exist in only one edition.
+
 ## Local preview
 
 Continue Reading saves your position in the current published chapter in this browser. When the author revises the chapter, it can follow a saved paragraph that still appears exactly once. If the paragraph is gone or repeated, Continue Reading resets to the chapter’s beginning.

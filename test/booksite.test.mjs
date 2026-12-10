@@ -212,10 +212,24 @@ test('owner novels preserve existing chapters and give each novel a private draf
     { headers: { authorization } })).status, 404);
   assert.equal((await fetch(url + compare + '&rightChapter=first&rightChapter=first',
     { headers: { authorization } })).status, 400);
+  const sourceWorld = editor + '?view=worldbuilding';
+  const note = { id: '', revision: '', kind: 'rule', title: 'The river gate', body: 'Opens before dawn.' };
+  assert.equal((await post(sourceWorld, note, { origin })).status, 401);
+  const sourceNote = await post(sourceWorld, note);
+  assert.equal(sourceNote.status, 303);
+  const sourceNoteAddress = sourceNote.headers.get('location');
+  const id = new URL(sourceNoteAddress, url).searchParams.get('note');
   const forkRequest = { slug: 'second-edition', title: 'Second edition', synopsis: '', forkFrom: 'second-novel' };
   const forks = await Promise.all([post('/studio/novels', forkRequest), post('/studio/novels', forkRequest)]);
   assert.deepEqual(forks.map(response => response.status).sort(), [303, 409]);
   const forkEditor = '/studio/novels/second-edition';
+  const forkWorld = forkEditor + '?view=worldbuilding';
+  const forkNote = await (await fetch(url + forkWorld + '&note=' + id, { headers: { authorization } })).text();
+  const forkNoteRevision = forkNote.match(/name="revision" value="([a-f0-9-]+)"/)[1];
+  assert.match(forkNote, /inherited from the fork base/);
+  assert.equal((await post(forkWorld, { ...note, id, revision: forkNoteRevision, body: 'Opens after midnight.' })).status, 303);
+  assert.equal((await post(forkWorld, { ...note, id, revision: forkNoteRevision, body: 'Stale rule.' })).status, 409);
+  assert.match(await (await fetch(url + sourceNoteAddress, { headers: { authorization } })).text(), /Opens before dawn/);
   const sourceEdit = await (await fetch(url + editor + '?chapter=first', { headers: { authorization } })).text();
   const sourceRevision = sourceEdit.match(/name="revision" value="([^"]+)"/)[1];
   assert.equal((await post(editor, { ...chapter, revision: sourceRevision, body: 'New source prose.', intent: 'draft' })).status, 303);
@@ -241,6 +255,14 @@ test('owner novels preserve existing chapters and give each novel a private draf
   const editedFork = await (await fetch(url + forkEditor + '?chapter=first', { headers: { authorization } })).text();
   assert.match(editedFork, /Independent fork prose/);
   assert.match(editedFork, /name="number"[^>]+value="4"/);
+  const divergent = await (await fetch(url +
+    '/studio/novels?view=editions&left=second-novel&right=second-edition&worldbuilding=yes', { headers: { authorization } })).text();
+  assert.match(divergent, /Diverged since the fork/);
+  assert.match(divergent, /Opens before dawn[\s\S]*Opens after midnight/);
+  const editedRule = await (await fetch(url + forkWorld + '&note=' + id, { headers: { authorization } })).text();
+  assert.match(editedRule, /Read the inherited note/);
+  assert.match(editedRule, /Opens before dawn/);
+  assert.doesNotMatch(await (await fetch(url + novel + '/read/first')).text(), /Opens before dawn|Opens after midnight/);
   assert.match(await (await fetch(url + novel + '/read/first')).text(), /Second novel prose/);
   assert.equal((await fetch(url + '/novels/second-edition/read/first')).status, 404);
 });

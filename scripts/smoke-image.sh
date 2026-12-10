@@ -164,6 +164,10 @@ verify_checkpoint() {
 }
 verify_checkpoint
 test "$(curl --silent --show-error --max-time 5 --output /dev/null --write-out '%{http_code}' \
+  --user "owner:$token" --header "Origin: $origin" --data-urlencode 'id=' --data-urlencode 'revision=' \
+  --data-urlencode 'kind=rule' --data-urlencode 'title=Smoke worldbuilding rule' \
+  --data-urlencode 'body=Synthetic private worldbuilding.' "$url/studio?view=worldbuilding")" = 303
+test "$(curl --silent --show-error --max-time 5 --output /dev/null --write-out '%{http_code}' \
   --user "owner:$token" --header "Origin: $origin" --data-urlencode 'slug=smoke-edition' \
   --data-urlencode 'title=Smoke edition' --data-urlencode 'synopsis=' --data-urlencode 'forkFrom=.original' \
   "$url/studio/novels")" = 303
@@ -200,6 +204,9 @@ verify_correspondence() {
   [[ "$comparison" == *"Smoke correspondence"* && "$comparison" == *"matches the saved chapter revisions."* ]]
   test "$(curl --silent --show-error --max-time 5 --output /dev/null --write-out '%{http_code}' \
     "$url$correspondence_path")" = 401
+  comparison=$(curl --fail --silent --show-error --max-time 5 --user "owner:$token" \
+    "$url$edition_pair&worldbuilding=yes")
+  [[ "$comparison" == *"Shared revision"* && "$comparison" == *"Synthetic private worldbuilding."* ]]
 }
 verify_correspondence
 community_fixture=$(BOOKSITE_OWNER_TOKEN="$token" node "$(dirname "$0")/smoke-community.mjs" seed "$url" "$origin")

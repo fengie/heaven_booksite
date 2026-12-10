@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { coverDesigns, publishedCover } from './cover-design.mjs';
 import { chapterOpenings, chapterSeal, selectChapterOpening } from './chapter-design.mjs';
 import { compareChapterParagraphs } from './chapter-differences.mjs';
+import { worldbuildingKinds } from './store.mjs';
 
 export const title = 'Shattered Dao Heart';
 const author = 'YouHui WuGui';
@@ -151,6 +152,7 @@ ${safe(draft.body)}</textarea></label></section>`).join('') || '<p>No chapter se
   const address = selected.length ? new URLSearchParams({
     view: 'editions', left: selected[0].key, right: selected[1].key
   }) : null;
+  const worldbuilding = selected.length && selected.every(edition => edition.worldbuilding);
   return layout('Compare editions', `<section class="studio"><p><a href="${prefix}">← Manage novels</a></p>
     <h1>Compare editions</h1>
     <form method="get" action="${prefix}" class="actions">
@@ -167,6 +169,7 @@ ${safe(draft.body)}</textarea></label></section>`).join('') || '<p>No chapter se
       ${hidden('view', 'editions')}${hidden('left', selected[0].key)}${hidden('right', selected[1].key)}
       <p>Select up to four corresponding chapters per side. Leave one side empty to read unmatched material.</p>
       <div class="chapter-alternatives">${side(selected[0], 'leftChapter', 'Left')}${side(selected[1], 'rightChapter', 'Right')}</div>
+      <label class="illustration-option"><input type="checkbox" name="worldbuilding" value="yes"${worldbuilding ? ' checked' : ''}>Compare worldbuilding</label>
       <p><button class="button primary" type="submit">Compare selected chapters</button></p></form>` : ''}
     ${hasComparison ? `<div class="chapter-alternatives">${selected.map(reading).join('')}</div>
       ${chapterDifferences(drafts[0], drafts[1])}
@@ -175,7 +178,53 @@ ${safe(draft.body)}</textarea></label></section>`).join('') || '<p>No chapter se
       ${selected.map((edition, index) => edition.chapters.map(record =>
         hidden(index === 0 ? 'leftChapter' : 'rightChapter', record.draft.slug)).join('')).join('')}
       <label>Correspondence name<input name="name" maxlength="80" required></label>
-      <button class="button" type="submit">Save correspondence</button></form>` : ''}</section>`, links, true);
+      <button class="button" type="submit">Save correspondence</button></form>` : ''}
+    ${worldbuilding ? editionWorldbuilding(selected) : ''}</section>`, links, true);
+}
+
+function editionWorldbuilding([left, right]) {
+  const leftNotes = new Map(left.worldbuilding.map(note => [note.id, note]));
+  const rightNotes = new Map(right.worldbuilding.map(note => [note.id, note]));
+  const keys = new Set([...leftNotes.keys(), ...rightNotes.keys()]);
+  const readNote = (note, edition) => `<div><h3>${safe(edition.title)}</h3>${note ?
+    `<p><a href="${studioUrl(edition.novel)}?view=worldbuilding&amp;note=${note.id}">${safe(note.title)}</a> · ${worldbuildingKinds[note.kind]}</p>
+    <p>${safe(note.body)}</p>` : '<p>No related note in this edition.</p>'}</div>`;
+  return `<section><h2>Worldbuilding comparison</h2>${[...keys].map(id => {
+    const a = leftNotes.get(id);
+    const b = rightNotes.get(id);
+    const heading = a && b ? (a.revision === b.revision ? 'Shared revision' : 'Diverged since the fork') : 'Edition-only note';
+    return `<h3>${heading}</h3><div class="chapter-difference">${readNote(a, left)}${readNote(b, right)}</div>`;
+  }).join('') || '<p>No worldbuilding notes in either edition.</p>'}</section>`;
+}
+
+export function studioWorldbuilding({ notes, base }, id, links, { saved, submitted } = {}) {
+  const editor = studioUrl(links.novel);
+  const address = editor + '?view=worldbuilding';
+  const selected = notes.find(note => note.id === id);
+  const inherited = base.find(note => note.id === id);
+  const title = selected ? 'Edit note' : 'New note';
+  return layout('Worldbuilding', `<section class="studio"><a href="${editor}">← Chapter studio</a><h1>Worldbuilding</h1>
+  ${links.novel ? `<h2>${safe(links.novel.title)}</h2>` : ''}
+  ${saved ? '<p role="status" class="notice">Worldbuilding note saved.</p>' : ''}
+  ${submitted ? `<p class="notice">This note changed in another session. Copy your unsaved text before editing again.</p>
+    <label>Unsaved title<input value="${safe(submitted.title)}" readonly></label>
+    <label>Unsaved statement<textarea rows="8" readonly>
+${safe(submitted.body)}</textarea></label><p><a href="${address}${selected ? '&amp;note=' + selected.id : ''}">Open latest note</a></p>` : ''}
+  <div class="studio-layout"><aside><h2>Notes</h2><p><a href="${address}">New note</a></p>
+  ${notes.length ? `<ul>${notes.map(note => `<li><a href="${address}&amp;note=${note.id}"${id === note.id ? ' aria-current="page"' : ''}>
+    ${safe(note.title)}</a><small class="publication-state">${worldbuildingKinds[note.kind]}</small></li>`).join('')}</ul>` : '<p>No notes yet.</p>'}</aside>
+  ${submitted ? '' : `<form method="post" action="${address}"><h2>${title}</h2>
+  <input type="hidden" name="id" value="${safe(selected?.id)}"><input type="hidden" name="revision" value="${safe(selected?.revision)}">
+  <label>Kind<select name="kind">${Object.entries(worldbuildingKinds).map(([kind, name]) =>
+    `<option value="${kind}"${selected?.kind === kind ? ' selected' : ''}>${name}</option>`).join('')}</select></label>
+  <label>Note title<input name="title" maxlength="120" value="${safe(selected?.title)}" required></label>
+  <label>Statement<textarea name="body" rows="10" maxlength="8000" required>
+${safe(selected?.body)}</textarea></label>
+  <button class="button primary" type="submit">Save note</button></form>`}
+  </div>
+  ${inherited ? selected?.revision === inherited.revision ? '<p>This note is inherited from the fork base.</p>' :
+    `<details><summary>Read the inherited note</summary><h2>${safe(inherited.title)}</h2><p>${safe(inherited.body)}</p></details>` : ''}
+  </section>`, links, true);
 }
 
 export function editNovelDetails(novel, links, { saved, submitted, photos = [] } = {}) {
@@ -543,7 +592,7 @@ ${chapterHeading(sample, opening, 'h3')}</section>`).join('');
 ${novel ? `<h2>${safe(novel.title)}</h2>` : ''}<p class="actions">${novel?.owner ?
     '<a href="/account/novels">Manage novels</a><a href="/account/profile">Profile studio</a>' :
     '<a href="/studio/novels">Manage novels</a><a href="/studio/profile">Profile studio</a><a href="/studio/accounts">Invite a reader</a>'}
-${novel ? `<a href="${editor}/settings">Novel settings</a>` : ''}</p>
+  ${novel ? `<a href="${editor}/settings">Novel settings</a>` : ''}<a href="${editor}?view=worldbuilding">Worldbuilding</a></p>
 ${message ? `<p role="status" class="notice">${safe(message)}</p>` : ''}
 <div class="studio-layout"><aside><h2>Chapters</h2><p><a href="${editor}">New chapter</a></p>
 ${records.length ? `<ul>${chapterList}</ul>` : '<p>No chapters yet.</p>'}</aside>

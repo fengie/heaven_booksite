@@ -6,10 +6,10 @@ import { pathToFileURL } from 'node:url';
 import { chapterOpenings } from './chapter-design.mjs';
 import { commentId, createCommunity, memberHandle } from './community.mjs';
 import { createProfile, imageForPost, maxImageBytes, postId } from './profile.mjs';
-import { createLibrary, createNovelCatalog, editionDigest, validAlternativeId, validEditionDigest, validSlug } from './store.mjs';
+import { createLibrary, createNovelCatalog, editionDigest, validAlternativeId, validEditionDigest, validSlug, worldbuildingKinds } from './store.mjs';
 import { draftPreview, editNovelDetails, editProfilePost, home, index, inviteStudio, layout, installApp, novelShelf, novelStudio, ordered, profilePage,
   profilePost, profileStudio, reader, signInPage, sitemap, studio, studioAlternatives, studioAlternativeHistory, studioEditions,
-  studioConflict, title } from './view.mjs';
+  studioConflict, studioWorldbuilding, title } from './view.mjs';
 
 const maxBodyBytes = 2 * 1024 * 1024;
 const maxConcurrentPostUploads = 2;
@@ -303,6 +303,31 @@ export function createBooksite({ directory, origin, ownerToken, allowLoopbackPre
         return failure(404, 'Page not found', 'Open the profile studio to manage posts.');
       };
       const chapterEditor = async (active, scopedNavigation) => {
+        if (url.searchParams.get('view') === 'worldbuilding') {
+          if (writing) {
+            const form = await readFields(request, 100 * 1024);
+            const field = key => form?.getAll(key).length === 1 ? form.get(key) : null;
+            const id = field('id');
+            const revision = field('revision');
+            const kind = field('kind');
+            const title = field('title')?.trim();
+            const body = field('body')?.replaceAll('\r\n', '\n').trim();
+            if ((id !== '' && !validAlternativeId(id)) || (revision !== '' && !validAlternativeId(revision)) ||
+                !kind || !Object.hasOwn(worldbuildingKinds, kind) || !title || title.length > 120 || !body || body.length > 8000)
+              return failure(400, 'Check the note', 'Choose a kind and enter a title and a statement.');
+            const note = { kind, title, body };
+            const saved = await active.saveWorldbuilding(id, revision, note);
+            if (!saved) return send(409, studioWorldbuilding(await active.readWorldbuilding(), id,
+              scopedNavigation, { submitted: note }), noStore);
+            return send(303, '', { ...noStore, Location: route + '?view=worldbuilding&note=' + saved + '&saved=yes' });
+          }
+          if (!reading) return allowRead();
+          const world = await active.readWorldbuilding();
+          const id = url.searchParams.get('note');
+          if (id && !world.notes.some(note => note.id === id))
+            return failure(404, 'Note not found', 'Choose a saved worldbuilding note.');
+          return send(200, studioWorldbuilding(world, id, scopedNavigation, { saved: url.searchParams.get('saved') === 'yes' }), noStore);
+        }
         const slug = url.searchParams.get('chapter');
         const alternativeAction = url.searchParams.get('alternative');
         if (writing && alternativeAction !== null) {
@@ -423,7 +448,9 @@ export function createBooksite({ directory, origin, ownerToken, allowLoopbackPre
                 .map(chapter => active.read(chapter.slug)));
               if (chapters.length !== chosen.size || chapters.some(record => !record))
                 return failure(404, 'Chapter not found', 'Choose chapters from the selected edition.');
-              selected.push({ ...edition, outline, chapters });
+              const worldbuilding = !writing && form.get('worldbuilding') === 'yes'
+                ? (await active.readWorldbuilding()).notes : undefined;
+              selected.push({ ...edition, outline, chapters, worldbuilding });
             }
             const anchors = selected.map(edition => edition.chapters.map(record =>
               [record.draft.slug, editionDigest([record.revision ?? null, record.draft])]));

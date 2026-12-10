@@ -20,6 +20,11 @@ const validCorrespondence = item => typeof item?.name === 'string' && item.name.
   item.chapters.every(side => Array.isArray(side) && side.length <= 4 &&
     side.every(row => Array.isArray(row) && row.length === 2 && validSlug(row[0]) && validEditionDigest(row[1])) &&
     new Set(side.map(row => row[0])).size === side.length);
+const worldbuildingFile = '.worldbuilding.json';
+export const worldbuildingKinds = Object.freeze({ rule: 'Lore or rule', timeline: 'Timeline', plot: 'Plot point' });
+const validWorldbuildingNote = note => typeof note?.kind === 'string' && Object.hasOwn(worldbuildingKinds, note.kind) &&
+  typeof note.title === 'string' && note.title.length > 0 && note.title.length <= 120 &&
+  typeof note.body === 'string' && note.body.length > 0 && note.body.length <= 8000;
 
 async function syncDirectory(directory) {
   if (process.platform !== 'linux') return;
@@ -120,7 +125,7 @@ export function createNovelCatalog(directory) {
     let publicationStarted = false;
     let visible = false;
     try {
-      await source.snapshotDrafts(async record => {
+      await source.snapshotEdition(async record => {
         const draft = record.draft;
         const file = join(base, draft.slug + '.json');
         written.push(file);
@@ -129,8 +134,13 @@ export function createNovelCatalog(directory) {
           sourceRevision: record.revision ?? null,
           sourceDigest: createHash('sha256').update(JSON.stringify(draft)).digest('hex')
         }) + '\n', { flag: 'wx', mode: 0o600, flush: true });
+      }, async notes => {
+        if (!written.length || !notes.length) return;
+        const file = join(base, worldbuildingFile);
+        written.push(file);
+        await writeFile(file, JSON.stringify(notes) + '\n', { flag: 'wx', mode: 0o600, flush: true });
       });
-      if (written.length === 0) return 'empty';
+      if (!written.length) return 'empty';
       await syncDirectory(base);
       await syncDirectory(editionBases);
       publicationStarted = true;
@@ -284,20 +294,69 @@ export function createLibrary(directory, baseDirectory) {
     return Array.from((await index()).values());
   }
 
-  function snapshotDrafts(visit) {
-    const operation = pending.then(async () => {
+  function queue(operation) {
+    const result = pending.then(operation);
+    pending = result.catch(() => {});
+    return result;
+  }
+
+  async function readNotes(location) {
+    if (!location) return null;
+    let content;
+    try {
+      content = await readFile(join(location, worldbuildingFile), 'utf8');
+    } catch (error) {
+      if (error.code === 'ENOENT') return null;
+      throw error;
+    }
+    const rows = JSON.parse(content);
+    if (!Array.isArray(rows) || !rows.every(note => validWorldbuildingNote(note) &&
+        validAlternativeId(note.id) && validAlternativeId(note.revision)) ||
+        new Set(rows.map(note => note.id)).size !== rows.length)
+      throw new Error('Invalid private worldbuilding notes.');
+    return rows;
+  }
+
+  async function readWorldbuilding() {
+    const base = await readNotes(baseDirectory) ?? [];
+    const notes = await readNotes(directory) ?? base;
+    return { notes, base };
+  }
+
+  function saveWorldbuilding(id, revision, note) {
+    return queue(async () => {
+      if (!validWorldbuildingNote(note)) return false;
+      await ready();
+      const { notes } = await readWorldbuilding();
+      const previous = id ? notes.find(note => note.id === id) : null;
+      if (id ? !previous || previous.revision !== revision : revision !== '') return false;
+      const saved = { ...note, id: id || randomUUID(), revision: randomUUID() };
+      const next = previous ? notes.map(row => row.id === id ? saved : row) : [...notes, saved];
+      const temp = join(directory, '.' + randomUUID() + '.tmp');
+      try {
+        await writeFile(temp, JSON.stringify(next) + '\n', { flag: 'wx', mode: 0o600, flush: true });
+        await rename(temp, join(directory, worldbuildingFile));
+        await syncDirectory(directory);
+      } finally {
+        await rm(temp, { force: true });
+      }
+      return saved.id;
+    });
+  }
+
+  function snapshotEdition(visitChapter, visitWorldbuilding) {
+    return queue(async () => {
       for (const slug of (await index()).keys()) {
         const record = await read(slug);
         if (!record) throw new Error('An edition source chapter disappeared during the fork.');
-        await visit(record);
+        await visitChapter(record);
       }
+      await visitWorldbuilding((await readWorldbuilding()).notes);
     });
-    pending = operation.catch(() => {});
-    return operation;
   }
 
   function change(slug, update) {
-    const operation = pending.then(async () => {
+    return queue(async () => {
       await ready();
       const previous = await read(slug);
       const next = await update(previous);
@@ -317,8 +376,6 @@ export function createLibrary(directory, baseDirectory) {
       }
       return true;
     });
-    pending = operation.catch(() => {});
-    return operation;
   }
 
   function save(slug, chapter, intent, revision) {
@@ -414,6 +471,7 @@ export function createLibrary(directory, baseDirectory) {
     });
   }
 
-  return { read, list, ready, save, readForkBase, snapshotDrafts, forkAlternative, saveAlternative, manageAlternative,
+  return { read, list, ready, save, readForkBase, snapshotEdition, readWorldbuilding, saveWorldbuilding,
+    forkAlternative, saveAlternative, manageAlternative,
     readAlternativeCheckpoint, restoreAlternativeCheckpoint };
 }
