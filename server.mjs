@@ -432,17 +432,19 @@ export function createBooksite({ directory, origin, ownerToken, allowLoopbackPre
             comparison.set('right', id);
             return returnTo();
           }
-          const readEdit = prefix => ({
-            id: field(prefix + 'id'),
-            revision: field(prefix + 'revision'),
-            name: field(prefix + 'name')?.trim(),
-            body: field(prefix + 'body')?.replaceAll('\r\n', '\n')
-          });
+          const readEdit = prefix => {
+            const id = field(prefix + 'id');
+            const body = field(prefix + 'body')?.replaceAll('\r\n', '\n');
+            return { id, revision: field(prefix + 'revision'),
+              name: id === 'draft' ? 'Current saved draft' : field(prefix + 'name')?.trim(),
+              body: id === 'draft' ? body?.trim() : body };
+          };
           const both = alternativeAction === 'save-both';
           if (!both && alternativeAction !== 'save') return invalid();
           const edits = both ? ['left', 'right'].map(side => readEdit(side + '-')) : [readEdit('')];
-          if (edits.some(edit => !validAlternativeId(edit.id) || !validAlternativeId(edit.revision) ||
-            !edit.name || edit.name.length > 80 || edit.body === undefined || edit.body.length > 180000)) return invalid();
+          if (edits.some(edit => (edit.id !== 'draft' && !validAlternativeId(edit.id)) ||
+            !validAlternativeId(edit.revision) || !edit.name || edit.name.length > 80 ||
+            edit.body === undefined || edit.body.length > 180000 || (edit.id === 'draft' && !edit.body))) return invalid();
           if (both && (edits[0].id === edits[1].id || edits[0].id !== comparison.get('left') ||
               edits[1].id !== comparison.get('right'))) return invalid();
           if (await active.saveAlternatives(slug, edits)) return returnTo();

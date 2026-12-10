@@ -514,7 +514,7 @@ export function studioAlternatives(record, links, left, right, { unsaved, compos
   const editor = studioUrl(links.novel);
   const { draft, alternatives = [], alternativeBases = [], revision, preferredAlternative } = record;
   const preferred = preferredAlternative ?? 'draft';
-  const choices = [{ id: 'draft', name: 'Current saved draft', body: draft.body },
+  const choices = [{ id: 'draft', name: 'Current saved draft', body: draft.body, revision },
     ...alternatives.filter(choice => !choice.archived)];
   const first = choices.find(choice => choice.id === left) ?? choices.find(choice => choice.id === preferred);
   const otherChoices = choices.filter(choice => choice.id !== first.id);
@@ -546,22 +546,24 @@ export function studioAlternatives(record, links, left, right, { unsaved, compos
     `<option value="${choice.id}"${choice.id === current ? ' selected' : ''}>${safe(choice.name)}</option>`).join('');
   const pane = (choice, side) => {
     if (!choice) return '<section><p>Create an alternative to start comparing.</p></section>';
-    const text = `<label>${side} text<textarea name="body" rows="20" maxlength="180000" data-comparison-text="${choice.id}"${choice.revision ? '' : ' readonly'}>${safe(choice.body)}</textarea></label>`;
+    const isDraft = choice.id === 'draft';
+    const text = `<label>${side} text<textarea name="body" rows="20" maxlength="180000" data-comparison-text="${choice.id}"${isDraft ? ' required' : ''}>${safe(choice.body)}</textarea></label>`;
     const base = alternativeBases.find(item => item.revision === choice.baseRevision);
     return `<section><h2>${safe(choice.name)}</h2><p>${choice.body.match(/\S+/g)?.length ?? 0} words</p>
-    ${choice.revision ? `<form method="post" action="${editor}?${safe(comparison)}&amp;alternative=save" data-alternative-editor>
+    <form method="post" action="${editor}?${safe(comparison)}&amp;alternative=save" data-alternative-editor>
     <input type="hidden" name="id" value="${choice.id}"><input type="hidden" name="revision" value="${choice.revision}">
-    <label>${side} name<input name="name" value="${safe(choice.name)}" maxlength="80" required></label>
-    ${text}<button class="button" type="submit">Save ${side.toLowerCase()}</button></form>` : text}
+    ${isDraft ? `<input type="hidden" name="name" value="${safe(choice.name)}">`
+      : `<label>${side} name<input name="name" value="${safe(choice.name)}" maxlength="80" required></label>`}
+    ${text}<button class="button" type="submit">${isDraft ? 'Save draft' : 'Save ' + side.toLowerCase()}</button></form>
     <div class="actions">
     ${second ? `<button class="button" type="button" data-compose-selection hidden>Add ${side.toLowerCase()} selection</button>` : ''}
-    ${choice.revision ? `<form method="post" action="${editor}?${safe(comparison)}&amp;alternative=edit-draft">
+    ${!isDraft ? `<form method="post" action="${editor}?${safe(comparison)}&amp;alternative=edit-draft">
     <input type="hidden" name="id" value="${choice.id}">
     <input type="hidden" name="revision" value="${choice.revision}">
     <input type="hidden" name="draftRevision" value="${safe(revision)}">
     <button class="button" type="submit">Open ${safe(choice.name)} in editor</button></form>` : ''}
     ${choice.id === preferred ? '<p>Preferred version</p>' : management(choice, 'prefer', 'Prefer ' + side.toLowerCase())}
-    ${choice.revision && choice.id !== preferred ? management(choice, 'archive', 'Archive ' + side.toLowerCase()) : ''}
+    ${!isDraft && choice.id !== preferred ? management(choice, 'archive', 'Archive ' + side.toLowerCase()) : ''}
     </div>
     ${base ? `<details><summary>Read fork base</summary><label>Original text<textarea rows="12" readonly>${safe(base.chapter.body)}</textarea></label></details>` : ''}
     ${history(choice)}</section>`;
@@ -586,8 +588,9 @@ export function studioAlternatives(record, links, left, right, { unsaved, compos
   <label>Right version<select name="right">${options(second.id)}</select></label>
   <button class="button" type="submit">Compare versions</button></form>` : ''}
   ${second ? '<label class="illustration-option"><input type="checkbox" data-sync-comparison> Scroll versions together</label>' : ''}
-  ${first?.revision && second?.revision ? `<form method="post" action="${editor}?${safe(comparison)}&amp;alternative=save-both"
-    data-save-both-alternatives hidden><button class="button" type="submit">Save both alternatives</button></form>` : ''}
+  ${second ? `<form method="post" action="${editor}?${safe(comparison)}&amp;alternative=save-both"
+    data-save-both-alternatives hidden><button class="button" type="submit">${first.id === 'draft' || second.id === 'draft'
+      ? 'Save draft and alternative' : 'Save both alternatives'}</button></form>` : ''}
   <div class="chapter-alternatives" data-comparison-chapter="${draft.slug}">${pane(first, 'Left')}${pane(second, 'Right')}</div>
   ${second || composition ? `<details data-composition${composition ? ' open' : ''}>
   <summary>Combine into a new alternative</summary>

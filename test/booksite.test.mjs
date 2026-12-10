@@ -209,9 +209,39 @@ test('chapter alternatives are private, editable independently and survive a res
   const sourcesAfterComposition = await openPrivate(compare);
   assert.match(sourcesAfterComposition, /Left text<textarea[^>]*>Private paired opening<\/textarea>/);
   assert.match(sourcesAfterComposition, /Right text<textarea[^>]*>Private paired ending<\/textarea>/);
+  const draftComparison = chapterPath + '&view=alternatives&left=draft&right=' + first;
+  const beforeDraftPair = await openPrivate(draftComparison);
+  const baselineRevision = (await openPrivate(chapterPath)).match(/name="revision" value="([^"]+)"/)[1];
+  const pairedRevision = beforeDraftPair.match(new RegExp('name="id" value="' + first +
+    '"><input type="hidden" name="revision" value="([^"]+)"'))[1];
+  const draftPair = {
+    'left-id': 'draft', 'left-revision': baselineRevision, 'left-name': 'Current saved draft',
+    'left-body': 'Private revised baseline',
+    'right-id': first, 'right-revision': pairedRevision, 'right-name': 'Paired first',
+    'right-body': 'Private paired revision'
+  };
+  const draftPairRoute = draftComparison + '&alternative=save-both';
+  for (const stale of [
+    { 'left-revision': revision },
+    { 'right-revision': altRevision }
+  ]) {
+    const rejected = await post(draftPairRoute, { ...draftPair, ...stale });
+    assert.equal(rejected.status, 409);
+    const recovery = await rejected.text();
+    assert.match(recovery, /Unsaved left text<textarea[^>]*>Private revised baseline/);
+    assert.match(recovery, /Unsaved right text<textarea[^>]*>Private paired revision/);
+    assert.doesNotMatch(await openPrivate(draftComparison), /Private revised baseline|Private paired revision/);
+  }
+  assert.equal((await post(draftPairRoute, draftPair)).status, 303);
+  await stop();
+  url = await start();
+  const reopenedPair = await openPrivate(draftComparison);
+  assert.match(reopenedPair, /Left text<textarea[^>]*>Private revised baseline<\/textarea>/);
+  assert.match(reopenedPair, /Right text<textarea[^>]*>Private paired revision<\/textarea>/);
+  assert.match(await openPrivate(chapterPath), /Title<input name="title"[^>]*value="Opening"/);
   const publicPage = await (await fetch(url + '/read/opening')).text();
   assert.match(publicPage, /Published river checkpoint/);
-  assert.doesNotMatch(publicPage, /alternate passage|unsaved passage|Renamed option|New current draft|Private paired/);
+  assert.doesNotMatch(publicPage, /alternate passage|unsaved passage|Renamed option|New current draft|Private paired|Private revised baseline/);
   assert.equal((await fetch(url + compare)).status, 401);
 });
 

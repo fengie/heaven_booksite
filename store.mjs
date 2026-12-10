@@ -503,10 +503,17 @@ export function createLibrary(directory, baseDirectory) {
 
   function editAlternatives(slug, edits) {
     return change(slug, async previous => {
+      if (!previous || new Set(edits.map(edit => edit.id)).size !== edits.length) return false;
+      const draftEdit = edits.find(edit => edit.id === 'draft');
+      if (draftEdit && draftEdit.revision !== previous.revision) return false;
+      const draftText = draftEdit ? await draftEdit.selectText(previous.draft) : null;
+      if (draftEdit && (!validAlternativeText(draftText) || !draftText.body.trim())) return false;
+
       const replacements = new Map();
       for (const { id, revision, selectText } of edits) {
-        const alternative = previous?.alternatives?.find(item => item.id === id);
-        if (!alternative || alternative.archived || alternative.revision !== revision || replacements.has(id))
+        if (id === 'draft') continue;
+        const alternative = previous.alternatives?.find(item => item.id === id);
+        if (!alternative || alternative.archived || alternative.revision !== revision)
           return false;
         const text = await selectText(alternative);
         if (!validAlternativeText(text)) return false;
@@ -519,9 +526,14 @@ export function createLibrary(directory, baseDirectory) {
         updated.set(id, { ...alternative, name: text.name, body: text.body, revision: randomUUID(),
           history: [...(alternative.history ?? []), checkpoint] });
       }
-      return updated.size
-        ? { ...previous, alternatives: previous.alternatives.map(item => updated.get(item.id) ?? item) }
-        : previous;
+      const draftChanged = draftText !== null && draftText.body !== previous.draft.body;
+      return {
+        ...previous,
+        ...(draftChanged ? {
+          revision: randomUUID(), draft: { ...previous.draft, body: draftText.body }
+        } : {}),
+        ...(updated.size ? { alternatives: previous.alternatives.map(item => updated.get(item.id) ?? item) } : {})
+      };
     });
   }
 

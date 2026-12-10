@@ -723,6 +723,18 @@ test('the owner can upload, preview, publish and withdraw a chapter from a real 
   assert.equal(await rightEditor.inputValue(), openingSelection + '\n\n' + endingSelection);
   assert.equal(await leftEditor.inputValue(), 'Private paired opening at width 360');
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 360);
+
+  await page.getByLabel('Left version').selectOption('draft');
+  await page.getByRole('button', { name: 'Compare versions' }).click();
+  const revisedBaseline = await leftEditor.inputValue() + '\n\nPrivate baseline edit from comparison.';
+  await leftEditor.fill(revisedBaseline);
+  await rightEditor.fill('Private alternate edit from the same comparison.');
+  await page.getByRole('button', { name: 'Save draft and alternative' }).click();
+  await page.reload();
+  assert.equal(await leftEditor.inputValue(), revisedBaseline);
+  assert.equal(await rightEditor.inputValue(), 'Private alternate edit from the same comparison.');
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 360);
+  assert.doesNotMatch(await (await fetch(origin + chapter)).text(), /Private baseline edit|Private alternate edit/);
   await page.setViewportSize({ width: 1200, height: 900 });
   await page.getByRole('link', { name: 'Chapter editor' }).click();
   await page.getByText('Take the chapter offline', { exact: true }).click();
