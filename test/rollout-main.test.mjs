@@ -32,6 +32,13 @@ async function fixture(t, { builds = [build], observedBuilds = [], moveMain = fa
         assert.deepEqual(args.slice(2, 12), ['--repo', 'fengie/heaven_booksite', '--workflow', 'booksite.yml',
           '--branch', 'main', '--commit', candidate, '--event', 'push']);
         stdout = JSON.stringify(args.includes('--status') ? builds : observedBuilds);
+      } else if (args[0] === 'attestation') {
+        assert.equal(args[1], 'verify');
+        assert.ok(args[2].startsWith(join(directory, '.download-')));
+        assert.equal(await readFile(args[2], 'utf8'), 'synthetic image');
+        assert.deepEqual(args.slice(3), ['--repo', 'fengie/heaven_booksite',
+          '--signer-workflow', 'fengie/heaven_booksite/.github/workflows/booksite.yml',
+          '--source-ref', 'refs/heads/main', '--source-digest', candidate, '--deny-self-hosted-runners']);
       } else {
         assert.deepEqual(args.slice(0, -1), ['run', 'download', '1234', '--repo', 'fengie/heaven_booksite',
           '--name', `booksite-image-${candidate}`, '--dir']);
@@ -55,7 +62,27 @@ test('stages an exact successful main build and reuses its private archive on re
   assert.deepEqual(calls.at(-1).slice(2), ['--verify-https', join(directory, archive(candidate)), candidate,
     join(directory, archive(previous)), previous]);
   assert.equal(calls.filter(call => call[1] === 'run' && call[2] === 'download').length, 1);
+  assert.equal(calls.filter(call => call[1] === 'attestation').length, 1);
   assert.equal(await readFile(join(directory, archive(previous)), 'utf8'), 'previous release');
+});
+
+test('a rejected download leaves only the rollback image and can be retried', linux, async t => {
+  const { directory, calls, run } = await fixture(t);
+  const rollbackPath = join(directory, archive(previous));
+  await writeFile(rollbackPath, 'rollback image');
+  const reject = async (command, args, options) => {
+    const result = await run(command, args, options);
+    if (command === 'gh' && args[0] === 'attestation') throw new Error('Signature rejected');
+    return result;
+  };
+  await assert.rejects(rolloutMain(directory, previous, reject), /attestation verification failed/);
+  assert.deepEqual(await readdir(directory), [archive(previous)]);
+  assert.equal(calls.some(call => call[0] === 'bash'), false);
+
+  await rolloutMain(directory, previous, run);
+  assert.equal(calls.filter(call => call[1] === 'run' && call[2] === 'download').length, 2);
+  assert.equal(calls.at(-1)[0], 'bash');
+  assert.equal(await readFile(rollbackPath, 'utf8'), 'rollback image');
 });
 
 test('an unrelated build or a changed main does not reach Compose', linux, async t => {

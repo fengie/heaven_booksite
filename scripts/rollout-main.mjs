@@ -4,6 +4,7 @@ import { join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseArgs, promisify } from 'node:util';
 import { observeBackendRevision } from './check-deployed-revision.mjs';
+import { verifyImageArchive } from './import-verified-image.mjs';
 
 const exec = promisify(execFile);
 const repository = 'fengie/heaven_booksite';
@@ -83,6 +84,11 @@ export async function rolloutMain(archiveDirectory, previous, run = exec, fetchR
         '--name', `booksite-image-${candidate}`, '--dir', stage], { timeout: 180000 });
       const file = join(stage, 'booksite-image.tar.gz');
       if (!await archiveExists(file)) throw new Error('The build did not supply its Booksite archive.');
+      try {
+        await verifyImageArchive(file, candidate, (command, args) => run(command, args, { timeout: 180000 }));
+      } catch {
+        throw new Error('Downloaded Booksite archive attestation verification failed.');
+      }
       try {
         await link(file, candidatePath);
       } catch (error) {
