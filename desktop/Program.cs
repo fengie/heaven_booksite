@@ -88,20 +88,22 @@ internal static class Program
         {
             // A user explicitly supplies the trusted verifier and both release
             // pins. No GUI path or metadata discovery can activate a preview.
+            var stage = WindowsInstallStage.Verifier;
+            void ReportStage(WindowsInstallStage current) => stage = current;
             try
             {
                 if (!Version.TryParse(args[2], out var version) || version.Build < 0 ||
                     version.Revision != -1 || version.ToString(3) != args[2]) return 2;
                 var pin = new ReleaseVerificationPin(args[3], args[4]);
                 if (args[0] == "--self-test-install-release")
-                    InstallTransactionChecks.VerifyRetainedInstallationAsync(args[1], version, pin)
+                    InstallTransactionChecks.VerifyRetainedInstallationAsync(args[1], version, pin, ReportStage)
                         .GetAwaiter().GetResult();
                 else
-                    WindowsUpdatePreparation.InstallReleaseAsync(args[1], version, pin, default)
+                    WindowsUpdatePreparation.InstallReleaseAsync(args[1], version, pin, default, ReportStage)
                         .GetAwaiter().GetResult();
                 return 0;
             }
-            catch { return 1; }
+            catch { return (int)stage; }
         }
         if (args.SequenceEqual(new[] { "--rollback-installed" }))
         {

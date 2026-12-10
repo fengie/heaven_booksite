@@ -142,6 +142,7 @@ internal static class UpdatePreparationChecks
             {
                 verifies = tagReads = releaseReads = 0;
                 calls.Clear();
+                var reported = new List<WindowsInstallStage>();
                 using var client = new HttpClient(new Fixture(request => Reply(request, mode)));
                 Task<byte[]> Verify(string path, WindowsReleaseObservation expected, CancellationToken token)
                 {
@@ -154,17 +155,23 @@ internal static class UpdatePreparationChecks
                 }
                 try
                 {
-                    var evidence = await WindowsUpdatePreparation.VerifyAsync(client, Version, root, Verify, default);
+                    var evidence = await WindowsUpdatePreparation.VerifyAsync(client, Version, root, Verify, default,
+                        report: reported.Add);
                     Require(mode is "direct" or "redirect", "invalid preparation accepted: " + mode);
                     Require(evidence.Version == Version && evidence.SourceSha == Source &&
                         evidence.ArchiveSha256 == observation.ArchiveSha256 && evidence.FileCount == 1 &&
                         !evidence.Immutable && verifies == 1, "authenticated staging evidence");
+                    Require(reported.SequenceEqual(new[] { WindowsInstallStage.ReleaseIdentity,
+                        WindowsInstallStage.Workspace, WindowsInstallStage.Download,
+                        WindowsInstallStage.Provenance, WindowsInstallStage.Package }), "ordered preparation phases");
                 }
                 catch (InvalidDataException)
                 {
                     Require(mode is not ("direct" or "redirect"), "valid preparation denied: " + mode);
                     if (mode != "signature-rejected")
                         Require(verifies == 0, "invalid download reached verifier: " + mode);
+                    Require(reported.Last() == (mode == "signature-rejected" ?
+                        WindowsInstallStage.Provenance : WindowsInstallStage.Download), "failure phase: " + mode);
                 }
                 Require(Directory.GetFileSystemEntries(root).SequenceEqual(new[] { foreign }) &&
                     File.ReadAllText(foreign) == "preserve", "owned workspace cleanup: " + mode);
