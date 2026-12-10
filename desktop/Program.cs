@@ -1,5 +1,7 @@
 using System.Diagnostics;
+using System.Net.Http;
 using System.Reflection;
+using System.Text.Json;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.WinForms;
 
@@ -8,6 +10,8 @@ namespace Heaven.Desktop;
 internal sealed record Product(string Name, string Id, string Repository, string? DefaultOrigin);
 internal static class Program
 {
+    private const string BooksiteRepository = "fengie/heaven_booksite";
+
     private static string? ReadDefaultOrigin() => typeof(Program).Assembly
         .GetCustomAttributes<AssemblyMetadataAttribute>()
         .SingleOrDefault(attribute => attribute.Key == "HeavenBooksiteDefaultOrigin")?.Value;
@@ -26,6 +30,16 @@ internal static class Program
             }
             catch { return 1; }
         }
+        if (args.SequenceEqual(new[] { "--self-test-webview-exports" }))
+        {
+            try
+            {
+                ApplicationConfiguration.Initialize();
+                return WebViewExportChecks.Run();
+            }
+            catch { return 1; }
+        }
+
         if (args.Length == 6 && args[0] == "--self-test-package")
         {
             try
@@ -36,6 +50,25 @@ internal static class Program
             }
             catch { return 1; }
         }
+        if (args.Length == 3 && args[0] == "--verify-origin")
+        {
+            BackendVerification result;
+            try
+            {
+                result = BackendProbe.VerifyAsync(OriginPolicy.Parse(args[1]), BooksiteRepository,
+                    args[2], default).GetAwaiter().GetResult();
+            }
+            catch (ArgumentException) { result = new(2, "invalid-origin"); }
+            catch { result = new(3, "backend-unavailable"); }
+            Console.WriteLine(JsonSerializer.Serialize(new
+            {
+                scope = "anonymous-windows-client",
+                status = result.Status,
+                sourceSha = result.SourceSha
+            }));
+            return result.ExitCode;
+        }
+
         if (args.Length is 3 or 5 && args[0] == "--verify-release")
         {
             // Deliberately explicit and verification-only. The ordinary GUI
@@ -92,7 +125,7 @@ internal static class Program
         }
         if (args.Length != 0) return 2;
         ApplicationConfiguration.Initialize();
-        Application.Run(new DesktopHost(new Product("Heaven Booksite", "HeavenBooksite", "fengie/heaven_booksite", ReadDefaultOrigin())));
+        Application.Run(new DesktopHost(new Product("Heaven Booksite", "HeavenBooksite", BooksiteRepository, ReadDefaultOrigin())));
         return 0;
     }
 }
@@ -217,6 +250,7 @@ internal sealed class DesktopHost : Form
                 product.Name, MessageBoxButtons.OKCancel) != DialogResult.OK) return;
         connect.Enabled = false;
         status.Text = "Verifying HTTPS and backend identity...";
+        var pageKept = session is null ? "" : " The current page was kept.";
         BrowserSession? candidate = null;
         WebView2? candidateView = null;
         try
@@ -228,6 +262,12 @@ internal sealed class DesktopHost : Form
             candidateView = new WebView2 { Dock = DockStyle.Fill, Visible = false };
             content.Controls.Add(candidateView);
             await candidate.InitializeAsync(candidateView, Path.Combine(state, "webview", origin.ProfileKey));
+            if (IsDisposed || lifetime.IsCancellationRequested) return;
+            if (!await candidate.LoadHomeAsync(candidateView, lifetime.Token))
+            {
+                if (!IsDisposed) status.Text = "Booksite did not load in the browser." + pageKept;
+                return;
+            }
             if (IsDisposed || lifetime.IsCancellationRequested) return;
             // Persist an explicit confirmed recovery choice, not the automatic
             // release default, credentials or manuscript data.
@@ -241,14 +281,19 @@ internal sealed class DesktopHost : Form
             var current = view.CoreWebView2;
             current.NavigationCompleted += (_, e) =>
             {
-                if (!IsDisposed) status.Text = e.IsSuccess ? "Backend " + revision[..12] : "Page could not load. Reload or reconnect.";
+                if (!IsDisposed && ReferenceEquals(view?.CoreWebView2, current))
+                    status.Text = e.IsSuccess ? "Backend " + revision[..12] : "Page could not load. Reload or reconnect.";
             };
-            current.Navigate(origin.Origin.AbsoluteUri);
             address.Text = origin.Origin.AbsoluteUri;
             back.Enabled = refresh.Enabled = true;
             status.Text = "Backend " + revision[..12];
         }
         catch (WebView2RuntimeNotFoundException) { if (!IsDisposed) status.Text = "Install the Microsoft Edge WebView2 Runtime, then reconnect."; }
+        catch (HttpRequestException error) when (error.HttpRequestError == HttpRequestError.SecureConnectionError)
+        {
+            if (!IsDisposed) status.Text = "Windows could not verify Booksite’s HTTPS connection. Check the server name and certificate trust." + pageKept;
+        }
+        catch (TimeoutException) { if (!IsDisposed) status.Text = "Booksite did not finish loading." + pageKept; }
         catch { if (!IsDisposed) status.Text = "Connection failed. Check the trusted HTTPS address, certificate and server."; }
         finally
         {
@@ -271,6 +316,37 @@ internal sealed class BrowserSession(Form owner, string title, OriginPolicy orig
         await ConfigureAsync(view, false);
     }
 
+    public async Task<bool> LoadHomeAsync(WebView2 view, CancellationToken token)
+    {
+        var core = view.CoreWebView2;
+        var completed = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        ulong? navigation = null;
+        void Navigating(object? sender, CoreWebView2NavigationStartingEventArgs args)
+        {
+            if (navigation is null && origin.Allows(args.Uri)) navigation = args.NavigationId;
+        }
+        void Navigated(object? sender, CoreWebView2NavigationCompletedEventArgs args)
+        {
+            if (navigation == args.NavigationId)
+                completed.TrySetResult(IsUsableHome(origin, core.Source, args.IsSuccess, args.HttpStatusCode));
+        }
+        core.NavigationStarting += Navigating;
+        core.NavigationCompleted += Navigated;
+        try
+        {
+            core.Navigate(origin.Origin.AbsoluteUri);
+            return await completed.Task.WaitAsync(TimeSpan.FromSeconds(15), token);
+        }
+        finally
+        {
+            core.NavigationStarting -= Navigating;
+            core.NavigationCompleted -= Navigated;
+        }
+    }
+
+    internal static bool IsUsableHome(OriginPolicy origin, string source, bool success, int status) =>
+        success && status >= 200 && status < 300 && origin.Allows(source);
+
     private async Task ConfigureAsync(WebView2 view, bool popup)
     {
         await view.EnsureCoreWebView2Async(environment);
@@ -287,7 +363,14 @@ internal sealed class BrowserSession(Form owner, string title, OriginPolicy orig
         core.FrameNavigationStarting += (_, e) => { if (!origin.Allows(e.Uri) && e.Uri != "about:blank") e.Cancel = true; };
         core.ServerCertificateErrorDetected += (_, e) => e.Action = CoreWebView2ServerCertificateErrorAction.Cancel;
         core.PermissionRequested += (_, e) => e.State = CoreWebView2PermissionState.Deny;
-        core.DownloadStarting += (_, e) => { e.Cancel = true; e.Handled = true; };
+        core.DownloadStarting += (_, e) =>
+        {
+            var download = e.DownloadOperation;
+            if (!disposed && !popup && origin.AllowsStudioExport(download.Uri, download.MimeType,
+                    download.ContentDisposition, download.TotalBytesToReceive)) return;
+            e.Cancel = true;
+            e.Handled = true;
+        };
         core.BasicAuthenticationRequested += (_, e) => { if (!origin.Allows(e.Uri)) e.Cancel = true; };
         core.NewWindowRequested += async (_, e) =>
         {

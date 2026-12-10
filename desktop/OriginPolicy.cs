@@ -1,9 +1,11 @@
+using System.Net.Http.Headers;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.RegularExpressions;
 
 namespace Heaven.Desktop;
 
-// Product-neutral origin and profile policy. No host paths or credentials are shipped.
+// Origin, profile and first-party export policy. No host paths or credentials are shipped.
 internal sealed class OriginPolicy
 {
     public Uri Origin { get; }
@@ -34,6 +36,52 @@ internal sealed class OriginPolicy
     public bool Allows(string input) => TryHttps(input, out var uri) &&
         string.Equals(uri.IdnHost, Origin.IdnHost, StringComparison.OrdinalIgnoreCase) &&
         uri.Port == Origin.Port;
+
+    private const string NovelSlug = "[a-z0-9]+(?:-[a-z0-9]+)*";
+    private const string VersionId = "(?:draft|[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})";
+    private static readonly Regex NovelEditor = new(@"^/(?:studio|account)/novels/" + NovelSlug + "$",
+        RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
+    private static readonly Regex ReviewQuery = new(@"^\?chapter=" + NovelSlug + "&view=alternatives&left=" +
+        VersionId + "&right=" + VersionId + "&alternative=review-download$",
+        RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
+    private static readonly Regex SavedDraftReviewQuery = new(@"^\?chapter=" + NovelSlug + "&view=review-draft&alternative=review-download$",
+        RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
+    private const string EditionKey = "(?:\\.original|" + NovelSlug + ")";
+    private static readonly Regex EditionReviewQuery = new(@"^\?view=editions&left=" + EditionKey +
+        "&right=" + EditionKey + "&export=review$", RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
+
+    public bool AllowsStudioExport(string input, string mime, string disposition, ulong? bytes)
+    {
+        if (string.IsNullOrEmpty(input) || input.Length > 1024 || string.IsNullOrWhiteSpace(mime) ||
+            bytes is null or 0 || !Allows(input) ||
+            !ContentDispositionHeaderValue.TryParse(disposition, out var attachment) ||
+            !attachment.DispositionType.Equals("attachment", StringComparison.OrdinalIgnoreCase) ||
+            attachment.Parameters.Count != 1)
+            return false;
+        var uri = new Uri(input);
+        if (uri.Fragment.Length != 0) return false;
+        var mediaType = mime.Split(';', 2)[0].Trim();
+        var file = attachment.FileName?.Trim('"');
+        var novel = NovelEditor.IsMatch(uri.AbsolutePath);
+        return (uri.AbsolutePath == "/studio" || novel)
+            && mediaType.Equals("application/json", StringComparison.OrdinalIgnoreCase)
+            && bytes <= 3 * 1024 * 1024
+            && (ReviewQuery.IsMatch(uri.Query) && file == "booksite-chapter-review.json"
+                || SavedDraftReviewQuery.IsMatch(uri.Query) && file == "booksite-saved-draft-review.json")
+            || (uri.AbsolutePath == "/studio/novels" || uri.AbsolutePath == "/account/novels")
+            && EditionReviewQuery.IsMatch(uri.Query)
+            && bytes <= 8 * 1024 * 1024
+            && (mediaType.Equals("application/json", StringComparison.OrdinalIgnoreCase) && file == "booksite-edition-review.json"
+                || mediaType.Equals("text/plain", StringComparison.OrdinalIgnoreCase) && file == "booksite-edition-review.txt")
+            || novel && uri.Query == "?view=import-source"
+            && mediaType.Equals("text/plain", StringComparison.OrdinalIgnoreCase)
+            && file == "booksite-import-source.txt" && bytes <= 3 * 1024 * 1024
+            || (uri.AbsolutePath == "/studio" || novel)
+            && mediaType.Equals("text/plain", StringComparison.OrdinalIgnoreCase)
+            && bytes <= 8 * 1024 * 1024
+            && (uri.Query == "?view=draft-export" && file == "booksite-saved-drafts.txt"
+                || uri.Query == "?view=draft-export&draftSet=current" && file == "booksite-current-drafts.txt");
+    }
 
     public static bool IsExternalHttps(string input) => TryHttps(input, out _);
 

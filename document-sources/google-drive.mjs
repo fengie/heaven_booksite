@@ -113,6 +113,30 @@ export function createGoogleDriveSource({ accessToken, fetchImpl = globalThis.fe
     return value;
   }
 
+  // List one explicit folder page for the owner-facing picker. The root alias
+  // is only used in the provider's parents query, not as a stable file ID.
+  async function browse(parent = 'root', pageToken) {
+    if (parent !== 'root') {
+      const folder = await getFile(parent);
+      if (folder.mimeType !== FOLDER) fail('INVALID_DRIVE_FOLDER');
+    }
+    if (pageToken !== undefined && (typeof pageToken !== 'string' ||
+        !pageToken || pageToken.length > 4096)) fail('INVALID_DRIVE_PAGINATION');
+    const page = await request(DRIVE, 'files', {
+      q: "'" + parent + "' in parents and trashed = false",
+      fields: 'nextPageToken,incompleteSearch,files(' + FILE_FIELDS + ')',
+      pageSize: '100', orderBy: 'name_natural',
+      supportsAllDrives: 'true', includeItemsFromAllDrives: 'true',
+      ...(pageToken ? { pageToken } : {}),
+    });
+    if (!page || !Array.isArray(page.files) || page.files.length > 100 ||
+        page.incompleteSearch === true) fail('INCOMPLETE_DRIVE_INVENTORY');
+    if (page.nextPageToken != null && (typeof page.nextPageToken !== 'string' ||
+        !page.nextPageToken || page.nextPageToken.length > 4096 ||
+        page.nextPageToken === pageToken)) fail('INVALID_DRIVE_PAGINATION');
+    return { entries: page.files.map(metadata), nextPageToken: page.nextPageToken ?? null };
+  }
+
   // Inventory only author-selected roots. Never follow shortcut targets or
   // silently truncate a folder on pagination, depth, or inventory exhaustion.
   async function inventory(selectedIds) {
@@ -192,5 +216,5 @@ export function createGoogleDriveSource({ accessToken, fetchImpl = globalThis.fe
     return { ...source, metadata: before };
   }
 
-  return Object.freeze({ inventory, readSource });
+  return Object.freeze({ browse, inventory, readSource });
 }
