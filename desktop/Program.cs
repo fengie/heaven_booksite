@@ -26,6 +26,16 @@ internal static class Program
             }
             catch { return 1; }
         }
+        if (args.SequenceEqual(new[] { "--self-test-webview-exports" }))
+        {
+            try
+            {
+                ApplicationConfiguration.Initialize();
+                return WebViewExportChecks.Run();
+            }
+            catch { return 1; }
+        }
+
         if (args.Length == 6 && args[0] == "--self-test-package")
         {
             try
