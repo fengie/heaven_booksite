@@ -1012,6 +1012,15 @@ test('the owner can upload, preview, publish and withdraw a chapter from a real 
   assert.equal(await page.getByLabel('Saved text').last().inputValue(), prose);
   await page.setViewportSize({ width: 320, height: 840 });
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 320);
+  const [editionReview] = await Promise.all([
+    page.waitForEvent('download'),
+    page.getByRole('button', { name: 'Download selected chapters for review' }).click()
+  ]);
+  assert.equal(editionReview.suggestedFilename(), 'booksite-edition-review.json');
+  const editionPacket = JSON.parse(await readFile(await editionReview.path(), 'utf8'));
+  assert.equal(editionPacket.schema, 'heaven-booksite/edition-review/v1');
+  assert.deepEqual(editionPacket.editions.map(({ side, chapters }) => [side, chapters.map(chapter => chapter.body)]),
+    [['left', [await page.getByLabel('Saved text').first().inputValue()]], ['right', [prose]]]);
   await page.getByLabel('Correspondence name').fill('Opening comparison');
   await page.getByRole('button', { name: 'Save correspondence' }).click();
   await page.getByRole('link', { name: 'Opening comparison' }).waitFor();

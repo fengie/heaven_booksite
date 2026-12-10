@@ -28,6 +28,8 @@ You can also choose several local chapter files in a single selection. Put an ex
 
 Use **Manage novels → Compare editions** to compare saved drafts from two novels you author. Select the corresponding chapters yourself, including split chapters or an unmatched passage. The comparison reads the saved revisions and does not change either edition or its published chapters.
 
+Choose **Download selected chapters for review** to share just those saved chapters in reading order. The private JSON identifies each revision and leaves a deliberately unmatched side empty. It excludes unselected chapters, alternative history, and worldbuilding notes. Reopen the comparison if the saved text changed before export.
+
 Name and save a reviewed chapter selection to reopen it from **Saved correspondences**. If one of the chapters changes, Booksite shows the current text and marks the correspondence as changed. Review the new comparison before saving a new correspondence.
 
 When creating a novel, use **Start from** to fork the saved drafts of another novel you author. Each inherited chapter starts private. The fork keeps the chapter layout, alternatives, preferred version, archived versions and their saved revisions. Later edits in either edition are independent. **Preview edition base** still opens the draft saved at the fork. Posts, discussions and publication snapshots stay with the original novel.

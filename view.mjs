@@ -180,6 +180,8 @@ ${safe(draft.body)}</textarea></label></section>`).join('') || '<p>No chapter se
   const address = selected.length ? new URLSearchParams({
     view: 'editions', left: selected[0].key, right: selected[1].key
   }) : null;
+  const selectionFields = hidden('proof', proof) + selected.map((edition, index) => edition.chapters.map(record =>
+    hidden(index === 0 ? 'leftChapter' : 'rightChapter', record.draft.slug)).join('')).join('');
   const worldbuilding = selected.length && selected.every(edition => edition.worldbuilding);
   return layout('Compare editions', `<section class="studio"><p><a href="${prefix}">← Manage novels</a></p>
     <h1>Compare editions</h1>
@@ -201,10 +203,11 @@ ${safe(draft.body)}</textarea></label></section>`).join('') || '<p>No chapter se
       <p><button class="button primary" type="submit">Compare selected chapters</button></p></form>` : ''}
     ${hasComparison ? `<div class="chapter-alternatives">${selected.map(reading).join('')}</div>
       ${chapterDifferences(drafts[0], drafts[1])}
+      <form method="post" action="${prefix}?${safe(address)}&amp;export=review">
+      ${selectionFields}
+      <button class="button" type="submit">Download selected chapters for review</button></form>
       <form method="post" action="${prefix}?${safe(address)}" class="actions">
-      ${hidden('proof', proof)}
-      ${selected.map((edition, index) => edition.chapters.map(record =>
-        hidden(index === 0 ? 'leftChapter' : 'rightChapter', record.draft.slug)).join('')).join('')}
+      ${selectionFields}
       <label>Correspondence name<input name="name" maxlength="80" required></label>
       <button class="button" type="submit">Save correspondence</button></form>` : ''}
     ${worldbuilding ? editionWorldbuilding(selected) : ''}</section>`, links, true);

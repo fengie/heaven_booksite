@@ -530,6 +530,9 @@ export function createBooksite({ directory, origin, ownerToken, allowLoopbackPre
 
           if (url.searchParams.get('view') === 'editions') {
             if (!reading && !writing) return allowRead();
+            const reviewExport = url.searchParams.has('export');
+            if (reviewExport && (!writing || url.searchParams.size !== 4 || url.searchParams.get('export') !== 'review'))
+              return failure(400, 'Check the review selection', 'Open an edition comparison to download selected chapters.');
             const owned = (await novels.list()).filter(novel => (novel.owner ?? 'owner') === owner);
             const editions = owned.map(novel => ({ key: novel.slug, title: novel.title, novel }));
             if (!person) editions.unshift({ key: '.original', title, novel: null });
@@ -567,8 +570,26 @@ export function createBooksite({ directory, origin, ownerToken, allowLoopbackPre
               [record.draft.slug, editionDigest([record.revision ?? null, record.draft])]));
             const proof = editionDigest([owner, keys, anchors]);
             if (writing) {
-              const name = form.getAll('name').length === 1 ? form.get('name').trim() : '';
               const expected = form.getAll('proof').length === 1 ? form.get('proof') : null;
+              if (reviewExport) {
+                if (!validEditionDigest(expected) || !anchors.some(side => side.length))
+                  return failure(400, 'Check the review selection', 'Select at least one saved chapter before downloading.');
+                if (expected !== proof)
+                  return failure(409, 'Comparison changed', 'Open the current comparison before downloading a review copy.');
+                const packet = { schema: 'heaven-booksite/edition-review/v1', editions: selected.map((edition, i) => ({
+                  side: i === 0 ? 'left' : 'right',
+                  chapters: edition.chapters.map(({ draft }, j) => ({
+                    number: draft.number, title: draft.title, revision: anchors[i][j][1], body: draft.body
+                  }))
+                })) };
+                const download = JSON.stringify(packet, null, 2) + '\n';
+                const bytes = Buffer.byteLength(download);
+                if (bytes > maxDraftExportBytes)
+                  return failure(413, 'Review copy is too large', 'Select fewer chapters for the 8 MiB download limit.');
+                return send(200, download, { ...noStore, 'Content-Type': 'application/json; charset=utf-8',
+                  'Content-Disposition': 'attachment; filename="booksite-edition-review.json"', 'Content-Length': bytes });
+              }
+              const name = form.getAll('name').length === 1 ? form.get('name').trim() : '';
               if (!name || name.length > 80 || !validEditionDigest(expected) || !anchors.some(side => side.length))
                 return failure(400, 'Check the correspondence', 'Name a comparison with at least one selected chapter.');
               if (expected !== proof)

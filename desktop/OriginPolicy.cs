@@ -46,6 +46,9 @@ internal sealed class OriginPolicy
         RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
     private static readonly Regex SavedDraftReviewQuery = new(@"^\?chapter=" + NovelSlug + "&view=review-draft&alternative=review-download$",
         RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
+    private const string EditionKey = "(?:\\.original|" + NovelSlug + ")";
+    private static readonly Regex EditionReviewQuery = new(@"^\?view=editions&left=" + EditionKey +
+        "&right=" + EditionKey + "&export=review$", RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     public bool AllowsStudioExport(string input, string mime, string disposition, ulong? bytes)
     {
@@ -65,6 +68,10 @@ internal sealed class OriginPolicy
             && bytes <= 3 * 1024 * 1024
             && (ReviewQuery.IsMatch(uri.Query) && file == "booksite-chapter-review.json"
                 || SavedDraftReviewQuery.IsMatch(uri.Query) && file == "booksite-saved-draft-review.json")
+            || (uri.AbsolutePath == "/studio/novels" || uri.AbsolutePath == "/account/novels")
+            && EditionReviewQuery.IsMatch(uri.Query)
+            && mediaType.Equals("application/json", StringComparison.OrdinalIgnoreCase)
+            && file == "booksite-edition-review.json" && bytes <= 8 * 1024 * 1024
             || novel && uri.Query == "?view=import-source"
             && mediaType.Equals("text/plain", StringComparison.OrdinalIgnoreCase)
             && file == "booksite-import-source.txt" && bytes <= 3 * 1024 * 1024

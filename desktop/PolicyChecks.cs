@@ -74,6 +74,18 @@ internal static class PolicyChecks
             "saved draft review rejects the paired attachment filename");
         Require(!origin.AllowsStudioExport(book + "/studio" + draftReviewQuery + "&left=draft", "application/json", draftReviewAttachment, 512),
             "saved draft review rejects unexpected selections");
+        const string editionReviewQuery = "?view=editions&left=.original&right=one&export=review";
+        const string editionReviewAttachment = "attachment; filename=\"booksite-edition-review.json\"";
+        Require(origin.AllowsStudioExport(book + "/studio/novels" + editionReviewQuery, "application/json", editionReviewAttachment, 8 * 1024 * 1024),
+            "owner edition review attachment");
+        Require(origin.AllowsStudioExport(book + "/account/novels" + editionReviewQuery.Replace(".original", "two"),
+            "application/json", editionReviewAttachment, 512), "member edition review attachment");
+        Require(!origin.AllowsStudioExport(book + "/studio" + editionReviewQuery, "application/json", editionReviewAttachment, 512),
+            "edition review requires the novel studio");
+        Require(!origin.AllowsStudioExport(book + "/studio/novels" + editionReviewQuery, "application/json", editionReviewAttachment, 8 * 1024 * 1024 + 1),
+            "oversized edition review attachment");
+        Require(!origin.AllowsStudioExport(book + "/studio/novels" + editionReviewQuery + "&mapping=unrelated",
+            "application/json", editionReviewAttachment, 512), "edition review rejects extra query parameters");
         Require(origin.AllowsStudioExport(source, "text/plain; charset=utf-8", sourceAttachment, 3 * 1024 * 1024),
             "owner imported manuscript source");
         const string drafts = "/studio?view=draft-export";

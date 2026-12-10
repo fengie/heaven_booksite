@@ -11,6 +11,7 @@ internal static class WebViewExportChecks
     private const string Base = "https://booksite-export-fixture.test";
     private const string Review = "/studio?chapter=opening&view=alternatives&left=draft&right=aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa&alternative=review-download";
     private const string SavedDraftReview = "/studio?chapter=opening&view=review-draft&alternative=review-download";
+    private const string EditionReview = "/studio/novels?view=editions&left=.original&right=fixture&export=review";
     private const string Source = "/studio/novels/fixture?view=import-source";
     private sealed record Fixture(string Route, string Media, string File, string Text, bool Allow);
 
@@ -59,6 +60,7 @@ internal static class WebViewExportChecks
         {
             new Fixture(Review, "application/json", "booksite-chapter-review.json", "{\"fixture\":true}", true),
             new Fixture(SavedDraftReview, "application/json", "booksite-saved-draft-review.json", "{\"savedDraft\":true}", true),
+            new Fixture(EditionReview, "application/json", "booksite-edition-review.json", "{\"editionReview\":true}", true),
             new Fixture(Source, "text/plain", "booksite-import-source.txt", "Synthetic source.", true),
             new Fixture("/studio?view=draft-export", "text/plain", "booksite-saved-drafts.txt", "Synthetic saved draft.", true),
             new Fixture("/studio?view=draft-export&draftSet=current", "text/plain", "booksite-current-drafts.txt", "Synthetic current draft.", true),
