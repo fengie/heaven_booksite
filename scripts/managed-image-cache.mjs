@@ -5,6 +5,7 @@ import { pathToFileURL } from 'node:url';
 const name = 'managed-images';
 const revisionPattern = /^[a-f0-9]{40}$/;
 const retired = /^([a-f0-9]{40})\.served$/;
+const deploymentPattern = /^[a-z0-9][a-z0-9_-]*:[a-zA-Z0-9][a-zA-Z0-9_.-]*$/;
 
 export const imageArchive = (directory, revision) => join(directory, 'booksite-image-' + revision + '.tar.gz');
 
@@ -16,22 +17,37 @@ async function checkCache(directory) {
   }
 }
 
-export async function openManagedImageCache(root) {
+export async function openManagedImageCache(root, { scope, create = true } = {}) {
   const directory = join(root, name);
-  await mkdir(directory, { recursive: true, mode: 0o700 });
-  await checkCache(directory);
+  if (create) await mkdir(directory, { recursive: true, mode: 0o700 });
+  try {
+    await checkCache(directory);
+  } catch (error) {
+    if (!create && error.code === 'ENOENT') return null;
+    throw error;
+  }
+  if (typeof scope !== 'string' || scope.length > 1024 || !deploymentPattern.test(scope))
+    throw new Error('Provide the owning Compose project and volume for this archive directory.');
+  if (create) await bindDeployment(directory, scope);
+  else await checkDeployment(directory, scope);
   return directory;
 }
 
-async function ownedFile(file, links = 1n) {
+async function archiveStat(file) {
   try {
-    const stat = await lstat(file, { bigint: true });
-    return stat.isFile() && stat.uid === BigInt(process.getuid()) && stat.nlink === links ? stat : null;
+    return await lstat(file, { bigint: true });
   } catch (error) {
     if (error.code === 'ENOENT') return null;
     throw error;
   }
 }
+
+async function ownedFile(file, links = 1n) {
+  const stat = await archiveStat(file);
+  return stat?.isFile() && stat.uid === BigInt(process.getuid()) && stat.nlink === links ? stat : null;
+}
+
+const stableIdentity = stat => ['v3', stat.dev, stat.ino, stat.birthtimeNs, stat.size, stat.mtimeNs].join(':');
 
 async function ownedMetadata(file) {
   const stat = await ownedFile(file);
@@ -46,7 +62,7 @@ export async function managedArchiveIdentity(directory, archive, revision) {
   const stat = await ownedFile(archive, 2n);
   const enrollment = await ownedFile(imageArchive(directory, revision), 2n);
   return stat && enrollment && stat.dev === enrollment.dev && stat.ino === enrollment.ino
-    ? ['v2', stat.dev, stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs].join(':') : '';
+    ? stableIdentity(stat) + ':' + stat.ctimeNs : '';
 }
 
 async function bindDeployment(directory, scope) {
@@ -56,20 +72,25 @@ async function bindDeployment(directory, scope) {
   } catch (error) {
     if (error.code !== 'EEXIST') throw error;
   }
-  if (await ownedMetadata(binding) !== scope) throw new Error('The managed image cache belongs to another deployment.');
+  await checkDeployment(directory, scope);
+}
+
+async function checkDeployment(directory, scope) {
+  if (await ownedMetadata(join(directory, '.deployment')) !== scope)
+    throw new Error('The managed image cache belongs to another deployment or lacks a valid deployment binding.');
 }
 
 // The caller holds both Compose locks and has just verified the replacement.
 export async function retireSupersededImages(directory, current, previous, scope, previousIdentity) {
   if (!directory || !revisionPattern.test(current ?? '') || !revisionPattern.test(previous ?? '') ||
       current === previous || typeof scope !== 'string' || scope.length > 1024 ||
-      !/^[a-z0-9][a-z0-9_-]*:[a-zA-Z0-9][a-zA-Z0-9_.-]*$/.test(scope)) {
+      !deploymentPattern.test(scope)) {
     throw new Error('Provide the verified Booksite revisions and the owning deployment.');
   }
   directory = resolve(directory);
   await checkCache(directory);
 
-  await bindDeployment(directory, scope);
+  await checkDeployment(directory, scope);
 
   // Both the supplied rollback path and its identity must match the file
   // selected before import and verified while still serving.
@@ -88,9 +109,18 @@ export async function retireSupersededImages(directory, current, previous, scope
     const verifiedIdentity = await ownedMetadata(marker);
     if (!verifiedIdentity) continue;
     const archive = imageArchive(dirname(directory), match[1]);
-    if (await managedArchiveIdentity(directory, archive, match[1]) !== verifiedIdentity) continue;
-    await unlink(archive);
-    await unlink(imageArchive(directory, match[1]));
+    const enrollment = imageArchive(directory, match[1]);
+    if (await managedArchiveIdentity(directory, archive, match[1]) === verifiedIdentity) {
+      await unlink(archive);
+    } else {
+      // If cleanup stopped after removing the root name, unlink changed ctime.
+      // Resume only the exact surviving inode and only while the root is absent.
+      if (await archiveStat(archive)) continue;
+      const remaining = await ownedFile(enrollment);
+      if (!remaining || remaining.birthtimeNs <= 0n ||
+          stableIdentity(remaining) !== verifiedIdentity.slice(0, verifiedIdentity.lastIndexOf(':'))) continue;
+    }
+    await unlink(enrollment);
     await unlink(marker);
   }
 }
@@ -98,13 +128,25 @@ export async function retireSupersededImages(directory, current, previous, scope
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   try {
     const [action, ...args] = process.argv.slice(2);
-    if (action === '--identity' && args.length === 3) {
+    if (action === '--assert-managed' && args.length === 4) {
+      const [scope, cache, candidate, previous] = args;
+      const root = dirname(resolve(candidate));
+      if (dirname(resolve(previous)) !== root || resolve(cache) !== join(root, name) ||
+          !await openManagedImageCache(root, { scope, create: false }))
+        throw new Error('Both managed archives must belong to the owning archive directory.');
+    } else if (action === '--assert-scope' && (args.length === 2 || args.length === 3)) {
+      const [scope, ...archives] = args;
+      for (const directory of new Set(archives.map(archive => dirname(resolve(archive))))) {
+        if (basename(directory) === name) throw new Error('Use the original Booksite archive pathname.');
+        await openManagedImageCache(directory, { scope, create: false });
+      }
+    } else if (action === '--identity' && args.length === 3) {
       process.stdout.write(await managedArchiveIdentity(...args));
     } else {
       await retireSupersededImages(action, ...args);
     }
   } catch {
-    console.error('Booksite managed image retirement did not complete.');
+    console.error('Booksite managed archive verification or retirement did not complete.');
     process.exitCode = 1;
   }
 }

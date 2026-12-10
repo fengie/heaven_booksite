@@ -26,7 +26,8 @@ async function archiveExists(path) {
 
 const usage = 'Usage: node scripts/rollout-main.mjs ARCHIVE_DIRECTORY [--initial | PREVIOUS_SHA] [--expected-main SHA] [--managed-cache]';
 
-export async function rolloutMain(archiveDirectory, previous, run = exec, fetchResponse = fetch, { expectedMain, managedCache = false } = {}) {
+export async function rolloutMain(archiveDirectory, previous, run = exec, fetchResponse = fetch,
+  { expectedMain, managedCache = false, env = process.env } = {}) {
   if (!archiveDirectory || (previous !== undefined && previous !== '--initial' && !sha.test(previous)))
     throw new Error(usage);
   if (typeof process.getuid !== 'function') throw new Error('Run this entry point on the Linux Compose host.');
@@ -56,7 +57,8 @@ export async function rolloutMain(archiveDirectory, previous, run = exec, fetchR
   const archiveRoot = await lstat(directory);
   if (!archiveRoot.isDirectory() || archiveRoot.uid !== process.getuid() || (archiveRoot.mode & 0o077))
     throw new Error('Use a private archive directory owned by the deployment account.');
-  const cache = managedCache ? await openManagedImageCache(directory) : null;
+  const scope = (env.BOOKSITE_COMPOSE_PROJECT || 'heaven-booksite') + ':' + (env.BOOKSITE_CHAPTER_VOLUME ?? '');
+  const cache = await openManagedImageCache(directory, { scope, create: managedCache });
   const candidatePath = imageArchive(directory, candidate);
   const previousPath = imageArchive(directory, previous);
   if (!initial && !await archiveExists(previousPath))
@@ -101,7 +103,7 @@ export async function rolloutMain(archiveDirectory, previous, run = exec, fetchR
       }
       // Enroll only our own download. The old updater reads the root pathname,
       // and the enrollment hard link shares the same archive bytes.
-      if (cache && published) {
+      if (managedCache && published) {
         try {
           await link(file, imageArchive(cache, candidate));
         } catch (error) {
@@ -116,7 +118,7 @@ export async function rolloutMain(archiveDirectory, previous, run = exec, fetchR
   if (await currentMain() !== candidate) throw new Error('Booksite main changed while preparing the archive.');
   if (alreadyCurrent) return run('bash', [rollout, '--verify-current', candidatePath, candidate]);
   const args = initial ? ['--initial', candidatePath, candidate] : [candidatePath, candidate, previousPath, previous];
-  return run('bash', [rollout, '--verify-https', ...(cache ? ['--managed-cache', cache] : []), ...args]);
+  return run('bash', [rollout, '--verify-https', ...(managedCache ? ['--managed-cache', cache] : []), ...args]);
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

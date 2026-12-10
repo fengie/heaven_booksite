@@ -14,6 +14,7 @@ const candidateOrigin = 'https://rollout.example.test';
 const command = fileURLToPath(new URL('../scripts/rollout-compose.sh', import.meta.url));
 
 function fixture(t, { initial = false, stopped = false, verifyHttps = false, changeOrigin = false, verifyCurrent = false, backup = false, managedCache = false,
+  managedScope = 'fixture:fixture-chapters',
   installedOrigin = changeOrigin || verifyCurrent || backup ? localOrigin : candidateOrigin } = {}) {
   const directory = mkdtempSync(join(tmpdir(), 'booksite-compose-rollout-'));
   t.after(() => rmSync(directory, { force: true, recursive: true }));
@@ -33,8 +34,8 @@ function fixture(t, { initial = false, stopped = false, verifyHttps = false, cha
     writeFileSync(retiredArchive, 'retired synthetic image');
     linkSync(retiredArchive, join(cache, 'booksite-image-' + retiredSha + '.tar.gz'));
     const stat = statSync(retiredArchive, { bigint: true });
-    const identity = ['v2', stat.dev, stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs].join(':');
-    writeFileSync(join(cache, '.deployment'), 'fixture:fixture-chapters', { mode: 0o600 });
+    const identity = ['v3', stat.dev, stat.ino, stat.birthtimeNs, stat.size, stat.mtimeNs, stat.ctimeNs].join(':');
+    writeFileSync(join(cache, '.deployment'), managedScope, { mode: 0o600 });
     writeFileSync(join(cache, retiredSha + '.served'), identity, { mode: 0o600 });
   }
   mkdirSync(lockDir);
@@ -120,6 +121,7 @@ esac
         ...(backup ? ['--backup', 'previous.tar.gz', oldSha, backupPath] :
         verifyCurrent ? ['--verify-current', 'previous.tar.gz', oldSha] :
         changeOrigin ? ['--change-origin', 'previous.tar.gz', oldSha, previousOrigin] : initial ? ['--initial', 'next.tar.gz', newSha] :
+        managedCache ? [join(directory, 'next.tar.gz'), newSha, join(directory, 'previous.tar.gz'), oldSha] :
         ['next.tar.gz', newSha, 'previous.tar.gz', oldSha])];
       const invocation = heldLock ? ['flock', join(lockDir, heldLock), ...args] : args;
       return spawnSync(invocation[0], invocation.slice(1), {
@@ -154,6 +156,15 @@ test('managed retirement runs under both locks only after the candidate is healt
   const verified = rollout.run();
   assert.equal(verified.status, 0, verified.stderr);
   assert.equal(existsSync(rollout.retiredArchive), false);
+});
+
+test('direct Compose rollout refuses another deployment’s archive directory', { skip: process.platform !== 'linux' }, t => {
+  const rollout = fixture(t, { verifyHttps: true, managedCache: true, managedScope: 'foreign:fixture-chapters' });
+  const result = rollout.run();
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /managed archive verification or retirement did not complete/);
+  assert.deepEqual(rollout.operations(), []);
+  assert.equal(existsSync(rollout.retiredArchive), true);
 });
 
 test('origin changes keep the verified release and refuse mismatched or unavailable routes before replacing it', { skip: process.platform !== 'linux' }, t => {

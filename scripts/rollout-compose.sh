@@ -90,6 +90,15 @@ if ! flock -n 8; then
   exit 1
 fi
 
+archives=("$1")
+if ! "$initial" && ! "$change_origin" && ! "$verify_current" && ! "$backup"; then
+  archives+=("$3")
+fi
+if [[ -n "$managed_cache" ]]; then
+  node "$root/scripts/managed-image-cache.mjs" --assert-managed "$project:$BOOKSITE_CHAPTER_VOLUME" "$managed_cache" "${archives[@]}"
+else
+  node "$root/scripts/managed-image-cache.mjs" --assert-scope "$project:$BOOKSITE_CHAPTER_VOLUME" "${archives[@]}"
+fi
 candidate=$(node "$root/scripts/import-verified-image.mjs" "$1" "$candidate_sha")
 
 compose() {
