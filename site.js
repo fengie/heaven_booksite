@@ -87,6 +87,22 @@ if (compositionForm) {
 const comparison = document.querySelector('[data-comparison-chapter]');
 if (comparison) {
   const editors = [...comparison.querySelectorAll('[data-comparison-text]')];
+  const reader = document.querySelector('.comparison-reader');
+  if (typeof reader?.showModal === 'function') {
+    const title = reader.querySelector('h2');
+    const text = reader.querySelector('[data-comparison-reading-text]');
+    for (const button of comparison.querySelectorAll('[data-read-comparison]')) {
+      const editor = button.closest('section').querySelector('[data-comparison-text]');
+      const name = editor.form.elements.name;
+      button.hidden = false;
+      button.addEventListener('click', () => {
+        title.textContent = name.value.trim() || name.defaultValue;
+        text.textContent = editor.value || 'This version is empty.';
+        reader.showModal();
+        text.scrollTop = 0;
+      });
+    }
+  }
   const together = document.querySelector('[data-sync-comparison]');
   const chapter = location.pathname + '?chapter=' + comparison.dataset.comparisonChapter;
   const storageKey = 'booksite-comparison-position';

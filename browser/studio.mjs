@@ -734,6 +734,34 @@ test('the owner can upload, preview, publish and withdraw a chapter from a real 
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
   }
   assert.doesNotMatch(await (await fetch(origin + chapter)).text(), /Private paired/);
+  const previewText = ['<em>Literal draft text</em>', ...paragraphs].join('\n\n');
+  await leftEditor.fill(previewText);
+  const readLeft = page.getByRole('button', { name: 'Read left version' });
+  const readRight = page.getByRole('button', { name: 'Read right version' });
+  assert.equal(await readLeft.count(), 1);
+  const reader = page.getByRole('dialog');
+  const readerText = reader.locator('[data-comparison-reading-text]');
+  const previewUrl = page.url();
+  await page.setViewportSize({ width: 1200, height: 900 });
+  await readLeft.click();
+  assert.equal(await readerText.textContent(), previewText);
+  assert.equal(await readerText.locator('em').count(), 0);
+  await page.keyboard.press('Escape');
+  await reader.waitFor({ state: 'hidden' });
+  assert.equal(await readLeft.evaluate(button => document.activeElement === button), true);
+  await page.setViewportSize({ width: 360, height: 640 });
+  await readLeft.click();
+  const bounds = await reader.boundingBox();
+  assert.ok(bounds.x >= 0 && bounds.x + bounds.width <= 360 && bounds.y + bounds.height <= 640);
+  assert.ok(await readerText.evaluate(text => text.scrollHeight > text.clientHeight));
+  await reader.getByRole('button', { name: 'Back to comparison' }).click();
+  await readRight.click();
+  assert.equal(await readerText.textContent(), await rightEditor.inputValue());
+  await reader.getByRole('button', { name: 'Back to comparison' }).click();
+  assert.equal(await leftEditor.inputValue(), previewText);
+  assert.equal(page.url(), previewUrl);
+  assert.doesNotMatch(await (await authorContext.request.get(previewUrl)).text(), /Literal draft text/);
+  await page.setViewportSize({ width: 360, height: 900 });
   const comparisonUrl = page.url();
   const rightSave = await rightEditor.evaluate(field => field.form.action);
   const rightVersion = await rightEditor.evaluate(field => ({
