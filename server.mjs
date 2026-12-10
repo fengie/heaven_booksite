@@ -310,10 +310,11 @@ export function createBooksite({ directory, origin, ownerToken, allowLoopbackPre
           if (!reading) return allowRead();
           const chapters = [];
           let bytes = 0;
-          const complete = await active.snapshotEdition(({ draft }) => {
+          const complete = await active.snapshotEdition(({ draft, alternatives, preferredAlternative }) => {
+            const preferred = alternatives?.find(choice => choice.id === preferredAlternative && !choice.archived);
             const label = draft.number === 0 ? 'Prologue' : 'Chapter ' + draft.number;
             const heading = draft.title.replace(/[\r\n]+/g, ' ').trim();
-            const text = '# ' + label + ': ' + heading + '\n\n' + draft.body + '\n';
+            const text = '# ' + label + ': ' + heading + '\n\n' + (preferred?.body ?? draft.body) + '\n';
             bytes += Buffer.byteLength(text) + (chapters.length ? 1 : 0);
             if (bytes > maxDraftExportBytes) return false;
             chapters.push({ slug: draft.slug, number: draft.number, text });

@@ -652,6 +652,16 @@ test('the owner can upload, preview, publish and withdraw a chapter from a real 
 
   await page.getByRole('button', { name: 'Prefer right' }).click();
   await page.getByText('Preferred version', { exact: true }).waitFor();
+  const compareUrl = page.url();
+  await page.goto(studio);
+  const [preferredDownload] = await Promise.all([
+    page.waitForEvent('download'),
+    page.getByRole('link', { name: 'Download saved drafts', exact: true }).click()
+  ]);
+  const preferredText = await readFile(await preferredDownload.path(), 'utf8');
+  assert.ok(preferredText.includes(alternativeText), 'The manuscript download should include the preferred alternate opening');
+  assert.doesNotMatch(await (await fetch(origin + chapter)).text(), /Private browser alternative/);
+  await page.goto(compareUrl);
   await page.getByRole('button', { name: 'Prefer left' }).click();
   await page.getByRole('button', { name: 'Archive right' }).click();
   await page.getByText('Archived alternatives (1)').click();
