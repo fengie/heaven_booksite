@@ -687,18 +687,22 @@ test('the owner can upload, preview, publish and withdraw a chapter from a real 
   await page.locator('select[name="left"]').selectOption({ label: 'Alternate opening' });
   await page.getByRole('button', { name: 'Compare versions' }).click();
   const saveBoth = page.getByRole('button', { name: 'Save both alternatives' });
+  async function savePair(button) {
+    const [response] = await Promise.all([
+      page.waitForResponse(result => result.request().method() === 'POST' &&
+        new URL(result.url()).searchParams.get('alternative') === 'save-both'),
+      page.waitForEvent('load'),
+      button.click()
+    ]);
+    assert.equal(response.status(), 303);
+  }
   for (const width of [1200, 360]) {
     await page.setViewportSize({ width, height: 900 });
     const leftText = 'Private paired opening at width ' + width;
     const rightText = 'Private paired ending at width ' + width;
     await leftEditor.fill(leftText);
     await rightEditor.fill(rightText);
-    const [response] = await Promise.all([
-      page.waitForResponse(result => new URL(result.url()).searchParams.get('alternative') === 'save-both'),
-      page.waitForEvent('load'),
-      saveBoth.click()
-    ]);
-    assert.equal(response.status(), 303);
+    await savePair(saveBoth);
     await page.reload();
     assert.equal(await leftEditor.inputValue(), leftText);
     assert.equal(await rightEditor.inputValue(), rightText);
@@ -729,7 +733,7 @@ test('the owner can upload, preview, publish and withdraw a chapter from a real 
   const revisedBaseline = await leftEditor.inputValue() + '\n\nPrivate baseline edit from comparison.';
   await leftEditor.fill(revisedBaseline);
   await rightEditor.fill('Private alternate edit from the same comparison.');
-  await page.getByRole('button', { name: 'Save draft and alternative' }).click();
+   await savePair(page.getByRole('button', { name: 'Save draft and alternative' }));
   await page.reload();
   assert.equal(await leftEditor.inputValue(), revisedBaseline);
   assert.equal(await rightEditor.inputValue(), 'Private alternate edit from the same comparison.');
@@ -1026,6 +1030,24 @@ test('the owner can upload, preview, publish and withdraw a chapter from a real 
   await member.getByRole('link', { name: 'View published chapter' }).click();
   await member.waitForURL('/novels/member-story/read/second');
   await member.getByRole('heading', { name: 'Member’s Opening' }).waitFor();
+  const postSettings = '/account/profile/posts/' + memberPost.split('/').at(-1);
+  await member.goto(postSettings);
+  await member.getByLabel('Related novel (optional)').selectOption('/novels/member-story');
+  const postRevision = await member.locator('input[name="revision"]').inputValue();
+  const savedPost = await member.request.post(postSettings, {
+    form: { revision: postRevision, body: 'The corrected member caption', alt: 'Corrected member test tile' },
+    headers: { origin }, maxRedirects: 0
+  });
+  assert.equal(savedPost.status(), 303);
+  await member.getByRole('button', { name: 'Save post' }).click();
+  const submittedNovel = member.getByRole('link', { name: 'Synthetic Member Novel', exact: true });
+  await submittedNovel.waitFor();
+  assert.equal(await submittedNovel.getAttribute('href'), '/novels/member-story');
+  assert.equal(await member.getByRole('button', { name: 'Save post' }).count(), 0);
+  assert.ok(await member.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  await member.setViewportSize({ width: 1200, height: 900 });
+  assert.ok(await member.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  await member.setViewportSize({ width: 320, height: 840 });
   const settingsPath = '/account/novels/member-story/settings';
   await member.goto(settingsPath);
   await member.getByLabel('Cover artwork (optional)').selectOption(memberPost.split('/').at(-1));

@@ -156,6 +156,22 @@ test('invited accounts can discuss published chapters and posts within their own
   assert.equal((await post(postEditor, {
     body: 'A separate authored post.', alt: '', revision: '', novelPath: 'https://other.test'
   }, { cookie })).status, 400);
+  const loadedPost = await (await fetch(url + postEditor, { headers: { cookie } })).text();
+  const postRevision = loadedPost.match(/name="revision" value="([^"]*)"/)[1];
+  const update = { body: 'A newer saved caption.', alt: '', revision: postRevision, novelPath: novelPage };
+  assert.equal((await post(postEditor, update, { cookie })).status, 303);
+  const staleLink = await post(postEditor, { ...update, body: 'An unsaved caption.' }, { cookie });
+  assert.equal(staleLink.status, 409);
+  const postConflict = await staleLink.text();
+  assert.match(postConflict, /You linked <a href="\/novels\/reader-story">Revised member novel<\/a>/);
+  assert.match(postConflict, /readonly>An unsaved caption\./);
+  assert.doesNotMatch(postConflict, /Save post/);
+  const staleUnlink = await post(postEditor, { ...update, novelPath: '' }, { cookie });
+  assert.equal(staleUnlink.status, 409);
+  assert.match(await staleUnlink.text(), /You selected no related novel\./);
+  const unchangedPost = await (await fetch(url + memberPost)).text();
+  assert.match(unchangedPost, /A newer saved caption\./);
+  assert.match(unchangedPost, /Related novel <a href="\/novels\/reader-story">Revised member novel/);
   const artwork = new FormData();
   artwork.set('body', '');
   artwork.set('alt', 'Member artwork');

@@ -403,6 +403,9 @@ export function editProfilePost(post, links, person, works = [], submitted) {
   const editor = person ? '/account/profile' : '/studio/profile';
   const path = editor + '/posts/' + post.id;
   const fields = submitted ?? post;
+  const relatedNote = submitted?.relatedWork
+    ? `<p>You linked <a href="${safe(submitted.relatedWork.path)}">${safe(submitted.relatedWork.title)}</a> as the related novel.</p>`
+    : submitted?.novelPath === '' ? '<p>You selected no related novel.</p>' : '';
   return layout(submitted ? 'Post changed' : 'Edit post', `<section class="studio profile">
 <a href="${editor}">← Profile studio</a><h1>${submitted ? 'Post changed' : 'Edit post'}</h1>
 ${submitted ? '<p>This post has a newer saved version. Copy your changes before opening it.</p>' : ''}
@@ -410,7 +413,7 @@ ${submitted ? '<p>This post has a newer saved version. Copy your changes before 
 <input type="hidden" name="revision" value="${safe(post.revision ?? '')}">
 <label>Caption<textarea name="body" rows="5" maxlength="2000"${submitted ? ' readonly' : ''}>${safe(fields.body)}</textarea></label>
 ${post.media ? `<label>Image description<input name="alt" maxlength="300" value="${safe(fields.alt)}" ${submitted ? 'readonly' : 'required'}></label>` : '<input type="hidden" name="alt" value="">'}
-${submitted ? '' : postWorkSelect(works, fields.novelPath)}
+${submitted ? relatedNote : postWorkSelect(works, fields.novelPath)}
 ${submitted ? `<a href="${path}">Open latest saved post</a>` : '<button class="button primary" type="submit">Save post</button>'}
 </form></section>`, links, true);
 }

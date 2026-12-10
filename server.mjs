@@ -258,11 +258,13 @@ export function createBooksite({ directory, origin, ownerToken, allowLoopbackPre
               form.get('body').length > 2000 || form.get('alt').length > 300)
             return failure(400, 'Check your post', 'Keep the caption and image description within the form limits.');
           const novelPath = form.get('novelPath') ?? undefined;
-          if (novelPath && !(await works()).some(work => work.path === novelPath)) return linkUnavailable();
+          const submittedWork = novelPath ? (await works()).find(work => work.path === novelPath) : null;
+          if (novelPath && !submittedWork) return linkUnavailable();
           const changes = { body: form.get('body').trim(), alt: form.get('alt').trim(), revision: form.get('revision'), novelPath };
           const result = await active.edit(id, changes);
           if (result === 'missing') return missing();
-          if (result === 'conflict') return send(409, editProfilePost(post, navigation, person, await works(), changes), noStore);
+          if (result === 'conflict') return send(409, editProfilePost(post, navigation, person, [],
+            { ...changes, relatedWork: submittedWork }), noStore);
           if (result === 'invalid') return failure(400, 'Check your post', 'Enter a caption for a text post or describe the image.');
           return send(303, '', { ...noStore, Location: prefix + '?status=edited' });
         }
