@@ -38,3 +38,42 @@ test('bounds alignment for long unmatched drafts without dropping changed text',
     coarse: true, changes: [{ left, right }]
   });
 });
+
+test('chapter comparison preserves a maximum common subsequence across all short repeated-paragraph drafts', () => {
+  const alphabet = ['The bell rang.', 'The door opened.'];
+  const drafts = [[]];
+  for (let length = 1; length <= 5; length++) {
+    for (let bits = 0; bits < 2 ** length; bits++) {
+      drafts.push(Array.from({ length }, (_, index) => alphabet[(bits >> index) & 1]));
+    }
+  }
+  // Enumerate subsequences of the source text. This small reference does
+  // not share the alignment table or the tie-breaking rule of the editor.
+  const subsequences = draft => new Set(Array.from({ length: 2 ** draft.length }, (_, mask) =>
+    JSON.stringify(draft.filter((_, index) => mask & (1 << index)))));
+  const cases = drafts.map(draft => ({ draft, subsequences: subsequences(draft) }));
+  for (const left of cases) {
+    for (const right of cases) {
+      const { changes, coarse } = compareChapterParagraphs(left.draft.join('\n\n'), right.draft.join('\n\n'));
+      // Repeated blocks can match more than one position. Check whether
+      // the edits and shared paragraphs can reconstruct both drafts in order.
+      const reconstructs = (i, j, edit) => {
+        if (i === left.draft.length && j === right.draft.length) return edit === changes.length;
+        const change = changes[edit];
+        if (change && change.left.every((text, offset) => text === left.draft[i + offset]) &&
+          change.right.every((text, offset) => text === right.draft[j + offset]) &&
+          reconstructs(i + change.left.length, j + change.right.length, edit + 1)) return true;
+        return i < left.draft.length && left.draft[i] === right.draft[j] && reconstructs(i + 1, j + 1, edit);
+      };
+      const removed = changes.reduce((count, change) => count + change.left.length, 0);
+      const expectedLength = Math.max(...[...left.subsequences]
+        .filter(sequence => right.subsequences.has(sequence))
+        .map(sequence => JSON.parse(sequence).length));
+      assert.equal(coarse, false);
+      assert.ok(reconstructs(0, 0, 0));
+      assert.equal(left.draft.length - removed, expectedLength);
+      assert.deepEqual(compareChapterParagraphs(left.draft.join('\n\n'), right.draft.join('\n\n')),
+        { changes, coarse });
+    }
+  }
+});
