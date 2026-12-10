@@ -130,9 +130,10 @@ container=
 start "$image" "$revision" --env "BOOKSITE_OWNER_TOKEN=$token" --env "BOOKSITE_ORIGIN=$origin"
 verify_private_preview() {
   local preview_url="$url/studio?chapter=smoke-chapter&view=preview"
+  local expected="${1:-Synthetic private revision.}"
   local preview
   preview=$(curl --fail --silent --show-error --max-time 5 --user "owner:$token" "$preview_url")
-  [[ "$preview" == *"Synthetic private revision."* ]]
+  [[ "$preview" == *"$expected"* ]]
   test "$(curl --silent --show-error --max-time 5 --output /dev/null --write-out '%{http_code}' "$preview_url")" = 401
 }
 verify_private_preview
@@ -141,6 +142,7 @@ verify_public_chapter() {
   chapter=$(curl --fail --silent --show-error --max-time 5 "$url/read/smoke-chapter")
   [[ "$chapter" == *"Synthetic publishing witness."* ]]
   [[ "$chapter" != *"Synthetic private revision."* ]]
+  [[ "$chapter" != *"Synthetic unpublished alternative."* ]]
 }
 
 verify_public_chapter
@@ -269,6 +271,33 @@ if [[ -n "$previous_image" ]]; then
   printf 'Booksite Compose rollback verified %s and returned to %s with the same synthetic chapter volume.\n' \
     "$previous_revision" "$revision"
 fi
+
+# Open the recovered alternative in the normal editor without changing storage.
+alternative_revision=$(docker exec --user 1000:1000 "$container" node -p \
+  'require("/data/smoke-chapter.json").alternatives[0].revision')
+copy_route="$url/studio?chapter=smoke-chapter&alternative=edit-draft"
+copy_fields=(--data-urlencode "id=$alternative_id" --data-urlencode "revision=$alternative_revision"
+  --data-urlencode "draftRevision=$draft_revision")
+test "$(curl --silent --show-error --max-time 5 --output /dev/null --write-out '%{http_code}' \
+  --header "Origin: $origin" "${copy_fields[@]}" "$copy_route")" = 401
+opened_copy=$(curl --fail --silent --show-error --max-time 5 --user "owner:$token" \
+  --header "Origin: $origin" "${copy_fields[@]}" "$copy_route")
+[[ "$opened_copy" == *'data-unsaved-draft-copy'* ]]
+[[ "$opened_copy" != *'name="intent" value="publish"'* ]]
+copied_body=$(sed -nE 's/.*<textarea name="body"[^>]*>(.*)<\/textarea>.*/\1/p' <<< "$opened_copy")
+test "$copied_body" = 'Synthetic unpublished alternative.'
+verify_private_preview
+test "$(curl --silent --show-error --max-time 5 --output /dev/null --write-out '%{http_code}' \
+  --user "owner:$token" --header "Origin: $origin" --data-urlencode "slug=smoke-chapter" \
+  --data-urlencode 'number=1' --data-urlencode 'title=Smoke chapter' --data-urlencode "body=$copied_body" \
+  --data-urlencode "revision=$draft_revision" --data-urlencode 'intent=draft' "$url/studio")" = 303
+test "$(curl --silent --show-error --max-time 5 --output /dev/null --write-out '%{http_code}' \
+  --user "owner:$token" --header "Origin: $origin" "${copy_fields[@]}" "$copy_route")" = 409
+"${compose[@]}" restart booksite >/dev/null
+verify_running_image "$revision" compose
+verify_private_preview "$copied_body"
+verify_public_chapter
+printf '%s\n' 'Booksite saved the restored alternative as a private draft and retained the published chapter.'
 
 "${compose[@]}" down >/dev/null
 compose=()
