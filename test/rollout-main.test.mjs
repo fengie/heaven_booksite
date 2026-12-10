@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import { link, lstat, mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises';
+import fs from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
@@ -184,6 +186,31 @@ test('a concurrent verified download retains its archive slot and is reverified'
   assert.equal(root.ino, winner.ino);
   assert.equal(root.nlink, 2n);
   assert.ok(calls.some(call => call[1] === 'attestation' && call[3] === staged));
+});
+
+test('a failed download sync cannot publish an archive or reach Compose', linux, async t => {
+  const { directory, calls, run } = await fixture(t);
+  await writeFile(imageArchive(directory, previous), 'original rollback');
+  const open = fs.promises.open;
+  t.mock.method(fs.promises, 'open', async (path, ...options) => {
+    const handle = await open(path, ...options);
+    if (typeof path !== 'string' || !path.startsWith(join(directory, '.download-')) ||
+        !path.endsWith('/booksite-image.tar.gz')) return handle;
+    return {
+      sync: async () => { throw new Error('Synthetic archive sync failure.'); },
+      close: () => handle.close()
+    };
+  });
+  syncBuiltinESMExports();
+  t.after(() => {
+    t.mock.restoreAll();
+    syncBuiltinESMExports();
+  });
+  await assert.rejects(rolloutMain(directory, previous, run, undefined,
+    { expectedMain: candidate, managedCache: true, env }), /archive sync failure/);
+  await assert.rejects(lstat(imageArchive(directory, candidate)), { code: 'ENOENT' });
+  assert.equal(calls.some(call => call[0] === 'bash'), false);
+  assert.equal(await readFile(imageArchive(directory, previous), 'utf8'), 'original rollback');
 });
 
 test('managed retirement keeps the verified pair, preparation files and legacy images', linux, async t => {

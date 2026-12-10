@@ -5,7 +5,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseArgs, promisify } from 'node:util';
 import { observeBackendRevision } from './check-deployed-revision.mjs';
 import { verifyImageArchive } from './import-verified-image.mjs';
-import { imageArchive, managedImageArchive, openManagedImageCache, pendingManagedImage } from './managed-image-cache.mjs';
+import { imageArchive, managedImageArchive, openManagedImageCache, pendingManagedImage, syncArchivePath } from './managed-image-cache.mjs';
 
 const exec = promisify(execFile);
 const repository = 'fengie/heaven_booksite';
@@ -111,6 +111,8 @@ export async function rolloutMain(archiveDirectory, previous, run = exec, fetchR
       await verifyDownload(file);
       if (managedCache) {
         if ((await readdir(stage)).length !== 1) throw new Error('Unexpected files in the Booksite download.');
+        await syncArchivePath(file);
+        await syncArchivePath(stage);
         const managed = managedImageArchive(cache, candidate);
         // Moving the nonempty directory enrolls one verified file atomically.
         // A competing nonempty slot is preserved and independently verified.
@@ -130,7 +132,16 @@ export async function rolloutMain(archiveDirectory, previous, run = exec, fetchR
       await rm(stage, { force: true, recursive: true });
     }
   }
-  if (pending) await publishArchive(pending, candidatePath);
+  if (pending) {
+    // The data and private recovery pathname must survive before we publish
+    // the compatibility link. A resumed writer may have stopped before sync.
+    await syncArchivePath(pending);
+    await syncArchivePath(dirname(pending));
+    await syncArchivePath(cache);
+    await publishArchive(pending, candidatePath);
+    await syncArchivePath(candidatePath);
+    await syncArchivePath(directory);
+  }
 
   if (await currentMain() !== candidate) throw new Error('Booksite main changed while preparing the archive.');
   if (alreadyCurrent) return run('bash', [rollout, '--verify-current', candidatePath, candidate]);

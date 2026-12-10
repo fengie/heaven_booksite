@@ -1,4 +1,4 @@
-import { lstat, mkdtemp, readFile, readdir, realpath, rename, rm, rmdir, unlink, writeFile } from 'node:fs/promises';
+import { lstat, mkdtemp, open, readFile, readdir, realpath, rename, rm, rmdir, unlink, writeFile } from 'node:fs/promises';
 import { basename, dirname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
@@ -9,6 +9,15 @@ const deploymentPattern = /^[a-z0-9][a-z0-9_-]*:[a-zA-Z0-9][a-zA-Z0-9_.-]*$/;
 
 export const imageArchive = (directory, revision) => join(directory, 'booksite-image-' + revision + '.tar.gz');
 export const managedImageArchive = (directory, revision) => join(directory, revision, 'booksite-image.tar.gz');
+
+export async function syncArchivePath(path) {
+  const handle = await open(path, 'r');
+  try {
+    await handle.sync();
+  } finally {
+    await handle.close();
+  }
+}
 
 async function isPrivateDirectory(directory) {
   const stat = await lstat(directory);
@@ -29,6 +38,7 @@ export async function openManagedImageCache(root, { scope, create = true } = {})
     const stage = await mkdtemp(join(root, '.managed-init-'));
     try {
       await writeFile(join(stage, '.deployment'), scope, { flag: 'wx', mode: 0o600, flush: true });
+      await syncArchivePath(stage);
       // Publish the directory and its complete binding together. A competing
       // nonempty directory remains the authority and is checked below.
       try {
@@ -48,6 +58,7 @@ export async function openManagedImageCache(root, { scope, create = true } = {})
   }
   validateScope(scope);
   await checkDeployment(directory, scope);
+  if (create) await syncArchivePath(root);
   return directory;
 }
 
@@ -125,7 +136,8 @@ export async function retireSupersededImages(directory, current, previous, scope
   // selected before import and verified while still serving.
   if (previousIdentity && await managedArchiveIdentity(directory, imageArchive(dirname(directory), previous), previous) === previousIdentity) {
     try {
-      await writeFile(join(directory, previous + '.served'), previousIdentity, { flag: 'wx', mode: 0o600 });
+      await writeFile(join(directory, previous + '.served'), previousIdentity, { flag: 'wx', mode: 0o600, flush: true });
+      await syncArchivePath(directory);
     } catch (error) {
       if (error.code !== 'EEXIST') throw error;
     }
