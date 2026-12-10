@@ -63,7 +63,7 @@ internal sealed class OriginPolicy
             && file == "booksite-chapter-review.json" && bytes <= 3 * 1024 * 1024
             || novel && uri.Query == "?view=import-source"
             && mediaType.Equals("text/plain", StringComparison.OrdinalIgnoreCase)
-            && file == "booksite-import-source.txt" && bytes <= 1024 * 1024
+            && file == "booksite-import-source.txt" && bytes <= 3 * 1024 * 1024
             || (uri.AbsolutePath == "/studio" || novel)
             && mediaType.Equals("text/plain", StringComparison.OrdinalIgnoreCase)
             && bytes <= 8 * 1024 * 1024

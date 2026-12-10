@@ -5,7 +5,7 @@ import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { chapterOpenings } from './chapter-design.mjs';
 import { commentId, createCommunity, memberHandle } from './community.mjs';
-import { planManuscript } from './manuscript-import.mjs';
+import { maxManuscriptLength, planManuscript } from './manuscript-import.mjs';
 import { createProfile, imageForPost, maxImageBytes, postId } from './profile.mjs';
 import { chapterReviewSnapshot, createLibrary, createNovelCatalog, editionDigest, validAlternativeId, validEditionDigest, validSlug, worldbuildingKinds } from './store.mjs';
 import { draftPreview, editNovelDetails, editProfilePost, home, index, inviteStudio, layout, installApp, novelShelf, novelStudio, ordered, profilePage,
@@ -13,6 +13,8 @@ import { draftPreview, editNovelDetails, editProfilePost, home, index, inviteStu
   studioConflict, studioWorldbuilding, title } from './view.mjs';
 
 const maxBodyBytes = 2 * 1024 * 1024;
+// URL-encoded UTF-8 can use nine wire bytes per UTF-16 code unit.
+const maxManuscriptFormBytes = 9 * maxManuscriptLength + 64 * 1024;
 const maxDraftExportBytes = 8 * 1024 * 1024;
 const maxConcurrentPostUploads = 2;
 const assets = new Map([
@@ -495,7 +497,7 @@ export function createBooksite({ directory, origin, ownerToken, allowLoopbackPre
           if (url.searchParams.get('view') === 'import-manuscript') {
             if (reading) return send(200, studioManuscriptImport(navigation, prefix), noStore);
             if (!writing) return allowRead();
-            const form = await readFields(request);
+            const form = await readFields(request, maxManuscriptFormBytes);
             const field = key => form?.getAll(key).length === 1 ? form.get(key) : null;
             const slug = field('slug');
             const details = novelDetails(form);

@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { createBooksite } from '../server.mjs';
-import { combineManuscriptFiles, planManuscript } from '../manuscript-import.mjs';
+import { combineManuscriptFiles, maxManuscriptChapters, maxManuscriptLength, planManuscript } from '../manuscript-import.mjs';
 
 test('author studio HTTP is available only as an explicitly selected loopback preview', () => {
   const ownerToken = 'synthetic-owner-token-for-test-only-1234';
@@ -277,9 +277,12 @@ test('compiled manuscript plans preserve text and refuse uncertain destinations'
     '# Chapter 2\nScene\n# Chapter 1\nOut of order', '# Chapter 1 No separator\nScene',
     '# Chapter II\nScene\n# Chapter 2\nDuplicate', '# Chapter 1\nScene\n# Chapter IIX\nMalformed',
     '# Chapter 1\nScene\n# Chapter II Missing separator\nUncertain title',
-    '# Chapter 1\n', '# Chapter 10001\nBeyond limit', '# Chapter 1\n' + 'x'.repeat(180000),
-    '# Chapter 1\nInvalid\u0000', Array.from({ length: 49 }, (_, i) => '# Chapter ' + (i + 1) + '\nScene').join('\n')
+    '# Chapter 1\n', '# Chapter 10001\nBeyond limit', '# Chapter 1\n' + 'x'.repeat(180001),
+    '# Chapter 1\nInvalid\u0000', Array.from({ length: maxManuscriptChapters + 1 }, (_, i) =>
+      '# Chapter ' + (i + 1) + '\nScene').join('\n')
   ]) assert.ok(planManuscript(text).problem);
+  assert.match(planManuscript('x'.repeat(maxManuscriptLength + 1)).problem, /1,000,000/);
+  assert.equal(planManuscript('# Chapter 1\n' + 'x'.repeat(180000)).chapters[0].chapter.body.length, 180000);
 });
 
 test('separate manuscript files are assembled by headings without changing their chapter text', () => {
@@ -316,7 +319,9 @@ test('author reviews and atomically imports a manuscript into a new private nove
   const route = '/studio/novels?view=import-manuscript';
   const privateNovel = '/studio/novels/synthetic-import';
   const publicNovel = '/novels/synthetic-import';
-  const source = 'Prologue\n\nHidden opening.\n\n# Chapter 3: Rain\nPrivate <rain>.';
+  const extraChapters = Array.from({ length: 52 }, (_, index) =>
+    '# Chapter ' + (index + 4) + '\n\n' + '文'.repeat(8500)).join('\n\n');
+  const source = 'Prologue\n\nHidden opening.\n\n# Chapter 3: Rain\nPrivate <rain>.\n\n' + extraChapters;
   const fields = { slug: 'synthetic-import', title: 'Synthetic import', synopsis: '', source };
   const post = (action, changes = {}, headers = { authorization, origin }) => fetch(url + route, {
     method: 'POST', redirect: 'manual', headers, body: new URLSearchParams({ ...fields, action, ...changes })
@@ -330,7 +335,7 @@ test('author reviews and atomically imports a manuscript into a new private nove
   assert.equal(preview.headers.get('cache-control'), 'no-store');
   const html = await preview.text();
   assert.match(html, /Private &lt;rain&gt;/);
-  assert.match(html, /Lines 5–6/);
+  assert.ok(html.includes('Lines 5–7'));
   const proof = html.match(/name="proof" value="([a-f0-9]{64})"/)[1];
   assert.equal((await post('commit', { source: source + ' Changed.', proof })).status, 409);
   assert.equal((await fetch(url + privateNovel, { headers: { authorization } })).status, 404);
@@ -344,6 +349,7 @@ test('author reviews and atomically imports a manuscript into a new private nove
   const editor = await (await fetch(url + privateNovel, { headers: { authorization } })).text();
   assert.match(editor, /chapter=prologue/);
   assert.match(editor, /chapter=chapter-3/);
+  assert.match(editor, /chapter=chapter-55/);
   const saved = await (await fetch(url + privateNovel + '?chapter=chapter-3', { headers: { authorization } })).text();
   assert.match(saved, /Private &lt;rain&gt;/);
   const sourcePath = privateNovel + '?view=import-source';

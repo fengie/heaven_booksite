@@ -64,7 +64,7 @@ internal static class PolicyChecks
             "owner review attachment");
         Require(origin.AllowsStudioExport(book + "/account/novels/one" + reviewQuery, "application/json; charset=utf-8",
             reviewAttachment, 512), "member review attachment");
-        Require(origin.AllowsStudioExport(source, "text/plain; charset=utf-8", sourceAttachment, 512),
+        Require(origin.AllowsStudioExport(source, "text/plain; charset=utf-8", sourceAttachment, 3 * 1024 * 1024),
             "owner imported manuscript source");
         const string drafts = "/studio?view=draft-export";
         const string draftAttachment = "attachment; filename=\"booksite-saved-drafts.txt\"";
@@ -91,7 +91,7 @@ internal static class PolicyChecks
             book + "/studio/novels/one/settings" + reviewQuery
         }) Require(!origin.AllowsStudioExport(denied, "application/json", reviewAttachment, 512), "invalid review destination");
         Require(!origin.AllowsStudioExport(source, "text/plain", sourceAttachment, null), "unknown size");
-        Require(!origin.AllowsStudioExport(source, "text/plain", sourceAttachment, 1024 * 1024 + 1), "oversized source");
+        Require(!origin.AllowsStudioExport(source, "text/plain", sourceAttachment, 3 * 1024 * 1024 + 1), "oversized source");
         Require(!origin.AllowsStudioExport(source, "text/html", sourceAttachment, 512), "unexpected media type");
         Require(!origin.AllowsStudioExport(source, "text/plain", "inline; filename=\"booksite-import-source.txt\"", 512),
             "inline response");

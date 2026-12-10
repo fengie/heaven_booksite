@@ -1,5 +1,7 @@
-export const maxManuscriptLength = 180000;
-export const maxManuscriptChapters = 48;
+export const maxManuscriptLength = 1000000;
+export const maxManuscriptBytes = 3 * 1024 * 1024;
+export const maxManuscriptChapters = 128;
+const maxChapterLength = 180000;
 const chapterHeading = /^(?:#{1,6}[ \t]+)?(?:chapter[ \t]+([0-9]{1,5}|[IVXLCDM]+)|(prologue))(?:(?:[ \t]*[:.\u2013\u2014-][ \t]*(.+))|\.)?[ \t]*$/i;
 const apparentHeading = /^(?:#{1,6}[ \t]+)?chapter[ \t]+(?:[0-9]|[IVXLCDM]+\b)/i;
 const standardRoman = /^M{0,3}(?:CM|CD|D?C{0,3})(?:XC|XL|L?X{0,3})(?:IX|IV|V?I{0,3})$/;
@@ -18,9 +20,9 @@ function chapterNumber(label) {
 }
 
 export function planManuscript(input) {
-  if (typeof input !== 'string' || input.length > maxManuscriptLength)
-    return { problem: 'Use a manuscript of up to 180,000 characters.' };
-  const source = input.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n');
+  const source = typeof input === 'string' ? input.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n') : '';
+  if (source.length > maxManuscriptLength)
+    return { problem: 'Use a manuscript of up to 1,000,000 characters.' };
   if (/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/.test(source))
     return { problem: 'Use plain text without control characters.' };
   const lines = source.split('\n');
@@ -54,7 +56,8 @@ export function planManuscript(input) {
     if (number > 10000 || title.length > 160 || (headings.length && number <= headings.at(-1).number))
       return { problem: 'Check the number, order or title of the heading on line ' + (index + 1) + '.' };
     headings.push({ index, number, title });
-    if (headings.length > maxManuscriptChapters) return { problem: 'Use up to 48 chapters in one import.' };
+    if (headings.length > maxManuscriptChapters)
+      return { problem: 'Use up to ' + maxManuscriptChapters + ' chapters in one import.' };
   }
   if (!headings.length) return { problem: 'Add a Prologue or numbered Chapter heading before the first passage.' };
   if (lines.slice(0, headings[0].index).some(line => line.trim()))
@@ -64,6 +67,8 @@ export function planManuscript(input) {
     const end = headings[position + 1]?.index ?? lines.length;
     const body = lines.slice(index + 1, end).join('\n').trim();
     if (!body) return { problem: 'The heading on line ' + (index + 1) + ' has no chapter text.' };
+    if (body.length > maxChapterLength)
+      return { problem: 'The chapter starting on line ' + (index + 1) + ' exceeds 180,000 characters.' };
     chapters.push({ chapter: { slug: number ? 'chapter-' + number : 'prologue', number, title, body },
       range: { headingLine: index + 1, lastLine: end } });
   }
@@ -72,7 +77,7 @@ export function planManuscript(input) {
 
 export function combineManuscriptFiles(files) {
   if (!files.length || files.length > maxManuscriptChapters)
-    return { problem: 'Choose up to 48 text files.' };
+    return { problem: 'Choose up to ' + maxManuscriptChapters + ' text files.' };
   const plans = [];
   for (const [index, text] of files.entries()) {
     const plan = planManuscript(text);

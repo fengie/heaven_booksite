@@ -877,7 +877,7 @@ test('the owner can upload, preview, publish and withdraw a chapter from a real 
   const manuscriptFile = page.getByLabel('Load manuscript files', { exact: true });
   const manuscriptEditor = page.locator('textarea[name="source"]');
   await manuscriptFile.setInputFiles({
-    name: 'too-large.txt', mimeType: 'text/plain', buffer: Buffer.alloc(720001, 'a')
+    name: 'too-large.txt', mimeType: 'text/plain', buffer: Buffer.alloc(3 * 1024 * 1024 + 1, 'a')
   });
   await page.getByText('Choose a smaller text file.', { exact: true }).waitFor();
   assert.equal(await manuscriptEditor.inputValue(), '');

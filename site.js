@@ -218,7 +218,7 @@ if (fileInput) {
       status.textContent = message;
     };
     const initialText = editor.value;
-    if (files.reduce((bytes, file) => bytes + file.size, 0) > 720000) {
+    if (files.reduce((bytes, file) => bytes + file.size, 0) > Number(fileInput.dataset.maxFileBytes ?? 720000)) {
       rejectFile(files.length === 1 ? 'Choose a smaller text file.' : 'Choose fewer or smaller text files.');
       return;
     }
@@ -228,7 +228,7 @@ if (fileInput) {
         const { combineManuscriptFiles, maxManuscriptChapters } = await import('/manuscript-import.mjs');
         if (!current()) return;
         if (files.length > maxManuscriptChapters) {
-          rejectFile('Choose up to 48 text files.');
+          rejectFile('Choose up to ' + maxManuscriptChapters + ' text files.');
           return;
         }
         combine = combineManuscriptFiles;
