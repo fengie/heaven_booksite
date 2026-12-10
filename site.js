@@ -108,6 +108,48 @@ if (comparison) {
     }
   }
   const together = document.querySelector('[data-sync-comparison]');
+  const preview = document.querySelector('.comparison-difference-preview');
+  if (editors.length === 2 && typeof preview?.showModal === 'function') {
+    const button = document.querySelector('[data-preview-differences]');
+    const status = document.querySelector('[data-preview-differences-status]');
+    const result = preview.querySelector('[data-preview-differences-result]');
+    const element = (tag, text, className = '') => {
+      const node = document.createElement(tag);
+      node.className = className;
+      node.textContent = text;
+      return node;
+    };
+    button.hidden = false;
+    let loading = false;
+    button.addEventListener('click', async () => {
+      if (loading) return;
+      loading = true;
+      status.textContent = '';
+      try {
+        const { compareChapterParagraphs } = await import('/chapter-differences.mjs');
+        const { changes, coarse } = compareChapterParagraphs(editors[0].value, editors[1].value);
+        result.replaceChildren();
+        if (coarse) result.append(element('p', 'The unmatched middle is shown as one block.'));
+        if (!changes.length) result.append(element('p', 'The current paragraphs match.'));
+        for (const change of changes) {
+          const section = element('section', '', 'chapter-difference');
+          for (const side of ['left', 'right']) {
+            if (!change[side].length) continue;
+            const column = element('div', '', 'difference-' + side);
+            column.append(element('h3', 'Only on the ' + side), element('p', change[side].join('\n\n')));
+            section.append(column);
+          }
+          result.append(section);
+        }
+        preview.showModal();
+        result.scrollTop = 0;
+      } catch {
+        status.textContent = 'The paragraph comparison could not open. Try again.';
+      } finally {
+        loading = false;
+      }
+    });
+  }
   const chapter = location.pathname + '?chapter=' + comparison.dataset.comparisonChapter;
   const storageKey = 'booksite-comparison-position';
   const expectedScroll = new WeakMap();

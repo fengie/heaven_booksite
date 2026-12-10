@@ -252,6 +252,7 @@ h2{font-size:2rem;margin:.3em 0}
 .comparison-reader header{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:.6rem;padding:.8rem clamp(1rem,4vw,2rem);border-block-end:1px solid var(--line)}
 .comparison-reader h2{margin:0;min-inline-size:0;overflow-wrap:anywhere}
 .comparison-reader article{overflow:auto;padding:clamp(1rem,4vw,2rem);white-space:pre-wrap;overflow-wrap:anywhere;font:1.2rem/1.65 var(--serif)}
+.comparison-difference-preview article{white-space:normal}
 .chapter-differences{margin-block-start:1.5rem}
 .chapter-difference{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:1rem;margin-block:1rem}
 .chapter-difference>div{padding:.65rem .8rem;background:var(--paper);border-inline-start:3px solid var(--accent)}

@@ -637,7 +637,14 @@ ${safe(composition?.body ?? '')}</textarea></label>
   <p role="status" data-compose-status></p>
   <button class="button" type="submit">Save combined alternative</button>
   </form></details>` : ''}
-  ${second ? chapterDifferences(first, second) : ''}
+  ${second ? `<button class="button" type="button" data-preview-differences hidden>Compare current edits</button>
+  <p data-preview-differences-status role="status"></p>
+  <dialog class="comparison-reader comparison-difference-preview" aria-labelledby="comparison-difference-title">
+    <header><h2 id="comparison-difference-title">Current paragraph differences</h2>
+    <form method="dialog"><button class="button" autofocus>Back to comparison</button></form></header>
+    <article data-preview-differences-result tabindex="0" aria-label="Paragraph differences"></article>
+  </dialog>
+  ${chapterDifferences(first, second, { summary: 'Highlighted differences in saved versions' })}` : ''}
   ${reviewDownload}
   ${archived.length ? `<details><summary>Archived alternatives (${archived.length})</summary><ul>${archived.map(choice =>
     `<li>${safe(choice.name)}${management(choice, 'restore', 'Restore ' + choice.name)}${history(choice)}</li>`).join('')}</ul></details>` : ''}

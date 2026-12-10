@@ -24,6 +24,7 @@ const assets = new Map([
   ['/app-icon-192.png', [new URL('./app-icon-192.png', import.meta.url), 'image/png']],
   ['/app-icon-512.png', [new URL('./app-icon-512.png', import.meta.url), 'image/png']],
   ['/site.js', [new URL('./site.js', import.meta.url), 'text/javascript; charset=utf-8']],
+  ['/chapter-differences.mjs', [new URL('./chapter-differences.mjs', import.meta.url), 'text/javascript; charset=utf-8']],
   ['/manuscript-import.mjs', [new URL('./manuscript-import.mjs', import.meta.url), 'text/javascript; charset=utf-8']],
   ['/newsreader-16pt-regular.woff2', [new URL('./newsreader-16pt-regular.woff2', import.meta.url), 'font/woff2']]
 ]);
