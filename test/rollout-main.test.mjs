@@ -253,6 +253,60 @@ test('a failed download sync cannot publish an archive or reach Compose', linux,
   assert.equal(await readFile(imageArchive(directory, previous), 'utf8'), 'original rollback');
 });
 
+test('retry syncs an existing compatibility link before Compose after a root sync failure', linux, async t => {
+  const { directory, calls, run } = await fixture(t);
+  const retained = imageArchive(directory, candidate);
+  await writeFile(imageArchive(directory, previous), 'original rollback');
+  const open = fs.promises.open;
+  let fail = true;
+  let syncedAfterOpeningCandidate = false;
+  let openedCandidate = false;
+  t.mock.method(fs.promises, 'open', async (path, ...options) => {
+    const handle = await open(path, ...options);
+    if (path === retained) openedCandidate = true;
+    if (path !== directory || !fs.existsSync(retained)) return handle;
+    return {
+      sync: async () => {
+        if (fail) throw new Error('Synthetic root sync failure after link.');
+        await handle.sync();
+        syncedAfterOpeningCandidate ||= openedCandidate;
+      },
+      close: () => handle.close()
+    };
+  });
+  syncBuiltinESMExports();
+  t.after(() => {
+    t.mock.restoreAll();
+    syncBuiltinESMExports();
+  });
+  const options = { expectedMain: candidate, managedCache: true, env };
+  await assert.rejects(rolloutMain(directory, previous, run, undefined, options), /root sync failure/);
+  assert.equal(await readFile(retained, 'utf8'), 'synthetic image');
+  assert.equal(calls.some(call => call[0] === 'bash'), false);
+  fail = false;
+  openedCandidate = false;
+  await rolloutMain(directory, previous, async (command, args, settings) => {
+    if (command === 'bash') assert.ok(syncedAfterOpeningCandidate);
+    return run(command, args, settings);
+  }, undefined, options);
+  assert.equal(calls.filter(call => call[1] === 'run' && call[2] === 'download').length, 1);
+});
+
+test('the installed revision can restore its missing compatibility pathname without another download', linux, async t => {
+  const { directory, calls, run } = await fixture(t, { builds: [] });
+  const cache = await openManagedImageCache(directory, { scope });
+  const managed = managedImageArchive(cache, candidate);
+  const retained = imageArchive(directory, candidate);
+  await mkdir(dirname(managed), { mode: 0o700 });
+  await writeFile(managed, 'synthetic image');
+  const options = { expectedMain: candidate, managedCache: true, env };
+  await rolloutMain(directory, candidate, run, undefined, options);
+  assert.deepEqual(calls.at(-1).slice(2), ['--verify-current', retained, candidate]);
+  assert.equal((await lstat(retained, { bigint: true })).ino, (await lstat(managed, { bigint: true })).ino);
+  assert.ok(calls.some(call => call[1] === 'attestation' && call[3] === managed));
+  assert.equal(calls.some(call => call[1] === 'run'), false);
+});
+
 test('managed retirement keeps the verified pair, preparation files and legacy images', linux, async t => {
   const { directory } = await fixture(t);
   const cache = await openManagedImageCache(directory, { scope });

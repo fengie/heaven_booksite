@@ -69,15 +69,28 @@ export async function rolloutMain(archiveDirectory, previous, run = exec, fetchR
   const cache = await openManagedImageCache(directory, { scope, create: managedCache });
   const candidatePath = imageArchive(directory, candidate);
   const previousPath = imageArchive(directory, previous);
-  if (!initial && !await archiveExists(previousPath))
-    throw new Error('The previous verified archive is missing. No replacement was attempted.');
-  const verifyDownload = async file => {
+  const verifyDownload = async (file, revision = candidate) => {
     try {
-      await verifyImageArchive(file, candidate, (command, args) => run(command, args, { timeout: 180000 }));
+      await verifyImageArchive(file, revision, (command, args) => run(command, args, { timeout: 180000 }));
     } catch {
       throw new Error('Downloaded Booksite archive attestation verification failed.');
     }
   };
+  const publishManagedArchive = async (pending, destination) => {
+    // The data and private recovery pathname must survive before the root link.
+    await syncArchivePath(pending);
+    await syncArchivePath(dirname(pending));
+    await syncArchivePath(cache);
+    await publishArchive(pending, destination);
+  };
+  if (!initial && !await archiveExists(previousPath)) {
+    const retained = cache && (await pendingManagedImage(cache, previous, true) ??
+      await pendingManagedImage(cache, previous));
+    if (!retained)
+      throw new Error('The previous verified archive is missing. No replacement was attempted.');
+    await verifyDownload(retained, previous);
+    await publishManagedArchive(retained, previousPath);
+  }
   const candidateExists = await archiveExists(candidatePath);
   let pending = null;
   let recovering = false;
@@ -151,14 +164,11 @@ export async function rolloutMain(archiveDirectory, previous, run = exec, fetchR
       await rm(stage, { force: true, recursive: true });
     }
   }
-  if (pending) {
-    // The data and private recovery pathname must survive before we publish
-    // the compatibility link. A resumed writer may have stopped before sync.
-    await syncArchivePath(pending);
-    await syncArchivePath(dirname(pending));
-    await syncArchivePath(cache);
-    await publishArchive(pending, candidatePath);
+  if (pending) await publishManagedArchive(pending, candidatePath);
+  if (cache) {
+    // Another attempt may have created a visible link and stopped before sync.
     await syncArchivePath(candidatePath);
+    if (!initial && !alreadyCurrent) await syncArchivePath(previousPath);
     await syncArchivePath(directory);
   }
 
