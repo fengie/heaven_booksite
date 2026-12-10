@@ -40,6 +40,7 @@ const validCorrespondence = item => typeof item?.name === 'string' && item.name.
     side.every(row => Array.isArray(row) && row.length === 2 && validSlug(row[0]) && validEditionDigest(row[1])) &&
     new Set(side.map(row => row[0])).size === side.length);
 const worldbuildingFile = '.worldbuilding.json';
+const chapterHistoryFolder = '.chapter-revisions';
 export const worldbuildingKinds = Object.freeze({ rule: 'Lore or rule', timeline: 'Timeline', plot: 'Plot point' });
 const validWorldbuildingNote = note => typeof note?.kind === 'string' && Object.hasOwn(worldbuildingKinds, note.kind) &&
   typeof note.title === 'string' && note.title.length > 0 && note.title.length <= 120 &&
@@ -186,18 +187,35 @@ export function createNovelCatalog(directory) {
     if (await read(novel.slug)) return 'exists';
     const id = randomUUID();
     const base = join(editionBases, id);
+    const history = join(base, chapterHistoryFolder);
     await mkdir(editionBases, { recursive: true, mode: 0o700 });
     await mkdir(base, { mode: 0o700 });
     const written = [];
+    let historyCreated = false;
     let publicationStarted = false;
     let visible = false;
     try {
       await source.snapshotEdition(async record => {
-        const draft = record.draft;
+        const { draft, alternatives, alternativeBases, preferredAlternative } = record;
+        for (const alternative of alternatives ?? []) {
+          for (const { revision } of alternative.history ?? []) {
+            const checkpoint = await source.readAlternativeCheckpoint(draft.slug, alternative, revision);
+            if (!checkpoint) throw new Error('Missing private chapter revision during edition fork.');
+            if (!historyCreated) {
+              await mkdir(history, { mode: 0o700 });
+              historyCreated = true;
+            }
+            const file = join(history, revision + '.json');
+            written.push(file);
+            await writeFile(file, JSON.stringify({ slug: draft.slug, id: alternative.id, ...checkpoint }) + '\n',
+              { flag: 'wx', mode: 0o600, flush: true });
+          }
+        }
         const file = join(base, draft.slug + '.json');
         written.push(file);
         await writeFile(file, JSON.stringify({
           revision: randomUUID(), draft, published: null,
+          alternatives, alternativeBases, preferredAlternative,
           sourceRevision: record.revision ?? null,
           sourceDigest: createHash('sha256').update(JSON.stringify(draft)).digest('hex')
         }) + '\n', { flag: 'wx', mode: 0o600, flush: true });
@@ -208,6 +226,7 @@ export function createNovelCatalog(directory) {
         await writeFile(file, JSON.stringify(notes) + '\n', { flag: 'wx', mode: 0o600, flush: true });
       });
       if (!written.length) return 'empty';
+      if (historyCreated) await syncDirectory(history);
       await syncDirectory(base);
       await syncDirectory(editionBases);
       publicationStarted = true;
@@ -221,6 +240,7 @@ export function createNovelCatalog(directory) {
         const current = publicationStarted ? await read(novel.slug).catch(() => undefined) : null;
         if (current !== undefined && current?.edition?.id !== id) {
           for (const file of written) await rm(file, { force: true });
+          if (historyCreated) await rmdir(history);
           await rmdir(base);
         }
       }
@@ -288,7 +308,7 @@ const recordMetadata = record => ({
 export function createLibrary(directory, baseDirectory) {
   let pending = Promise.resolve();
   let indexPromise;
-  const historyDirectory = join(directory, '.chapter-revisions');
+  const historyDirectory = join(directory, chapterHistoryFolder);
   const checkpointFile = revision => join(historyDirectory, revision + '.json');
 
   async function ready() {
@@ -474,7 +494,11 @@ export function createLibrary(directory, baseDirectory) {
 
   async function readAlternativeCheckpoint(slug, alternative, revision) {
     if (!validAlternativeId(revision) || !alternative?.history?.some(entry => entry.revision === revision)) return null;
-    const item = JSON.parse(await readFile(checkpointFile(revision), 'utf8'));
+    const content = await readFile(checkpointFile(revision), 'utf8').catch(error => {
+      if (!baseDirectory || error.code !== 'ENOENT') throw error;
+      return readFile(join(baseDirectory, chapterHistoryFolder, revision + '.json'), 'utf8');
+    });
+    const item = JSON.parse(content);
     if (item?.slug !== slug || item.id !== alternative.id || item.revision !== revision || !validAlternativeText(item))
       throw new Error('Invalid private chapter revision.');
     return { name: item.name, body: item.body, revision };

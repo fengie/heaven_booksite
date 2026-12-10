@@ -30,7 +30,7 @@ Use **Manage novels → Compare editions** to compare saved drafts from two nove
 
 Name and save a reviewed chapter selection to reopen it from **Saved correspondences**. If one of the chapters changes, Booksite shows the current text and marks the correspondence as changed. Review the new comparison before saving a new correspondence.
 
-When creating a novel, use **Start from** to fork the saved drafts of another novel you author. Each inherited chapter starts private. Edits are stored separately, and **Preview edition base** still opens the text saved at the fork. The fork carries chapter text and layout. Posts, discussions, publication snapshots, and alternative histories stay with the original novel.
+When creating a novel, use **Start from** to fork the saved drafts of another novel you author. Each inherited chapter starts private. The fork keeps the chapter layout, alternatives, preferred version, archived versions and their saved revisions. Later edits in either edition are independent. **Preview edition base** still opens the draft saved at the fork. Posts, discussions and publication snapshots stay with the original novel.
 
 Open **Worldbuilding** from the chapter studio to keep private lore, timeline notes and plot points. A fork inherits the saved notes and retains their original text when the author edits them. Select **Compare worldbuilding** in the edition comparison to see which inherited notes diverged or exist in only one edition.
 

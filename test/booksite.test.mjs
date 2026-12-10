@@ -499,10 +499,50 @@ test('owner novels preserve existing chapters and give each novel a private draf
   assert.equal(sourceNote.status, 303);
   const sourceNoteAddress = sourceNote.headers.get('location');
   const id = new URL(sourceNoteAddress, url).searchParams.get('note');
+  const versions = '?chapter=first&view=alternatives';
+  const sourceCompare = editor + versions;
+  const readPrivate = async path => (await fetch(url + path, { headers: { authorization } })).text();
+  const chapterRevision = (await readPrivate(sourceCompare)).match(/name="revision" value="([^"]+)"/)[1];
+  async function makeAlternative(name) {
+    const response = await post(sourceCompare + '&alternative=fork', { name, revision: chapterRevision, from: 'saved' });
+    assert.equal(response.status, 303);
+    return new URL(response.headers.get('location'), url).searchParams.get('right');
+  }
+  const preferred = await makeAlternative('Inherited preferred opening');
+  const archived = await makeAlternative('Inherited archived opening');
+  const alternativeRevision = (html, alternative) => html.match(new RegExp(
+    'name="id" value="' + alternative + '"><input type="hidden" name="revision" value="([^"]+)"'))[1];
+  const preferredPath = versions + '&left=draft&right=' + preferred;
+  const checkpoint = alternativeRevision(await readPrivate(editor + preferredPath), preferred);
+  const operation = (path, action, fields) => post(path + '&alternative=' + action, fields);
+  assert.equal((await operation(editor + preferredPath, 'save', {
+    id: preferred, revision: checkpoint, name: 'Inherited preferred opening', body: 'Preferred before the edition fork.'
+  })).status, 303);
+  const selectedRevision = alternativeRevision(await readPrivate(editor + preferredPath), preferred);
+  assert.equal((await operation(editor + preferredPath, 'prefer', {
+    id: preferred, revision: selectedRevision, preferred: 'draft'
+  })).status, 303);
+  const archivedPath = versions + '&left=draft&right=' + archived;
+  assert.equal((await operation(editor + archivedPath, 'archive', {
+    id: archived, revision: alternativeRevision(await readPrivate(editor + archivedPath), archived), preferred
+  })).status, 303);
   const forkRequest = { slug: 'second-edition', title: 'Second edition', synopsis: '', forkFrom: 'second-novel' };
   const forks = await Promise.all([post('/studio/novels', forkRequest), post('/studio/novels', forkRequest)]);
   assert.deepEqual(forks.map(response => response.status).sort(), [303, 409]);
   const forkEditor = '/studio/novels/second-edition';
+  const inherited = await readPrivate(forkEditor + preferredPath);
+  assert.match(inherited, /Preferred before the edition fork/);
+  assert.match(inherited, /Preferred version/);
+  assert.match(inherited, /Archived alternatives \(1\)[\s\S]*Inherited archived opening/);
+  const history = '?chapter=first&view=alternative-history&id=' + preferred + '&checkpoint=' + checkpoint;
+  assert.equal((await fetch(url + forkEditor + history)).status, 401);
+  assert.match(await readPrivate(forkEditor + history), /Second novel prose/);
+  assert.equal((await operation(editor + preferredPath, 'save', {
+    id: preferred, revision: selectedRevision, name: 'Changed source alternative', body: 'Source-only alternative edit.'
+  })).status, 303);
+  assert.equal((await operation(forkEditor + preferredPath, 'restore-checkpoint', {
+    id: preferred, revision: selectedRevision, checkpoint
+  })).status, 303);
   const forkWorld = forkEditor + '?view=worldbuilding';
   const forkNote = await (await fetch(url + forkWorld + '&note=' + id, { headers: { authorization } })).text();
   const forkNoteRevision = forkNote.match(/name="revision" value="([a-f0-9-]+)"/)[1];
@@ -523,6 +563,18 @@ test('owner novels preserve existing chapters and give each novel a private draf
     body: 'Independent fork prose.', intent: 'draft' })).status, 303);
   await stop();
   url = await start();
+  const restoredAlternative = await readPrivate(forkEditor + preferredPath);
+  assert.match(restoredAlternative, /Right text<textarea[^>]*>Second novel prose/);
+  assert.doesNotMatch(restoredAlternative, /Source-only alternative edit/);
+  assert.match(await readPrivate(editor + preferredPath), /Source-only alternative edit/);
+  assert.match(await readPrivate(forkEditor + history), /Second novel prose/);
+  assert.equal((await post('/studio/novels', {
+    slug: 'third-edition', title: 'Third edition', synopsis: '', forkFrom: 'second-edition'
+  })).status, 303);
+  const anotherFork = '/studio/novels/third-edition';
+  assert.match(await readPrivate(anotherFork + history), /Second novel prose/);
+  assert.match(await readPrivate(anotherFork + history.replace(checkpoint, selectedRevision)), /Preferred before the edition fork/);
+  assert.equal((await fetch(url + '/novels/third-edition')).status, 404);
   const savedAfterRestart = await (await fetch(url + mappingPath, { headers: { authorization } })).text();
   assert.match(savedAfterRestart, /chapter revisions have changed/);
   assert.match(savedAfterRestart, /New source prose/);
