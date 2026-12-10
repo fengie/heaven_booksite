@@ -335,6 +335,36 @@ test "$(curl --silent --show-error --max-time 5 --output /dev/null --write-out '
 verify_public_chapter
 printf '%s\n' 'Booksite recovered both saved alternatives after restart and preserved the public chapter.'
 
+# Compare the current draft with an alternative on the restored volume.
+# The saved draft revision has not changed since the two-alternative edit.
+updated_alternative_revision=$(docker exec --user 1000:1000 "$container" node -p \
+  'require("/data/smoke-chapter.json").alternatives[0].revision')
+pair="/studio?chapter=smoke-chapter&view=alternatives&left=draft&right=$alternative_id"
+pair_fields=(--data-urlencode 'left-id=draft' --data-urlencode "left-revision=$draft_revision"
+  --data-urlencode 'left-name=Current saved draft' --data-urlencode 'left-body=Synthetic revised current draft.'
+  --data-urlencode "right-id=$alternative_id" --data-urlencode 'right-name=Smoke alternative'
+  --data-urlencode 'right-body=Synthetic revised paired alternative.')
+stale_pair=$(post_pair "$alternative_revision")
+[[ "$stale_pair" == *$'\n409' ]]
+[[ "$stale_pair" == *'Unsaved left text'*'Synthetic revised current draft.'*'Unsaved right text'*'Synthetic revised paired alternative.'* ]]
+verify_private_preview "$copied_body"
+unchanged_pair=$(curl --fail --silent --show-error --max-time 5 --user "owner:$token" "$url$pair")
+[[ "$unchanged_pair" == *'Synthetic paired opening.'* && "$unchanged_pair" != *'Synthetic revised paired alternative.'* ]]
+saved_pair=$(post_pair "$updated_alternative_revision")
+[[ "$saved_pair" == *$'\n303' ]]
+
+previous_container=$container
+"${compose[@]}" up -d --no-deps --force-recreate booksite
+container=$("${compose[@]}" ps -q booksite)
+[[ -n "$container" && "$container" != "$previous_container" ]]
+verify_running_image "$revision" compose
+verify_private_preview 'Synthetic revised current draft.'
+saved_pair=$(curl --fail --silent --show-error --max-time 5 --user "owner:$token" "$url$pair")
+[[ "$saved_pair" == *'Left text'*'Synthetic revised current draft.'*'Right text'*'Synthetic revised paired alternative.'* ]]
+verify_public_chapter
+verify_chapter_permissions
+printf '%s\n' 'Booksite kept the paired draft and alternative through container replacement and retained the public chapter.'
+
 "${compose[@]}" down >/dev/null
 compose=()
 container=
