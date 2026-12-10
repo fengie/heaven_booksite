@@ -523,7 +523,7 @@ export function createBooksite({ directory, origin, ownerToken, allowLoopbackPre
       const novelEditor = async (prefix, person) => {
         const owner = person?.handle ?? 'owner';
         if (route === prefix) {
-          if (!person && ['bulk-sources', 'drive-connect', 'drive-callback', 'drive-disconnect'].includes(url.searchParams.get('view')))
+          if (!person && ['bulk-sources', 'drive-connect', 'drive-callback', 'drive-disconnect', 'drive-setup', 'drive-clear-setup'].includes(url.searchParams.get('view')))
             return await bulkImport.handle({ request, url, reading, writing, send, allowRead, readBytes, readFields, novelDetails, navigation, novels });
           if (url.searchParams.get('view') === 'import-manuscript') {
             if (reading) return send(200, studioManuscriptImport(navigation, prefix), noStore);

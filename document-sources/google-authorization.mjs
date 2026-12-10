@@ -36,6 +36,35 @@ function scalar(params, name) {
   return values.length === 1 && typeof values[0] === 'string' ? values[0] : null;
 }
 
+// A downloaded Google Web application client can be loaded for one private
+// migration without granting host configuration or saving the client secret.
+export function googleCallbackUri(origin) {
+  const url = typeof origin === 'string' && URL.parse(origin);
+  if (!url || url.protocol !== 'https:' || url.href !== url.origin + '/')
+    return null;
+  return url.origin + '/studio/novels?view=drive-callback';
+}
+
+export function parseGoogleWebClient(text, origin) {
+  const redirectUri = googleCallbackUri(origin);
+  if (!redirectUri || typeof text !== 'string' || Buffer.byteLength(text) > 32768)
+    fail('DRIVE_CONFIG_INVALID');
+  let value;
+  try { value = JSON.parse(text); } catch { fail('DRIVE_CONFIG_INVALID'); }
+  const web = value?.web;
+  if (!web || typeof web !== 'object' || Array.isArray(web) ||
+      typeof web.client_id !== 'string' || web.client_id.length > 512 ||
+      !/^[A-Za-z0-9_-]+\.apps\.googleusercontent\.com$/.test(web.client_id) ||
+      typeof web.client_secret !== 'string' ||
+      !/^[A-Za-z0-9_.~-]{1,1024}$/.test(web.client_secret))
+    fail('DRIVE_CONFIG_INVALID');
+  if (!Array.isArray(web.redirect_uris) || !web.redirect_uris.includes(redirectUri))
+    fail('DRIVE_REDIRECT_MISMATCH');
+  // Deliberately do not consume endpoints, access tokens, or arbitrary
+  // properties from uploaded JSON. Provider endpoints stay fixed in code.
+  return { clientId: web.client_id, clientSecret: web.client_secret };
+}
+
 // Short-lived server-side OAuth transaction and token cache. This is not
 // Booksite sign-in: all callers, including callbacks, must already pass the
 // existing owner authentication boundary. Start and disconnect must be POST
@@ -49,7 +78,7 @@ export function createDriveAuthorization({ clientId, clientSecret, origin,
       !redirect || redirect.protocol !== 'https:' ||
       redirect.href !== redirect.origin + '/' ||
       typeof fetchImpl !== 'function')) fail('DRIVE_CONFIG_INVALID');
-  const redirectUri = enabled ? redirect.origin + '/studio/novels?view=drive-callback' : null;
+  const redirectUri = enabled ? googleCallbackUri(redirect.origin) : null;
   const pending = new Map();
   const sessions = new Map();
 

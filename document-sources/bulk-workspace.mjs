@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from 'node:crypto';
-import { createDriveAuthorization } from './google-authorization.mjs';
+import { createDriveAuthorization, googleCallbackUri, parseGoogleWebClient } from './google-authorization.mjs';
 import { createGoogleDriveSource } from './google-drive.mjs';
 import { createNativeBinaryExtractors, unpackFolderExport } from './binary-extractors.mjs';
 import { extractDocumentSource } from './extract-text.mjs';
@@ -14,6 +14,8 @@ const MAX_FILES = 128;
 const MAX_SECTIONS = 256;
 const MAX_TEXT = 2_000_000;
 const TTL = 15 * 60 * 1000;
+const TEMP_CONFIG_TTL = 2 * 60 * 60 * 1000;
+const PERSONAL_SETUP_URL = 'https://console.cloud.google.com/auth/overview/personal';
 const idPattern = /^[a-f0-9]{48}$/;
 const folderType = 'application/vnd.google-apps.folder';
 const safe = value => String(value ?? '').replace(/[&<>"']/g, c =>
@@ -174,7 +176,18 @@ function browseHref(folder, page) {
   if (page) params.set('page', page);
   return '/studio/novels?' + safe(params.toString());
 }
-function renderStart(navigation, auth, connected, { listing, folder = 'root', problem, connectUrl } = {}) {
+function renderStart(navigation, auth, connected, { listing, folder = 'root', problem, connectUrl,
+  callbackUri, temporary = false, setupAllowed = false } = {}) {
+  const setup = setupAllowed && callbackUri ? '<details><summary>Set up one-time Google authorization</summary>' +
+    '<p>Create a personal-use Web application client using your author Google account. Google Personal mode is restricted to the account that creates it.</p>' +
+    '<p><a href="' + PERSONAL_SETUP_URL + '" rel="noopener noreferrer">Open Google Personal mode setup</a>. Enable Google Drive API and Google Docs API.</p>' +
+    '<label>Authorized redirect URI<input readonly value="' + safe(callbackUri) + '"></label>' +
+    '<form method="post" enctype="multipart/form-data" action="/studio/novels?view=drive-setup">' +
+    '<p>Upload the downloaded Web client JSON directly here. The client and access tokens remain in server memory only, for at most two hours or until restart or explicit removal. Never paste credentials into chat or GitHub.</p>' +
+    '<label>OAuth client JSON<input type="file" name="oauth" required accept=".json,application/json"></label>' +
+    '<button class="button">Load client and connect</button></form></details>' : '';
+  const clearSetup = temporary ? '<form method="post" action="/studio/novels?view=drive-clear-setup">' +
+    '<p>Temporary migration client loaded in memory.</p><button class="button">Remove temporary Google client</button></form>' : '';
   const browse = listing ? '<h3>Select files or folders</h3><p><a href="' + browseHref('root') + '">My Drive root</a></p>' +
     '<form method="post" action="' + ROUTE + '&amp;action=stage-drive"><ul>' +
     listing.entries.map(file => '<li><label><input type="checkbox" name="selected" value="' + safe(file.id) + '">' +
@@ -191,13 +204,13 @@ function renderStart(navigation, auth, connected, { listing, folder = 'root', pr
     '<p>For an entire Drive folder, download it as a ZIP and upload that archive directly, without connecting an account. Folder paths and the original ZIP are retained.</p><button type="submit" class="button primary">Review uploaded files</button></form>' +
     '<h2>Google Drive</h2>' +
     (connectUrl ? '<p><a class="button primary" rel="noreferrer noopener" href="' + safe(connectUrl) + '">Continue to Google in this browser</a></p><p>Start and finish the connection in your ordinary system browser; imported editions appear in the desktop app too.</p>' :
-      !auth.enabled ? '<p>Google Drive connection is not configured on this server. Local uploads still work.</p>' :
+      !auth.enabled ? '<p>Google Drive connection is not configured on this server. Local uploads still work.</p>' + setup :
       connected ? '<p>Connected for this short-lived browser session. Drive is read-only.</p><p><a href="' + browseHref('root') + '">Browse Google Drive</a></p>' +
         '<form method="post" action="' + ROUTE + '&amp;action=stage-drive"><label>Paste one or more Google Docs / Drive file or folder links<textarea name="roots" rows="4" required></textarea></label>' +
         '<button class="button">Review Drive sources</button></form>' + browse +
         '<form method="post" action="/studio/novels?view=drive-disconnect"><button class="button">Disconnect</button></form>' :
       '<form method="post" action="/studio/novels?view=drive-connect"><p>Google will ask for read-only Drive access. No refresh token is retained. Use a regular browser for sign-in.</p><button class="button">Connect Google Drive</button></form>') +
-    '</section>', navigation, true);
+    clearSetup + '</section>', navigation, true);
 }
 
 export function renderImportedSources(novel, manifest, navigation) {
@@ -217,7 +230,18 @@ export function renderImportedSources(novel, manifest, navigation) {
 // not original source files. No task, background sync or provider write occurs.
 export function createBulkWorkspace({ origin, clientId, clientSecret, fetchImpl = globalThis.fetch,
   binaryExtractors = createNativeBinaryExtractors(), now = Date.now } = {}) {
-  const auth = createDriveAuthorization({ origin, clientId, clientSecret, fetchImpl, now });
+  const configuredAuth = createDriveAuthorization({ origin, clientId, clientSecret, fetchImpl, now });
+  const hostConfigured = Boolean(clientId || clientSecret);
+  const callbackUri = googleCallbackUri(origin);
+  let temporaryAuth = null;
+  function activeAuth() {
+    if (temporaryAuth && temporaryAuth.expires <= now()) temporaryAuth = null;
+    return temporaryAuth?.auth ?? configuredAuth;
+  }
+  function startOptions(options) {
+    return { callbackUri, setupAllowed: !hostConfigured && !temporaryAuth && Boolean(callbackUri),
+      temporary: Boolean(temporaryAuth), ...options };
+  }
   const batches = new Map();
   let staging = false;
   function sweep() {
@@ -320,20 +344,51 @@ export function createBulkWorkspace({ origin, clientId, clientSecret, fetchImpl 
 
   async function handle({ request, url, reading, writing, send, allowRead, readBytes, readFields, novelDetails, navigation, novels }) {
     sweep();
+    let auth = activeAuth();
     const connected = () => auth.accessToken(request.headers.cookie);
-    const startPage = (status, options = {}) => send(status, renderStart(navigation, auth, Boolean(connected()), options), noStore);
+    const startPage = (status, options = {}) => send(status, renderStart(navigation, auth, Boolean(connected()), startOptions(options)), noStore);
     const view = url.searchParams.get('view');
     const action = url.searchParams.get('action');
     try {
+      if (view === 'drive-setup') {
+        if (!writing) return allowRead();
+        if (hostConfigured || temporaryAuth || !callbackUri)
+          return startPage(409, { problem: 'A Google client is already configured, or this origin cannot safely configure one.' });
+        const contentType = request.headers['content-type'];
+        if (typeof contentType !== 'string' || contentType.split(';')[0] !== 'multipart/form-data')
+          fail('DRIVE_CONFIG_INVALID');
+        const body = await readBytes(request, 65536);
+        const form = body ? await new Response(body, { headers: { 'Content-Type': contentType } }).formData().catch(() => null) : null;
+        const files = form?.getAll('oauth') ?? [];
+        if (files.length !== 1 || !(files[0] instanceof File) || files[0].size > 32768 ||
+            [...form.keys()].some(name => name !== 'oauth')) fail('DRIVE_CONFIG_INVALID');
+        const credentials = parseGoogleWebClient(await files[0].text(), origin);
+        // Recheck after asynchronous upload; never replace another setup.
+        activeAuth();
+        if (temporaryAuth) return startPage(409, { problem: 'A temporary Google client is already loaded.' });
+        auth = createDriveAuthorization({ ...credentials, origin, fetchImpl, now });
+        const started = auth.start(request.headers.cookie);
+        temporaryAuth = { auth, expires: now() + TEMP_CONFIG_TTL };
+        return send(200, renderStart(navigation, auth, false, startOptions({ connectUrl: started.location })),
+          { ...noStore, 'Set-Cookie': started.cookie });
+      }
+      if (view === 'drive-clear-setup') {
+        if (!writing) return allowRead();
+        if (!temporaryAuth) return startPage(409, { problem: 'No temporary Google client is loaded.' });
+        const cookie = auth.disconnect(request.headers.cookie);
+        temporaryAuth = null;
+        return send(303, '', { ...noStore, 'Set-Cookie': cookie, Location: ROUTE });
+      }
       if (view === 'drive-connect') {
         if (!writing) return allowRead();
         const started = auth.start(request.headers.cookie);
-        return send(200, renderStart(navigation, auth, false, { connectUrl: started.location }),
+        return send(200, renderStart(navigation, auth, false, startOptions({ connectUrl: started.location })),
           { ...noStore, 'Set-Cookie': started.cookie });
       }
       if (view === 'drive-callback') {
         if (request.method !== 'GET') return allowRead();
         const completed = await auth.complete(url.searchParams, request.headers.cookie);
+        if (activeAuth() !== auth) fail('DRIVE_CONFIG_EXPIRED');
         return send(303, '', { ...noStore, 'Referrer-Policy': 'no-referrer', 'Set-Cookie': completed.cookie, Location: ROUTE });
       }
       if (view === 'drive-disconnect') {
