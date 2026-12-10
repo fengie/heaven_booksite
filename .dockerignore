@@ -20,3 +20,6 @@
 !newsreader-16pt-regular.woff2
 !Newsreader-OFL.txt
 !Dockerfile
+!document-sources/
+!document-sources/*.mjs
+!document-sources/parse-document.py

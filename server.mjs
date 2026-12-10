@@ -691,7 +691,7 @@ export function createBooksite({ directory, origin, ownerToken, allowLoopbackPre
           const manifest = await novels.importedSources(novel);
           if (!manifest) return failure(404, 'No source archive', 'Open an edition created using document import.');
           if (url.searchParams.get('view') === 'bulk-import-sources')
-            return send(200, renderImportedSources(novel, manifest, scopedNavigation), noStore);
+            return send(200, renderImportedSources(novel, manifest, { ...navigation, novel }), noStore);
           const original = await novels.importedOriginal(novel, url.searchParams.get('source'));
           if (!original) return failure(404, 'Source unavailable', 'Choose a retained original from the imported sources page.');
           return send(200, original.bytes, { ...noStore, 'Content-Type': 'application/octet-stream',

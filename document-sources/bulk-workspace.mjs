@@ -57,7 +57,6 @@ function propose(section, name) {
 
 function makePlan(batch, form, defaults = false) {
   const chapters = [];
-  const selected = new Set();
   const mappings = [];
   const values = {};
   const used = new Set();
@@ -78,6 +77,9 @@ function makePlan(batch, form, defaults = false) {
     const title = defaults ? p.title : scalar(form, 'title-' + p.id) ?? '';
     values[p.id] = { use, number, title };
     mappings.push({ ...p, conflict: p.plan?.chapters.some(({ chapter }) => numberCounts.get(chapter.number) > 1) ?? false });
+  }
+  for (const p of proposals) {
+    const { use, number, title } = values[p.id];
     if (!use) continue;
     if (p.file.duplicateOf || !p.section.text.trim()) return { values, mappings, problem: 'Duplicate or empty sources must remain references.' };
     let items;
@@ -100,7 +102,6 @@ function makePlan(batch, form, defaults = false) {
       used.add(chapter.number);
       chapters.push({ chapter, source: { file: p.file.id, section: p.section.id } });
     }
-    selected.add(p.id);
   }
   chapters.sort((a, b) => a.chapter.number - b.chapter.number);
   if (chapters.length > maxManuscriptChapters) return { values, mappings, problem: 'Too many chapters for one import.' };
@@ -118,7 +119,7 @@ function makePlan(batch, form, defaults = false) {
   const source = parts.join('\n\n');
   if (source.length > maxManuscriptLength || Buffer.byteLength(source) > maxManuscriptBytes)
     return { values, mappings, problem: 'Selected chapters exceed the manuscript limit; import fewer chapters in one edition.' };
-  return { values, mappings, selected, plan: { source, chapters: records } };
+  return { values, mappings, plan: { source, chapters: records } };
 }
 
 function sourceLabel(file) {
