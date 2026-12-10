@@ -38,7 +38,13 @@ test('real browser multi-file import creates private chapters and reference docu
     { name: 'chapter-one.txt', mimeType: 'text/plain', buffer: Buffer.from('# Chapter 1\n\nPrivate first text.') },
     { name: 'ideas.txt', mimeType: 'text/plain', buffer: Buffer.from('Unclassified reference.') },
   ]);
-  await page.getByRole('button', { name: 'Review uploaded files' }).click();
+  const [staged] = await Promise.all([
+    page.waitForResponse(response => response.request().method() === 'POST' &&
+      new URL(response.url()).searchParams.get('action') === 'stage-local'),
+    page.getByRole('button', { name: 'Review uploaded files' }).click(),
+  ]);
+  assert.equal(staged.status(), 200, 'same-origin multipart browser upload must be accepted');
+  assert.equal((await staged.request().allHeaders()).origin, origin);
   await page.getByRole('heading', { name: 'Review imported documents' }).waitFor();
   await page.getByLabel('New novel or edition slug').fill('browser-import');
   await page.getByLabel('Title', { exact: true }).fill('Private browser import');
