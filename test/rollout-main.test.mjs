@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises';
+import { link, lstat, mkdtemp, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -35,8 +35,7 @@ async function fixture(t, { builds = [build], observedBuilds = [], moveMain = fa
         stdout = JSON.stringify(args.includes('--status') ? builds : observedBuilds);
       } else if (args[0] === 'attestation') {
         assert.equal(args[1], 'verify');
-        assert.ok(args[2].startsWith(join(directory, '.download-')) ||
-          args[2].startsWith(join(directory, 'managed-images', '.download-')));
+        assert.ok(args[2].startsWith(join(directory, '.download-')));
         assert.equal(await readFile(args[2], 'utf8'), 'synthetic image');
         assert.deepEqual(args.slice(3), ['--repo', 'fengie/heaven_booksite',
           '--signer-workflow', 'fengie/heaven_booksite/.github/workflows/booksite.yml',
@@ -87,18 +86,26 @@ test('a rejected download leaves only the rollback image and can be retried', li
   assert.equal(await readFile(rollbackPath, 'utf8'), 'rollback image');
 });
 
-test('the normal managed rollout downloads into its own cache and uses the historical rollback', linux, async t => {
+test('managed rollout keeps one archive readable by older updaters', linux, async t => {
   const { directory, calls, run } = await fixture(t);
   const historical = imageArchive(directory, previous);
   const cache = join(directory, 'managed-images');
   await writeFile(historical, 'historical rollback');
   await rolloutMain(directory, previous, run, undefined, { expectedMain: candidate, managedCache: true });
+  const candidatePath = imageArchive(directory, candidate);
+  const cachePath = imageArchive(cache, candidate);
   assert.deepEqual(calls.at(-1).slice(2), ['--verify-https', '--managed-cache', cache,
-    imageArchive(cache, candidate), candidate, historical, previous]);
+    candidatePath, candidate, historical, previous]);
   assert.deepEqual(await readdir(cache), [archive(candidate)]);
+  assert.equal(await readFile(candidatePath, 'utf8'), 'synthetic image');
+  const retained = await lstat(candidatePath, { bigint: true });
+  const enrollment = await lstat(cachePath, { bigint: true });
+  assert.equal(retained.dev, enrollment.dev);
+  assert.equal(retained.ino, enrollment.ino);
+  assert.equal(retained.nlink, 2n);
   assert.equal(await readFile(historical, 'utf8'), 'historical rollback');
   await rolloutMain(directory, candidate, run);
-  assert.deepEqual(calls.at(-1).slice(2), ['--verify-current', imageArchive(cache, candidate), candidate]);
+  assert.deepEqual(calls.at(-1).slice(2), ['--verify-current', candidatePath, candidate]);
 });
 
 test('managed retirement keeps the verified pair, preparation files and legacy images', linux, async t => {
@@ -107,14 +114,17 @@ test('managed retirement keeps the verified pair, preparation files and legacy i
   const oldest = 'c'.repeat(40);
   const pending = 'd'.repeat(40);
   for (const revision of [oldest, previous, candidate, pending]) {
-    await writeFile(imageArchive(cache, revision), revision);
+    const retained = imageArchive(directory, revision);
+    await writeFile(retained, revision);
+    await link(retained, imageArchive(cache, revision));
   }
-  await writeFile(imageArchive(directory, oldest), 'separate historical archive');
+  const legacy = 'f'.repeat(40);
+  await writeFile(imageArchive(directory, legacy), 'separate historical archive');
   const suspect = 'e'.repeat(40);
   await symlink(imageArchive(directory, oldest), imageArchive(cache, suspect));
   await writeFile(join(cache, suspect + '.served'), '');
   const scope = 'fixture:chapters';
-  const identity = revision => managedArchiveIdentity(cache, imageArchive(cache, revision), revision);
+  const identity = revision => managedArchiveIdentity(cache, imageArchive(directory, revision), revision);
   await retireSupersededImages(cache, previous, oldest, scope, await identity(oldest));
   assert.equal(await readFile(imageArchive(cache, oldest), 'utf8'), oldest);
   await assert.rejects(retireSupersededImages(cache, candidate, previous, 'foreign:volume', await identity(previous)),
@@ -126,29 +136,41 @@ test('managed retirement keeps the verified pair, preparation files and legacy i
     archive(candidate), archive(previous), archive(pending), archive(suspect),
     previous + '.served', suspect + '.served', '.deployment'
   ]));
-  assert.equal(await readFile(imageArchive(directory, oldest), 'utf8'), 'separate historical archive');
+  await assert.rejects(readFile(imageArchive(directory, oldest)), { code: 'ENOENT' });
+  assert.equal(await readFile(imageArchive(directory, legacy), 'utf8'), 'separate historical archive');
   await assert.rejects(retireSupersededImages(directory, candidate, previous, scope, ''), /private Booksite managed image cache/);
 });
 
-test('retirement preserves a cache file when only its same-revision historical copy was verified', linux, async t => {
+test('retirement preserves unrelated copies, replacements, and archives with extra links', linux, async t => {
   const { directory } = await fixture(t);
   const cache = await openManagedImageCache(directory);
   const older = 'c'.repeat(40);
-  const unrelated = imageArchive(cache, older);
-  await writeFile(unrelated, 'unverified cache copy');
-  await writeFile(imageArchive(directory, older), 'verified historical copy');
+  const enrollment = imageArchive(cache, older);
+  const retained = imageArchive(directory, older);
+  await writeFile(enrollment, 'unverified cache copy');
+  await writeFile(retained, 'verified historical copy');
   const scope = 'fixture:chapters';
-  const historicalIdentity = await managedArchiveIdentity(cache, imageArchive(directory, older), older);
+  const historicalIdentity = await managedArchiveIdentity(cache, retained, older);
   assert.equal(historicalIdentity, '');
   await retireSupersededImages(cache, previous, older, scope, historicalIdentity);
   await retireSupersededImages(cache, candidate, previous, scope, '');
-  assert.equal(await readFile(unrelated, 'utf8'), 'unverified cache copy');
-  const verifiedIdentity = await managedArchiveIdentity(cache, unrelated, older);
+  assert.equal(await readFile(enrollment, 'utf8'), 'unverified cache copy');
+  await rm(enrollment);
+  await link(retained, enrollment);
+  const verifiedIdentity = await managedArchiveIdentity(cache, retained, older);
+  assert.ok(verifiedIdentity);
   await retireSupersededImages(cache, previous, older, scope, verifiedIdentity);
-  await rm(unrelated);
-  await writeFile(unrelated, 'replacement copy');
+  const third = join(directory, 'external-alias');
+  await link(retained, third);
+  assert.equal(await managedArchiveIdentity(cache, retained, older), '');
   await retireSupersededImages(cache, candidate, previous, scope, '');
-  assert.equal(await readFile(unrelated, 'utf8'), 'replacement copy');
+  assert.equal(await readFile(retained, 'utf8'), 'verified historical copy');
+  await rm(third);
+  await rm(retained);
+  await writeFile(retained, 'replacement copy');
+  await retireSupersededImages(cache, candidate, previous, scope, '');
+  assert.equal(await readFile(retained, 'utf8'), 'replacement copy');
+  assert.equal(await readFile(enrollment, 'utf8'), 'verified historical copy');
 });
 
 test('an unrelated build or a changed main does not reach Compose', linux, async t => {

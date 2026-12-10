@@ -1,5 +1,5 @@
 import { lstat, mkdir, readFile, readdir, realpath, unlink, writeFile } from 'node:fs/promises';
-import { basename, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 const name = 'managed-images';
@@ -16,22 +16,17 @@ async function checkCache(directory) {
   }
 }
 
-export async function openManagedImageCache(root, { create = true } = {}) {
+export async function openManagedImageCache(root) {
   const directory = join(root, name);
-  if (create) await mkdir(directory, { recursive: true, mode: 0o700 });
-  try {
-    await checkCache(directory);
-  } catch (error) {
-    if (!create && error.code === 'ENOENT') return null;
-    throw error;
-  }
+  await mkdir(directory, { recursive: true, mode: 0o700 });
+  await checkCache(directory);
   return directory;
 }
 
-async function ownedFile(file) {
+async function ownedFile(file, links = 1n) {
   try {
     const stat = await lstat(file, { bigint: true });
-    return stat.isFile() && stat.uid === BigInt(process.getuid()) && stat.nlink === 1n ? stat : null;
+    return stat.isFile() && stat.uid === BigInt(process.getuid()) && stat.nlink === links ? stat : null;
   } catch (error) {
     if (error.code === 'ENOENT') return null;
     throw error;
@@ -47,9 +42,11 @@ export async function managedArchiveIdentity(directory, archive, revision) {
   if (!revisionPattern.test(revision ?? '')) throw new Error('A verified Booksite revision is required.');
   directory = resolve(directory);
   await checkCache(directory);
-  if (resolve(archive) !== imageArchive(directory, revision)) return '';
-  const stat = await ownedFile(archive);
-  return stat ? ['v1', stat.dev, stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs].join(':') : '';
+  if (resolve(archive) !== imageArchive(dirname(directory), revision)) return '';
+  const stat = await ownedFile(archive, 2n);
+  const enrollment = await ownedFile(imageArchive(directory, revision), 2n);
+  return stat && enrollment && stat.dev === enrollment.dev && stat.ino === enrollment.ino
+    ? ['v2', stat.dev, stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs].join(':') : '';
 }
 
 async function bindDeployment(directory, scope) {
@@ -76,7 +73,7 @@ export async function retireSupersededImages(directory, current, previous, scope
 
   // Both the supplied rollback path and its identity must match the file
   // selected before import and verified while still serving.
-  if (previousIdentity && await managedArchiveIdentity(directory, imageArchive(directory, previous), previous) === previousIdentity) {
+  if (previousIdentity && await managedArchiveIdentity(directory, imageArchive(dirname(directory), previous), previous) === previousIdentity) {
     try {
       await writeFile(join(directory, previous + '.served'), previousIdentity, { flag: 'wx', mode: 0o600 });
     } catch (error) {
@@ -90,9 +87,10 @@ export async function retireSupersededImages(directory, current, previous, scope
     const marker = join(directory, entry);
     const verifiedIdentity = await ownedMetadata(marker);
     if (!verifiedIdentity) continue;
-    const archive = imageArchive(directory, match[1]);
+    const archive = imageArchive(dirname(directory), match[1]);
     if (await managedArchiveIdentity(directory, archive, match[1]) !== verifiedIdentity) continue;
     await unlink(archive);
+    await unlink(imageArchive(directory, match[1]));
     await unlink(marker);
   }
 }

@@ -56,19 +56,9 @@ export async function rolloutMain(archiveDirectory, previous, run = exec, fetchR
   const archiveRoot = await lstat(directory);
   if (!archiveRoot.isDirectory() || archiveRoot.uid !== process.getuid() || (archiveRoot.mode & 0o077))
     throw new Error('Use a private archive directory owned by the deployment account.');
-  let cache = managedCache ? await openManagedImageCache(directory) : undefined;
-  const downloadDirectory = cache ?? directory;
-  const archivePath = async revision => {
-    const historical = imageArchive(directory, revision);
-    if (!managedCache && await archiveExists(historical)) return historical;
-    if (cache === undefined) cache = await openManagedImageCache(directory, { create: false });
-    const managed = cache && imageArchive(cache, revision);
-    if (managed && await archiveExists(managed)) return managed;
-    if (!managedCache || await archiveExists(historical)) return historical;
-    return managed;
-  };
-  const candidatePath = await archivePath(candidate);
-  const previousPath = await archivePath(previous);
+  const cache = managedCache ? await openManagedImageCache(directory) : null;
+  const candidatePath = imageArchive(directory, candidate);
+  const previousPath = imageArchive(directory, previous);
   if (!initial && !await archiveExists(previousPath))
     throw new Error('The previous verified archive is missing. No replacement was attempted.');
   if (!await archiveExists(candidatePath)) {
@@ -91,7 +81,7 @@ export async function rolloutMain(archiveDirectory, previous, run = exec, fetchR
       }
       throw new Error('The exact Booksite main revision has no successful release build yet.');
     }
-    const stage = await mkdtemp(join(downloadDirectory, '.download-'));
+    const stage = await mkdtemp(join(directory, '.download-'));
     try {
       await run('gh', ['run', 'download', String(build.databaseId), '--repo', repository,
         '--name', `booksite-image-${candidate}`, '--dir', stage], { timeout: 180000 });
@@ -102,10 +92,21 @@ export async function rolloutMain(archiveDirectory, previous, run = exec, fetchR
       } catch {
         throw new Error('Downloaded Booksite archive attestation verification failed.');
       }
+      let published = false;
       try {
         await link(file, candidatePath);
+        published = true;
       } catch (error) {
         if (error.code !== 'EEXIST' || !await archiveExists(candidatePath)) throw error;
+      }
+      // Enroll only our own download. The old updater reads the root pathname,
+      // and the enrollment hard link shares the same archive bytes.
+      if (cache && published) {
+        try {
+          await link(file, imageArchive(cache, candidate));
+        } catch (error) {
+          if (error.code !== 'EEXIST') throw error;
+        }
       }
     } finally {
       await rm(stage, { force: true, recursive: true });
@@ -115,7 +116,7 @@ export async function rolloutMain(archiveDirectory, previous, run = exec, fetchR
   if (await currentMain() !== candidate) throw new Error('Booksite main changed while preparing the archive.');
   if (alreadyCurrent) return run('bash', [rollout, '--verify-current', candidatePath, candidate]);
   const args = initial ? ['--initial', candidatePath, candidate] : [candidatePath, candidate, previousPath, previous];
-  return run('bash', [rollout, '--verify-https', ...(managedCache ? ['--managed-cache', downloadDirectory] : []), ...args]);
+  return run('bash', [rollout, '--verify-https', ...(cache ? ['--managed-cache', cache] : []), ...args]);
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

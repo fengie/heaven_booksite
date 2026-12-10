@@ -165,6 +165,8 @@ The owner’s local Booksite runs in Ubuntu under WSL2 on Heaven1 (Windows host 
 
 The Toolbox repository updater can call `scripts/Apply-BooksiteH1.ps1` and `scripts/Test-BooksiteH1.ps1` with its checked-out main revision. These entry points use the existing Ubuntu distribution, private release store, volume and local HTTPS proxy. Keep the loopback proxy available when connecting a public domain. The adapter preserves the origin already configured by the signed cutover and checks it alongside the local endpoints without the studio credential. After a signed rollout, it records the verified revision, origin, image and running container in the private host directory. It reuses that receipt only when those identities and endpoint checks match. Registration is managed by Toolbox.
 
+Use a private release directory for each deployment. The H1 updater enrolls new downloads for retention by creating a hard link in `managed-images`. The archive stays at its original pathname for older updaters and occupies space only once. After a verified replacement, cleanup can retire superseded enrolled archives while keeping the running release, its rollback archive, pre-existing archives, and downloads that have yet to serve. Chapter backups follow the separate backup procedure above.
+
 Once both HTTPS routes reach the running site, switch its configured origin using the already installed signed archive and full revision. Keep the same Compose project, studio credential, backend port and volume.
 
 ```sh
