@@ -61,6 +61,14 @@ test('invited accounts can discuss published chapters and posts within their own
   assert.equal((await fetch(url + novelPage)).status, 404);
   assert.equal((await fetch(url + novelEditor + '?chapter=sample', { headers: { cookie: secondCookie } })).status, 404);
   assert.equal((await fetch(url + '/studio/novels/reader-story', { headers: { authorization } })).status, 404);
+  const foreignEdition = '/account/novels?view=editions&left=reader-story&right=.original&leftChapter=sample';
+  for (const session of [cookie, secondCookie]) {
+    const denied = await fetch(url + foreignEdition, { headers: { cookie: session } });
+    assert.equal(denied.status, 400);
+    assert.doesNotMatch(await denied.text(), /An invited novel|Synthetic chapter/);
+  }
+  assert.equal((await fetch(url + foreignEdition.replace('/account/', '/studio/'),
+    { headers: { authorization } })).status, 400);
   assert.equal((await post(novelEditor, { ...chapter, intent: 'publish' }, { cookie: secondCookie })).status, 404);
   const editor = await (await fetch(url + novelEditor + '?chapter=sample', { headers: { cookie } })).text();
   const revision = editor.match(/name="revision" value="([^"]+)"/)[1];

@@ -244,6 +244,8 @@ h2{font-size:2rem;margin:.3em 0}
 .studio textarea{resize:vertical;font-family:var(--serif)}
 .chapter-alternatives{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:1.5rem;margin-block-start:1.25rem}
 .chapter-alternatives>section{border-block-start:1px solid var(--line);padding-block-start:.8rem}
+.chapter-alternatives fieldset{min-inline-size:0;overflow-wrap:anywhere}
+.chapter-alternatives code{overflow-wrap:anywhere}
 .chapter-differences{margin-block-start:1.5rem}
 .chapter-difference{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:1rem;margin-block:1rem}
 .chapter-difference>div{padding:.65rem .8rem;background:var(--paper);border-inline-start:3px solid var(--accent)}

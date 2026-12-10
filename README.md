@@ -12,6 +12,8 @@ Turn on **Scroll versions together** to keep the editors at the same relative po
 
 Open **Saved revisions** on an alternative to read its earlier text. **Restore as new revision** returns the saved name and text while adding the replaced version to history. Include the complete chapter volume in backups so the private revision files and chapter records stay together.
 
+Use **Manage novels → Compare editions** to compare saved drafts from two novels you author. Select the corresponding chapters yourself, including split chapters or an unmatched passage. The comparison reads the saved revisions and does not change either edition or its published chapters.
+
 ## Local preview
 
 Continue Reading saves your position in the current published chapter in this browser. When the author revises the chapter, it can follow a saved paragraph that still appears exactly once. If the paragraph is gone or repeated, Continue Reading resets to the chapter’s beginning.

@@ -182,6 +182,24 @@ test('owner novels preserve existing chapters and give each novel a private draf
   assert.match(page, /rel="next" href="\/novels\/second-novel\/read\/next"/);
   assert.doesNotMatch(page, /SDH prose|Private text here/);
   assert.match(await (await fetch(url + '/sitemap.xml')).text(), /https:\/\/novels\.example\.test\/novels\/second-novel\/read\/first/);
+  const compare = '/studio/novels?view=editions&left=.original&right=second-novel';
+  assert.equal((await fetch(url + compare)).status, 401);
+  const outline = await fetch(url + compare, { headers: { authorization } });
+  assert.equal(outline.status, 200);
+  assert.equal(outline.headers.get('cache-control'), 'no-store');
+  assert.doesNotMatch(await outline.text(), /SDH prose|Second novel prose/);
+  const comparison = await (await fetch(url + compare + '&leftChapter=first&rightChapter=next&rightChapter=first',
+    { headers: { authorization } })).text();
+  assert.match(comparison, /SDH prose/);
+  assert.match(comparison, /Second novel prose[\s\S]*Private text here/);
+  assert.match(comparison, /Highlighted differences/);
+  const unmatched = await (await fetch(url + compare + '&rightChapter=next', { headers: { authorization } })).text();
+  assert.match(unmatched, /No chapter selected on this side/);
+  assert.doesNotMatch(unmatched, /Second novel prose|SDH prose/);
+  assert.equal((await fetch(url + compare + '&rightChapter=not-in-that-edition',
+    { headers: { authorization } })).status, 404);
+  assert.equal((await fetch(url + compare + '&rightChapter=first&rightChapter=first',
+    { headers: { authorization } })).status, 400);
 });
 
 test('drafts are private, explicit publication persists, and stale edits cannot replace it', async t => {

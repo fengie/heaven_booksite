@@ -8,7 +8,7 @@ import { commentId, createCommunity, memberHandle } from './community.mjs';
 import { createProfile, imageForPost, maxImageBytes, postId } from './profile.mjs';
 import { createLibrary, createNovelCatalog, validAlternativeId, validSlug } from './store.mjs';
 import { draftPreview, editNovelDetails, editProfilePost, home, index, inviteStudio, layout, installApp, novelShelf, novelStudio, ordered, profilePage,
-  profilePost, profileStudio, reader, signInPage, sitemap, studio, studioAlternatives, studioAlternativeHistory,
+  profilePost, profileStudio, reader, signInPage, sitemap, studio, studioAlternatives, studioAlternativeHistory, studioEditions,
   studioConflict, title } from './view.mjs';
 
 const maxBodyBytes = 2 * 1024 * 1024;
@@ -389,6 +389,31 @@ export function createBooksite({ directory, origin, ownerToken, allowLoopbackPre
         if (route === prefix) {
           if (reading) {
             const owned = (await novels.list()).filter(novel => (novel.owner ?? 'owner') === owner);
+            if (url.searchParams.get('view') === 'editions') {
+              const editions = owned.map(novel => ({ key: novel.slug, title: novel.title, novel }));
+              if (!person) editions.unshift({ key: '.original', title, novel: null });
+              const keys = ['left', 'right'].map(side => url.searchParams.get(side));
+              const requested = keys.map(key => editions.find(edition => edition.key === key));
+              if (keys.some(key => key !== null) && (!requested.every(Boolean) || keys[0] === keys[1]))
+                return failure(400, 'Choose two editions', 'Select two different novels from your author studio.');
+              const selected = [];
+              if (requested.every(Boolean)) {
+                const wanted = ['leftChapter', 'rightChapter'].map(field => url.searchParams.getAll(field));
+                if (wanted.some(slugs => slugs.length > 4 || new Set(slugs).size !== slugs.length || !slugs.every(validSlug)))
+                  return failure(400, 'Check the chapter selection', 'Choose up to four distinct chapters on each side.');
+                for (const [i, edition] of requested.entries()) {
+                  const active = edition.novel ? novels.chapters(edition.key) : library;
+                  const outline = ordered((await active.list()).map(record => record.draft));
+                  const chosen = new Set(wanted[i]);
+                  const chapters = await Promise.all(outline.filter(chapter => chosen.has(chapter.slug))
+                    .map(chapter => active.read(chapter.slug)));
+                  if (chapters.length !== chosen.size || chapters.some(record => !record))
+                    return failure(404, 'Chapter not found', 'Choose chapters from the selected edition.');
+                  selected.push({ ...edition, outline, chapters });
+                }
+              }
+              return send(200, studioEditions(editions, selected, navigation, prefix), noStore);
+            }
             return send(200, novelStudio(owned, navigation, person), noStore);
           }
           if (!writing) return allowRead();

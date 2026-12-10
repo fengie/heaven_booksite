@@ -118,11 +118,47 @@ export function novelStudio(novels, links, person) {
   return layout('Manage novels', `<section class="studio">${person ? '<a href="/account">← Account</a>' : ''}<h1>Manage novels</h1><ul>
 ${person ? '' : `<li><a href="/studio">${title}</a></li>`}${novels.map(novel =>
     `<li><a href="${studioUrl(novel)}">${safe(novel.title)}</a></li>`).join('')}</ul>
+${novels.length >= (person ? 2 : 1) ? `<p><a href="${prefix}?view=editions">Compare editions</a></p>` : ''}
 <form method="post" action="${prefix}"><h2>Create a novel</h2>
 <label>Novel URL slug<input name="slug" required maxlength="96" pattern="[a-z0-9]+(-[a-z0-9]+)*"></label>
 <label>Novel title<input name="title" required maxlength="160"></label>
 <label>Synopsis<textarea name="synopsis" rows="5" maxlength="1500"></textarea></label>
 <button class="button primary" type="submit">Create novel</button></form></section>`, links, true);
+}
+
+export function studioEditions(editions, selected, links, prefix) {
+  const options = active => editions.map(edition =>
+    `<option value="${safe(edition.key)}"${edition.key === active?.key ? ' selected' : ''}>${safe(edition.title)}</option>`).join('');
+  const side = (edition, input, label) => {
+    const checked = new Set(edition.chapters.map(record => record.draft.slug));
+    return `<fieldset><legend>${label} · ${safe(edition.title)}</legend>
+    ${edition.outline.map(chapter => `<label class="illustration-option">
+      <input type="checkbox" name="${input}" value="${chapter.slug}"${checked.has(chapter.slug) ? ' checked' : ''}>
+      ${chapterName(chapter)} · ${safe(chapter.title)}</label>`).join('') || '<p>No saved chapters yet.</p>'}</fieldset>`;
+  };
+  const reading = edition => `<section><h2>${safe(edition.title)}</h2>
+    ${edition.chapters.map(({ draft, revision }) => `<section><h3>${chapterName(draft)} · ${safe(draft.title)}</h3>
+    <p><a href="${studioUrl(edition.novel)}?chapter=${draft.slug}">Open chapter editor</a></p>
+    ${revision ? `<p class="edition">Saved revision <code>${safe(revision)}</code></p>` : ''}
+    <label>Saved text<textarea rows="12" readonly>
+${safe(draft.body)}</textarea></label></section>`).join('') || '<p>No chapter selected on this side.</p>'}</section>`;
+  const hidden = (name, value) => `<input type="hidden" name="${name}" value="${safe(value)}">`;
+  const drafts = selected.map(edition => ({ body: edition.chapters.map(record => record.draft.body).join('\n\n') }));
+  const hasComparison = selected.some(edition => edition.chapters.length > 0);
+  return layout('Compare editions', `<section class="studio"><p><a href="${prefix}">← Manage novels</a></p>
+    <h1>Compare editions</h1>
+    <form method="get" action="${prefix}" class="actions">
+    ${hidden('view', 'editions')}
+    <label>Left edition<select name="left" required><option value="">Choose edition</option>${options(selected[0])}</select></label>
+    <label>Right edition<select name="right" required><option value="">Choose edition</option>${options(selected[1])}</select></label>
+    <button class="button" type="submit">Open editions</button></form>
+    ${selected.length ? `<form method="get" action="${prefix}">
+      ${hidden('view', 'editions')}${hidden('left', selected[0].key)}${hidden('right', selected[1].key)}
+      <p>Select up to four corresponding chapters per side. Leave one side empty to read unmatched material.</p>
+      <div class="chapter-alternatives">${side(selected[0], 'leftChapter', 'Left')}${side(selected[1], 'rightChapter', 'Right')}</div>
+      <p><button class="button primary" type="submit">Compare selected chapters</button></p></form>` : ''}
+    ${hasComparison ? `<div class="chapter-alternatives">${selected.map(reading).join('')}</div>
+      ${chapterDifferences(drafts[0], drafts[1])}` : ''}</section>`, links, true);
 }
 
 export function editNovelDetails(novel, links, { saved, submitted, photos = [] } = {}) {
