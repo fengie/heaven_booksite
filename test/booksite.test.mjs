@@ -75,7 +75,9 @@ test('chapter alternatives are private, editable independently and survive a res
   assert.equal(review.status, 200);
   assert.equal(review.headers.get('cache-control'), 'no-store');
   assert.equal(review.headers.get('content-disposition'), 'attachment; filename="booksite-chapter-review.json"');
-  const packet = await review.json();
+  const reviewBody = await review.text();
+  assert.equal(Number(review.headers.get('content-length')), Buffer.byteLength(reviewBody));
+  const packet = JSON.parse(reviewBody);
   assert.deepEqual(Object.keys(packet), ['schema', 'chapter', 'versions']);
   assert.equal(packet.schema, 'heaven-booksite/chapter-review/v1');
   assert.deepEqual(packet.chapter, { number: 0, title: 'Opening' });
@@ -228,6 +230,7 @@ test('author reviews and atomically imports a manuscript into a new private nove
   const download = await fetch(url + sourcePath, { headers: { authorization } });
   assert.equal(download.status, 200);
   assert.equal(download.headers.get('cache-control'), 'no-store');
+  assert.equal(Number(download.headers.get('content-length')), Buffer.byteLength(source));
   assert.equal(await download.text(), source);
   assert.equal((await fetch(url + publicNovel + '/read/chapter-3')).status, 404);
 });

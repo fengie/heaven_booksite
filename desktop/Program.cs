@@ -287,7 +287,14 @@ internal sealed class BrowserSession(Form owner, string title, OriginPolicy orig
         core.FrameNavigationStarting += (_, e) => { if (!origin.Allows(e.Uri) && e.Uri != "about:blank") e.Cancel = true; };
         core.ServerCertificateErrorDetected += (_, e) => e.Action = CoreWebView2ServerCertificateErrorAction.Cancel;
         core.PermissionRequested += (_, e) => e.State = CoreWebView2PermissionState.Deny;
-        core.DownloadStarting += (_, e) => { e.Cancel = true; e.Handled = true; };
+        core.DownloadStarting += (_, e) =>
+        {
+            var download = e.DownloadOperation;
+            if (!disposed && !popup && origin.AllowsStudioExport(download.Uri, download.MimeType,
+                    download.ContentDisposition, download.TotalBytesToReceive)) return;
+            e.Cancel = true;
+            e.Handled = true;
+        };
         core.BasicAuthenticationRequested += (_, e) => { if (!origin.Allows(e.Uri)) e.Cancel = true; };
         core.NewWindowRequested += async (_, e) =>
         {

@@ -344,9 +344,11 @@ export function createBooksite({ directory, origin, ownerToken, allowLoopbackPre
             const snapshot = chapterReviewSnapshot(selected, scopedNavigation.novel?.slug ?? '.original', sides[0][0], sides[1][0]);
             if (!snapshot || editionDigest(snapshot) !== proof)
               return failure(409, 'Comparison changed', 'Open the current comparison before downloading a review copy.');
-            return send(200, JSON.stringify(snapshot, null, 2) + '\n', {
+            const download = JSON.stringify(snapshot, null, 2) + '\n';
+            return send(200, download, {
               ...noStore, 'Content-Type': 'application/json; charset=utf-8',
-              'Content-Disposition': 'attachment; filename="booksite-chapter-review.json"'
+              'Content-Disposition': 'attachment; filename="booksite-chapter-review.json"',
+              'Content-Length': Buffer.byteLength(download)
             });
           }
 
@@ -571,7 +573,7 @@ export function createBooksite({ directory, origin, ownerToken, allowLoopbackPre
           const source = await novels.importedManuscript(novel);
           if (source === null) return failure(404, 'No imported manuscript', 'Open a novel created from a manuscript.');
           return send(200, source, { ...noStore, 'Content-Type': 'text/plain; charset=utf-8',
-            'Content-Disposition': 'attachment; filename="booksite-import-source.txt"' });
+            'Content-Disposition': 'attachment; filename="booksite-import-source.txt"', 'Content-Length': Buffer.byteLength(source) });
         }
 
         return await chapterEditor(novels.chapters(novel), { ...navigation, novel });

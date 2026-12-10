@@ -51,6 +51,35 @@ internal static class PolicyChecks
         Require(OriginPolicy.IsExternalHttps("https://other.example.test/read"), "external HTTPS");
         Require(!OriginPolicy.IsExternalHttps("https://user:pass@other.example.test/"), "credentialed link");
         Require(!OriginPolicy.IsExternalHttps("ms-settings:"), "custom scheme");
+        const string book = "https://books.example.test:14443";
+        const string reviewQuery = "?chapter=opening&view=alternatives&left=draft&right=aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa&alternative=review-download";
+        const string reviewAttachment = "attachment; filename=\"booksite-chapter-review.json\"";
+        const string sourceAttachment = "attachment; filename=\"booksite-import-source.txt\"";
+        const string source = book + "/studio/novels/one?view=import-source";
+        Require(origin.AllowsStudioExport(book + "/studio" + reviewQuery, "application/json", reviewAttachment, 512),
+            "owner review attachment");
+        Require(origin.AllowsStudioExport(book + "/account/novels/one" + reviewQuery, "application/json; charset=utf-8",
+            reviewAttachment, 512), "member review attachment");
+        Require(origin.AllowsStudioExport(source, "text/plain; charset=utf-8", sourceAttachment, 512),
+            "owner imported manuscript source");
+        foreach (var denied in new[] {
+            "https://other.example.test:14443/studio" + reviewQuery,
+            book + "/read/opening" + reviewQuery,
+            book + "/studio" + reviewQuery + "&left=draft",
+            book + "/studio" + reviewQuery + "#fragment",
+            book + "/studio" + reviewQuery.Replace("review-download", "save"),
+            book + "/studio/novels/one/settings" + reviewQuery
+        }) Require(!origin.AllowsStudioExport(denied, "application/json", reviewAttachment, 512), "invalid review destination");
+        Require(!origin.AllowsStudioExport(source, "text/plain", sourceAttachment, null), "unknown size");
+        Require(!origin.AllowsStudioExport(source, "text/plain", sourceAttachment, 1024 * 1024 + 1), "oversized source");
+        Require(!origin.AllowsStudioExport(source, "text/html", sourceAttachment, 512), "unexpected media type");
+        Require(!origin.AllowsStudioExport(source, "text/plain", "inline; filename=\"booksite-import-source.txt\"", 512),
+            "inline response");
+        Require(!origin.AllowsStudioExport(source, "text/plain", "attachment; filename=\"booksite-import-source.txt.exe\"", 512),
+            "unexpected filename");
+        Require(!origin.AllowsStudioExport(source, "text/plain", sourceAttachment + "; filename*=UTF-8''other.exe", 512),
+            "conflicting alternate filename");
+
         var sha = new string('a', 40);
         using var valid = new HttpClient(new Fixture("fengie/heaven_booksite", sha));
         Require(await BackendProbe.ReadAsync(valid, origin, "fengie/heaven_booksite", default) == sha, "revision");
