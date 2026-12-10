@@ -1,10 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { unpackFolderExport } from '../document-sources/binary-extractors.mjs';
+import { readFolderImportManifest, folderManifestName } from '../document-sources/folder-manifest.mjs';
 import { createBooksite } from '../server.mjs';
 
 const python = process.platform === 'win32' ? 'python' : 'python3';
@@ -110,4 +112,73 @@ test('one uploaded Drive-export folder ZIP becomes private chapters and a revers
   assert.match(await referencePage.text(), /A private reference, not a chapter/);
   const saved = await get(draft + '?chapter=chapter-3');
   assert.match(await saved.text(), /Last passage/);
+});
+
+
+test('a prepared archive binds all original files and only preselects explicitly mapped chapters', { skip }, async t => {
+  const chapter = 'An unheaded opening, not a compiled manuscript.';
+  const reference = '# Chapter 1: Conflicting copy\n\nRetain as reference only.';
+  const entries = [['reference.txt', reference], ['chapter.txt', chapter]];
+  const sha = text => createHash('sha256').update(text).digest('hex');
+  const manifest = { schema: 'heaven-booksite/folder-import/v1', files: [
+    { path: 'reference.txt', sha256: sha(reference), originalPath: ['Master', 'Full copy: notes.txt'], role: 'reference' },
+    { path: 'chapter.txt', sha256: sha(chapter), originalPath: ['Arc A', '0001 Opening?.txt'], role: 'chapter', number: 1, title: 'Opening' }
+  ] };
+  const pack = data => zip([[folderManifestName, JSON.stringify(data)], ...entries]);
+  const archive = pack(manifest);
+  const decoded = await unpackFolderExport(archive);
+  assert.equal(readFolderImportManifest(decoded).get('chapter.txt').number, 1);
+  const tampered = structuredClone(manifest);
+  tampered.files[1].sha256 = '0'.repeat(64);
+  assert.throws(() => readFolderImportManifest(decoded.map(m => m.path[0] === folderManifestName
+    ? { ...m, bytes: Buffer.from(JSON.stringify(tampered)) } : m)), { code: 'INVALID_FOLDER_MANIFEST' });
+  assert.throws(() => readFolderImportManifest(decoded.slice(0, -1)), { code: 'INVALID_FOLDER_MANIFEST' });
+  const directory = await mkdtemp(join(tmpdir(), 'booksite-prepared-export-'));
+  const ownerToken = 'synthetic-owner-token-for-prepared-import-1234';
+  const authorization = 'Basic ' + Buffer.from('owner:' + ownerToken).toString('base64');
+  const origin = 'https://folder.example.test';
+  const server = createBooksite({ directory, origin, ownerToken });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(async () => {
+    await new Promise(resolve => server.close(resolve));
+    await rm(directory, { recursive: true, force: true, maxRetries: 3 });
+  });
+  const base = 'http://127.0.0.1:' + server.address().port;
+  const route = '/studio/novels?view=bulk-sources';
+  const post = (action, body) => fetch(base + route + '&action=' + action, {
+    method: 'POST', redirect: 'manual', headers: { authorization, origin },
+    body: body instanceof FormData ? body : new URLSearchParams(body)
+  });
+  const upload = bytes => {
+    const body = new FormData();
+    body.append('files', new Blob([bytes], { type: 'application/zip' }), 'prepared.zip');
+    return body;
+  };
+  assert.equal((await post('stage-local', upload(pack(tampered)))).status, 400);
+  const staged = await post('stage-local', upload(archive));
+  assert.equal(staged.status, 200);
+  const html = await staged.text();
+  assert.match(html, /Sources \(3\)/);
+  assert.match(html, /Prepared chapter mapping/);
+  assert.match(html, /Prepared reference mapping/);
+  assert.match(html, /name="use-source-2-0" value="yes" checked/);
+  assert.doesNotMatch(html, /name="use-source-3-0" value="yes" checked/);
+  assert.match(html, /name="number-source-2-0" value="1"/);
+  assert.match(html, /name="title-source-2-0" maxlength="160" value="Opening"/);
+  assert.match(html, /0001 Opening\?\.txt/);
+  const batch = html.match(/name="batch" value="([a-f0-9]{48})"/)[1];
+  const fields = { batch, slug: 'prepared', title: 'Prepared', synopsis: '',
+    'use-source-2-0': 'yes', 'number-source-2-0': '1', 'title-source-2-0': 'Opening' };
+  const preview = await post('review', { ...fields, action: 'preview' });
+  assert.equal(preview.status, 200);
+  const previewHtml = await preview.text();
+  assert.match(previewHtml, /Proposed chapters \(1\)/);
+  const proof = previewHtml.match(/name="proof" value="([a-f0-9]{64})"/)[1];
+  assert.equal((await post('review', { ...fields, proof, action: 'commit' })).status, 303);
+  const get = path => fetch(base + path, { headers: { authorization } });
+  assert.match(await (await get('/studio/novels/prepared?chapter=chapter-1')).text(), /An unheaded opening/);
+  assert.match(await (await get('/studio/novels/prepared?view=bulk-import-sources')).text(), /Retain as reference only/);
+  const stored = await get('/studio/novels/prepared?view=bulk-import-original&source=source-1');
+  assert.deepEqual(Buffer.from(await stored.arrayBuffer()), archive);
+  assert.equal((await fetch(base + '/novels/prepared')).status, 404);
 });

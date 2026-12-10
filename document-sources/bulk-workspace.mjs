@@ -3,6 +3,7 @@ import { createDriveAuthorization, googleCallbackUri, parseGoogleWebClient } fro
 import { createGoogleDriveSource } from './google-drive.mjs';
 import { createNativeBinaryExtractors, unpackFolderExport } from './binary-extractors.mjs';
 import { extractDocumentSource } from './extract-text.mjs';
+import { folderManifestName, readFolderImportManifest } from './folder-manifest.mjs';
 import { maxManuscriptLength, maxManuscriptBytes, maxManuscriptChapters, planManuscript } from '../manuscript-import.mjs';
 import { validSlug, editionDigest } from '../store.mjs';
 import { layout } from '../view.mjs';
@@ -66,20 +67,29 @@ function makePlan(batch, form, defaults = false) {
   const proposals = batch.files.flatMap(file => file.sections.map((section, index) => {
     const id = file.id + '-' + index;
     const proposed = propose(section, section.path?.at(-1) ?? file.metadata.name);
-    return { id, section, file, ...proposed };
+    const mapping = file.metadata.importMapping;
+    const mappedChapter = mapping?.role === 'chapter' && !file.problem &&
+      file.sections.length === 1 && section.text.trim().length > 0 && section.text.trim().length <= 180000;
+    if (mappedChapter) {
+      proposed.number = String(mapping.number);
+      proposed.title = mapping.title;
+    }
+    const defaultNumbers = file.duplicateOf || file.problem ? [] : mapping
+      ? (mappedChapter ? [mapping.number] : [])
+      : (proposed.plan?.chapters.map(({ chapter }) => chapter.number) ?? []);
+    return { id, section, file, ...proposed, mappedChapter, defaultNumbers };
   }));
   const numberCounts = new Map();
-  for (const p of proposals) if (p.plan && !p.file.duplicateOf)
-    for (const { chapter } of p.plan.chapters)
-      numberCounts.set(chapter.number, (numberCounts.get(chapter.number) ?? 0) + 1);
+  for (const p of proposals)
+    for (const n of p.defaultNumbers) numberCounts.set(n, (numberCounts.get(n) ?? 0) + 1);
   for (const p of proposals) {
-    const defaultUse = !p.file.duplicateOf && p.plan &&
-      p.plan.chapters.every(({ chapter }) => numberCounts.get(chapter.number) === 1);
+    const defaultUse = p.defaultNumbers.length > 0 &&
+      p.defaultNumbers.every(n => numberCounts.get(n) === 1);
     const use = defaults ? Boolean(defaultUse) : scalar(form, 'use-' + p.id) === 'yes';
     const number = defaults ? p.number : scalar(form, 'number-' + p.id) ?? '';
     const title = defaults ? p.title : scalar(form, 'title-' + p.id) ?? '';
     values[p.id] = { use, number, title };
-    mappings.push({ ...p, conflict: p.plan?.chapters.some(({ chapter }) => numberCounts.get(chapter.number) > 1) ?? false });
+    mappings.push({ ...p, conflict: p.defaultNumbers.some(n => numberCounts.get(n) > 1) });
   }
   for (const p of proposals) {
     const { use, number, title } = values[p.id];
@@ -143,7 +153,7 @@ function renderBatch(batch, navigation, input = {}, result = makePlan(batch, nul
       const v = values[p.id] ?? { use: false, number: '', title: '' };
       const disabled = file.duplicateOf || !p.section.text.trim();
       return '<fieldset><legend>' + safe(p.section.path?.join(' / ') ?? 'Body') + '</legend>' +
-        '<p>' + (p.plan ? p.plan.chapters.length + ' detected chapter(s)' : 'Unclassified source') +
+        '<p>' + (p.mappedChapter ? 'Prepared chapter mapping' : p.file.metadata.importMapping?.role === 'reference' ? 'Prepared reference mapping' : p.plan ? p.plan.chapters.length + ' detected chapter(s)' : 'Unclassified source') +
         (p.conflict ? ' — overlaps another chapter number' : '') + '</p>' +
         '<label><input type="checkbox" name="use-' + p.id + '" value="yes"' +
         (v.use && !disabled ? ' checked' : '') + (disabled ? ' disabled' : '') +
@@ -276,6 +286,9 @@ export function createBulkWorkspace({ origin, clientId, clientSecret, fetchImpl 
             file.format = projection.format;
           } catch (error) { file.problem = errorCode(error); }
         }
+        if (metadata.importMapping?.role === 'chapter' && !file.problem &&
+            (file.sections.length !== 1 || !file.sections[0].text.trim() || file.sections[0].text.trim().length > 180000))
+          file.problem = 'FOLDER_MANIFEST_CHAPTER_UNMAPPED';
         sections += file.sections.length;
         text += file.sections.reduce((sum, part) => sum + part.text.length +
           (part.ancillary ?? []).reduce((n, p) => n + p.text.length, 0), 0);
@@ -307,11 +320,20 @@ export function createBulkWorkspace({ origin, clientId, clientSecret, fetchImpl 
       // Validate the entire archive before staging any of its entries. Never
       // expand a nested ZIP. The exact outer ZIP remains privately recoverable.
       const members = await unpackFolderExport(bytes);
+      const manifest = readFolderImportManifest(members);
       yield { metadata, source, folderExport: true };
       const archiveDigest = hash(bytes);
-      for (const member of members) {
-        const child = { name: member.path.at(-1), path: [metadata.name, ...member.path],
-          mimeType: 'application/octet-stream', origin: 'local-zip', archiveDigest };
+      // Mapped chapters precede references, so an exact duplicate reference
+      // cannot displace the explicitly selected chapter's retained source.
+      const ordered = manifest ? members.filter(m => m.path.join('/') !== folderManifestName)
+        .sort((a, b) => Number(manifest.get(b.path.join('/')).role === 'chapter') -
+          Number(manifest.get(a.path.join('/')).role === 'chapter')) : members;
+      for (const member of ordered) {
+        const mapping = manifest?.get(member.path.join('/'));
+        const originalPath = mapping?.originalPath ?? member.path;
+        const child = { name: originalPath.at(-1), path: [metadata.name, ...originalPath],
+          mimeType: 'application/octet-stream', origin: 'local-zip', archiveDigest,
+          ...(mapping ? { archivePath: member.path, importMapping: mapping } : {}) };
         yield { metadata: child, source: { kind: 'binary', metadata: child, bytes: member.bytes } };
       }
     }
