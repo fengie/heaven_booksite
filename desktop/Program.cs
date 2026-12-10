@@ -271,8 +271,9 @@ internal sealed class DesktopHost : Form
             if (IsDisposed || lifetime.IsCancellationRequested) return;
             // Persist an explicit confirmed recovery choice, not the automatic
             // release default, credentials or manuscript data.
-            if (rememberOrigin)
-                File.WriteAllText(Path.Combine(state, "origin.txt"), origin.Origin.AbsoluteUri);
+            var connectedStatus = "Backend " + revision[..12];
+            if (rememberOrigin && !origin.TrySaveOverride(state))
+                connectedStatus += " · Address could not be saved. Enter it again after restarting.";
             session?.Dispose();
             view?.Dispose();
             session = candidate; view = candidateView;
@@ -282,11 +283,11 @@ internal sealed class DesktopHost : Form
             current.NavigationCompleted += (_, e) =>
             {
                 if (!IsDisposed && ReferenceEquals(view?.CoreWebView2, current))
-                    status.Text = e.IsSuccess ? "Backend " + revision[..12] : "Page could not load. Reload or reconnect.";
+                    status.Text = e.IsSuccess ? connectedStatus : "Page could not load. Reload or reconnect.";
             };
             address.Text = origin.Origin.AbsoluteUri;
             back.Enabled = refresh.Enabled = true;
-            status.Text = "Backend " + revision[..12];
+            status.Text = connectedStatus;
         }
         catch (WebView2RuntimeNotFoundException) { if (!IsDisposed) status.Text = "Install the Microsoft Edge WebView2 Runtime, then reconnect."; }
         catch (HttpRequestException error) when (error.HttpRequestError == HttpRequestError.SecureConnectionError)
