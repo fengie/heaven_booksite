@@ -500,25 +500,37 @@ export function createLibrary(directory, baseDirectory) {
     }
   }
 
-  function editAlternative(slug, id, revision, selectText) {
+  function editAlternatives(slug, edits) {
     return change(slug, async previous => {
-      const alternative = previous?.alternatives?.find(item => item.id === id);
-      if (!alternative || alternative.archived || alternative.revision !== revision) return false;
-      const text = await selectText(alternative);
-      if (!validAlternativeText(text)) return false;
-      if (text.name === alternative.name && text.body === alternative.body) return previous;
-      const checkpoint = await recordCheckpoint(slug, alternative);
-      return { ...previous, alternatives: previous.alternatives.map(item => item.id === id
-        ? { ...alternative, name: text.name, body: text.body, revision: randomUUID(),
-          history: [...(alternative.history ?? []), checkpoint] } : item) };
+      const replacements = new Map();
+      for (const { id, revision, selectText } of edits) {
+        const alternative = previous?.alternatives?.find(item => item.id === id);
+        if (!alternative || alternative.archived || alternative.revision !== revision || replacements.has(id))
+          return false;
+        const text = await selectText(alternative);
+        if (!validAlternativeText(text)) return false;
+        replacements.set(id, { alternative, text });
+      }
+      const updated = new Map();
+      for (const [id, { alternative, text }] of replacements) {
+        if (text.name === alternative.name && text.body === alternative.body) continue;
+        const checkpoint = await recordCheckpoint(slug, alternative);
+        updated.set(id, { ...alternative, name: text.name, body: text.body, revision: randomUUID(),
+          history: [...(alternative.history ?? []), checkpoint] });
+      }
+      return updated.size
+        ? { ...previous, alternatives: previous.alternatives.map(item => updated.get(item.id) ?? item) }
+        : previous;
     });
   }
 
-  const saveAlternative = (slug, id, revision, name, body) =>
-    editAlternative(slug, id, revision, () => ({ name, body }));
+  const saveAlternatives = (slug, edits) =>
+    editAlternatives(slug, edits.map(({ id, revision, name, body }) =>
+      ({ id, revision, selectText: () => ({ name, body }) })));
 
   const restoreAlternativeCheckpoint = (slug, id, revision, checkpoint) =>
-    editAlternative(slug, id, revision, alternative => readAlternativeCheckpoint(slug, alternative, checkpoint));
+    editAlternatives(slug, [{ id, revision,
+      selectText: alternative => readAlternativeCheckpoint(slug, alternative, checkpoint) }]);
 
   function manageAlternative(slug, id, revision, expectedPreferred, action) {
     return change(slug, previous => {
@@ -539,6 +551,6 @@ export function createLibrary(directory, baseDirectory) {
   }
 
   return { read, list, ready, save, readForkBase, snapshotEdition, readWorldbuilding, saveWorldbuilding,
-    forkAlternative, saveAlternative, manageAlternative,
+    forkAlternative, saveAlternatives, manageAlternative,
     readAlternativeCheckpoint, restoreAlternativeCheckpoint };
 }

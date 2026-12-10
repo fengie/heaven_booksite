@@ -16,6 +16,24 @@ if (alternativeForms.length) {
         window.removeEventListener('beforeunload', guard);
     });
   }
+  const saveBoth = document.querySelector('[data-save-both-alternatives]');
+  if (saveBoth && alternativeForms.length === 2) {
+    saveBoth.hidden = false;
+    saveBoth.addEventListener('submit', event => {
+      if (!alternativeForms.every(form => form.reportValidity())) {
+        event.preventDefault();
+        return;
+      }
+      window.removeEventListener('beforeunload', guard);
+    });
+    saveBoth.addEventListener('formdata', event => {
+      for (const [index, form] of alternativeForms.entries()) {
+        const side = index === 0 ? 'left' : 'right';
+        for (const name of ['id', 'revision', 'name', 'body'])
+          event.formData.set(side + '-' + name, form.elements[name].value);
+      }
+    });
+  }
   window.addEventListener('pageshow', sync);
 }
 

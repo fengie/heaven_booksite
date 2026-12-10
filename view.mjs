@@ -567,10 +567,13 @@ export function studioAlternatives(record, links, left, right, unsaved) {
   };
   return layout('Chapter alternatives', `<section class="studio"><p><a href="${editor}?chapter=${draft.slug}">← Chapter editor</a></p>
   <h1>Chapter alternatives</h1><p>${safe(draft.title)}</p>
-  ${unsaved ? `<section class="notice"><h2>Alternative changed</h2>
+  ${unsaved ? `<section class="notice"><h2>${unsaved.length === 2 ? 'Comparison changed' : 'Alternative changed'}</h2>
   <p>Review the latest version below. Copy your unsaved text before leaving this page.</p>
-  <label>Unsaved name<input value="${safe(unsaved.name)}" readonly></label>
-  <label>Unsaved text<textarea rows="10" readonly>${safe(unsaved.body)}</textarea></label></section>` : ''}
+  ${unsaved.map(({ name, body }, index) => {
+    const side = unsaved.length === 1 ? '' : index === 0 ? 'left ' : 'right ';
+    return `<label>Unsaved ${side}name<input value="${safe(name)}" readonly></label>
+  <label>Unsaved ${side}text<textarea rows="10" readonly>${safe(body)}</textarea></label>`;
+  }).join('')}</section>` : ''}
   <form method="post" action="${editor}?chapter=${draft.slug}&amp;alternative=fork" class="actions">
   <input type="hidden" name="revision" value="${safe(revision)}">
   <label>New alternative name<input name="name" maxlength="80" required></label>
@@ -582,6 +585,8 @@ export function studioAlternatives(record, links, left, right, unsaved) {
   <label>Right version<select name="right">${options(second.id)}</select></label>
   <button class="button" type="submit">Compare versions</button></form>` : ''}
   ${second ? '<label class="illustration-option"><input type="checkbox" data-sync-comparison> Scroll versions together</label>' : ''}
+  ${first?.revision && second?.revision ? `<form method="post" action="${editor}?${safe(comparison)}&amp;alternative=save-both"
+    data-save-both-alternatives hidden><button class="button" type="submit">Save both alternatives</button></form>` : ''}
   <div class="chapter-alternatives" data-comparison-chapter="${draft.slug}">${pane(first, 'Left')}${pane(second, 'Right')}</div>
   ${second ? chapterDifferences(first, second) : ''}
   ${reviewDownload}

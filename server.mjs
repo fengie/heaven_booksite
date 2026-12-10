@@ -353,9 +353,9 @@ export function createBooksite({ directory, origin, ownerToken, allowLoopbackPre
             });
           }
 
-          const form = await readFields(request);
+          const form = await readFields(request, alternativeAction === 'save-both' ? 2 * maxBodyBytes : maxBodyBytes);
           const field = key => form?.getAll(key).length === 1 ? form.get(key) : null;
-          const revision = field('revision');
+          const revision = alternativeAction === 'save-both' ? '' : field('revision');
           const invalid = () => failure(400, 'Check the alternative', 'Use a name of up to 80 characters and text within the chapter limit.');
           if (revision !== '' && !validAlternativeId(revision)) return invalid();
           const comparison = new URLSearchParams({ chapter: slug, view: 'alternatives' });
@@ -396,9 +396,9 @@ export function createBooksite({ directory, origin, ownerToken, allowLoopbackPre
             if (alternativeAction === 'restore') comparison.set('right', id);
             return returnTo();
           }
-          const name = field('name')?.trim();
-          if (!name || name.length > 80) return invalid();
           if (alternativeAction === 'fork') {
+            const name = field('name')?.trim();
+            if (!name || name.length > 80) return invalid();
             const from = field('from');
             if (from !== 'saved' && from !== 'empty') return invalid();
             const id = await active.forkAlternative(slug, name, revision, from === 'empty');
@@ -406,14 +406,22 @@ export function createBooksite({ directory, origin, ownerToken, allowLoopbackPre
             comparison.set('right', id);
             return returnTo();
           }
-          if (alternativeAction !== 'save') return invalid();
-          const id = field('id');
-          const body = field('body')?.replaceAll('\r\n', '\n');
-          if (!validAlternativeId(id) || !validAlternativeId(revision) || body === undefined || body.length > 180000)
-            return invalid();
-          if (await active.saveAlternative(slug, id, revision, name, body)) return returnTo();
+          const readEdit = prefix => ({
+            id: field(prefix + 'id'),
+            revision: field(prefix + 'revision'),
+            name: field(prefix + 'name')?.trim(),
+            body: field(prefix + 'body')?.replaceAll('\r\n', '\n')
+          });
+          const both = alternativeAction === 'save-both';
+          if (!both && alternativeAction !== 'save') return invalid();
+          const edits = both ? ['left', 'right'].map(side => readEdit(side + '-')) : [readEdit('')];
+          if (edits.some(edit => !validAlternativeId(edit.id) || !validAlternativeId(edit.revision) ||
+            !edit.name || edit.name.length > 80 || edit.body === undefined || edit.body.length > 180000)) return invalid();
+          if (both && (edits[0].id === edits[1].id || edits[0].id !== comparison.get('left') ||
+              edits[1].id !== comparison.get('right'))) return invalid();
+          if (await active.saveAlternatives(slug, edits)) return returnTo();
           return send(409, studioAlternatives(await active.read(slug), scopedNavigation,
-            comparison.get('left'), comparison.get('right'), { name, body }), noStore);
+            comparison.get('left'), comparison.get('right'), edits), noStore);
         }
         if (writing) {
           const input = await readForm(request);

@@ -160,9 +160,35 @@ test('chapter alternatives are private, editable independently and survive a res
   assert.equal((await manage('restore-checkpoint', restoreCheckpoint)).status, 303);
   assert.match(await openPrivate(compare), /name="name" value="First &lt;private&gt;"/);
   assert.match(await openPrivate(revisionUrl(first, revisionAfterArchive)), /Private alternate passage|Other unsaved passage/);
+  const currentComparison = await openPrivate(compare);
+  const revisionOf = id => currentComparison.match(new RegExp('name="id" value="' + id +
+    '"><input type="hidden" name="revision" value="([^"]+)"'))[1];
+  const pair = {
+    'left-id': first, 'left-revision': revisionOf(first), 'left-name': 'Paired first',
+    'left-body': 'Private paired opening',
+    'right-id': second, 'right-revision': revisionOf(second), 'right-name': 'Paired second',
+    'right-body': 'Private paired ending'
+  };
+  assert.equal((await post(compare + '&alternative=save-both', pair, { origin })).status, 401);
+  assert.equal((await manage('save-both', { ...pair, 'right-id': first })).status, 400);
+  const stalePair = await manage('save-both', { ...pair, 'right-revision': altRevision });
+  assert.equal(stalePair.status, 409);
+  assert.equal(stalePair.headers.get('cache-control'), 'no-store');
+  const recoverPair = await stalePair.text();
+  assert.match(recoverPair, /Unsaved left text<textarea[^>]*>Private paired opening/);
+  assert.match(recoverPair, /Unsaved right text<textarea[^>]*>Private paired ending/);
+  assert.doesNotMatch(await openPrivate(compare), /Private paired/);
+  assert.equal((await manage('save-both', pair)).status, 303);
+  await stop();
+  url = await start();
+  const savedPair = await openPrivate(compare);
+  assert.match(savedPair, /Left text<textarea[^>]*>Private paired opening/);
+  assert.match(savedPair, /Right text<textarea[^>]*>Private paired ending/);
+  assert.match(await openPrivate(revisionUrl(first, pair['left-revision'])), /Published river checkpoint/);
+  assert.equal((await fetch(url + revisionUrl(second, pair['right-revision']), { headers: { authorization } })).status, 200);
   const publicPage = await (await fetch(url + '/read/opening')).text();
   assert.match(publicPage, /Published river checkpoint/);
-  assert.doesNotMatch(publicPage, /alternate passage|unsaved passage|Renamed option|New current draft/);
+  assert.doesNotMatch(publicPage, /alternate passage|unsaved passage|Renamed option|New current draft|Private paired/);
   assert.equal((await fetch(url + compare)).status, 401);
 });
 

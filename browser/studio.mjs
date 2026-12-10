@@ -666,6 +666,29 @@ test('the owner can upload, preview, publish and withdraw a chapter from a real 
   await page.locator('.chapter-alternatives a:has(time)').first().click();
   assert.equal(await page.getByLabel('Saved text').inputValue(), alternativeText);
   await page.getByRole('link', { name: 'Chapter alternatives' }).click();
+  await page.getByLabel('New alternative name').fill('Another alternate opening');
+  await page.getByRole('button', { name: 'Create alternative' }).click();
+  await page.locator('select[name="left"]').selectOption({ label: 'Alternate opening' });
+  await page.getByRole('button', { name: 'Compare versions' }).click();
+  const saveBoth = page.getByRole('button', { name: 'Save both alternatives' });
+  for (const width of [1200, 360]) {
+    await page.setViewportSize({ width, height: 900 });
+    const leftText = 'Private paired opening at width ' + width;
+    const rightText = 'Private paired ending at width ' + width;
+    await leftEditor.fill(leftText);
+    await rightEditor.fill(rightText);
+    const [response] = await Promise.all([
+      page.waitForResponse(result => new URL(result.url()).searchParams.get('alternative') === 'save-both'),
+      page.waitForEvent('load'),
+      saveBoth.click()
+    ]);
+    assert.equal(response.status(), 303);
+    await page.reload();
+    assert.equal(await leftEditor.inputValue(), leftText);
+    assert.equal(await rightEditor.inputValue(), rightText);
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
+  }
+  assert.doesNotMatch(await (await fetch(origin + chapter)).text(), /Private paired/);
   await page.setViewportSize({ width: 1200, height: 900 });
   await page.getByRole('link', { name: 'Chapter editor' }).click();
   await page.getByText('Take the chapter offline', { exact: true }).click();
