@@ -604,8 +604,9 @@ test('the owner can upload, preview, publish and withdraw a chapter from a real 
   await page.getByLabel('Right name').waitFor();
   assert.match(await page.getByLabel('Right text').inputValue(), /^Synthetic text/);
   const alternativeText = ['Private browser alternative.', ...paragraphs].join('\n\n');
-  const rightEditor = page.getByLabel('Right text');
-  const leftEditor = page.getByLabel('Left text');
+  const comparisonEditors = page.locator('[data-alternative-editor] textarea');
+  const leftEditor = comparisonEditors.nth(0);
+  const rightEditor = comparisonEditors.nth(1);
   await rightEditor.fill(alternativeText);
   await page.getByLabel('Scroll versions together').check();
   await rightEditor.evaluate(editor => { editor.setSelectionRange(12, 26); editor.scrollTop = 180; });
@@ -733,6 +734,48 @@ test('the owner can upload, preview, publish and withdraw a chapter from a real 
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
   }
   assert.doesNotMatch(await (await fetch(origin + chapter)).text(), /Private paired/);
+  const comparisonUrl = page.url();
+  const rightSave = await rightEditor.evaluate(field => field.form.action);
+  const rightVersion = await rightEditor.evaluate(field => ({
+    id: field.form.elements.id.value,
+    revision: field.form.elements.revision.value,
+    name: field.form.elements.name.value
+  }));
+  await leftEditor.fill('Recovered opening from the stale tab.');
+  const recoveredEnding = '\nRecovered ending from the stale tab.';
+  await rightEditor.fill(recoveredEnding);
+  const newer = await authorContext.request.post(rightSave, {
+    form: { ...rightVersion, body: 'Newer saved ending from another tab.' },
+    headers: { origin }, maxRedirects: 0
+  });
+  assert.equal(newer.status(), 303);
+  const [stalePair] = await Promise.all([
+    page.waitForResponse(result => result.request().method() === 'POST' &&
+      new URL(result.url()).searchParams.get('alternative') === 'save-both'),
+    page.waitForEvent('load'),
+    saveBoth.click()
+  ]);
+  assert.equal(stalePair.status(), 409);
+  assert.equal(await rightEditor.inputValue(), 'Newer saved ending from another tab.');
+  const recoverRight = page.getByRole('button', { name: 'Load unsaved right edit' });
+  assert.equal(await recoverRight.count(), 1);
+  await rightEditor.fill('Keep this manual edit.');
+  await recoverRight.click();
+  assert.equal(await rightEditor.inputValue(), 'Keep this manual edit.');
+  await rightEditor.fill('Newer saved ending from another tab.');
+  await recoverRight.click();
+  await page.getByRole('button', { name: 'Load unsaved left edit' }).click();
+  assert.equal(await leftEditor.inputValue(), 'Recovered opening from the stale tab.');
+  assert.equal(await rightEditor.inputValue(), recoveredEnding);
+  const beforeRecoverySave = await authorContext.request.get(comparisonUrl);
+  assert.doesNotMatch(await beforeRecoverySave.text(), /Recovered (opening|ending) from the stale tab/);
+  await savePair(saveBoth);
+  assert.equal(await leftEditor.inputValue(), 'Recovered opening from the stale tab.');
+  assert.equal(await rightEditor.inputValue(), recoveredEnding);
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 360);
+  await leftEditor.fill('Private paired opening at width 360');
+  await rightEditor.fill('Private paired ending at width 360');
+  await savePair(saveBoth);
   const openingSelection = 'Private paired opening';
   const endingSelection = 'Private paired ending';
   await page.setViewportSize({ width: 1200, height: 900 });

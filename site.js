@@ -18,6 +18,24 @@ if (writingForms.length) {
         window.removeEventListener('beforeunload', guard);
     });
   }
+  for (const button of document.querySelectorAll('[data-load-recovery]')) {
+    const form = alternativeForms.find(candidate => candidate.elements.id.value === button.dataset.loadRecovery);
+    if (!form) continue;
+    const recovery = button.closest('[data-comparison-recovery]');
+    const status = recovery.querySelector('[role="status"]');
+    button.hidden = false;
+    button.addEventListener('click', () => {
+      if (changed(form)) {
+        status.textContent = 'This pane already has unsaved changes. Copy any remaining text manually.';
+        return;
+      }
+      form.elements.name.value = recovery.querySelector('input').value;
+      form.elements.body.value = recovery.querySelector('textarea').value;
+      form.elements.body.focus();
+      status.textContent = 'Unsaved edit loaded. Save when you are ready.';
+      sync();
+    });
+  }
   const saveBoth = document.querySelector('[data-save-both-alternatives]');
   if (saveBoth && alternativeForms.length === 2) {
     saveBoth.hidden = false;

@@ -99,7 +99,8 @@ test('chapter alternatives are private, editable independently and survive a res
   assert.deepEqual(saves.map(response => response.status).sort(), [303, 409]);
   assert.equal((await post(download, { proof })).status, 409);
   const conflict = await saves.find(response => response.status === 409).text();
-  assert.match(conflict, /Copy your unsaved text/);
+  assert.match(conflict, /You can load your unsaved edits or copy the passages you want to keep/);
+  assert.match(conflict, /Load unsaved edit/);
   assert.match(conflict, /Private alternate passage|Other unsaved passage/);
   assert.equal((await post('/studio', { ...chapter, revision, intent: 'draft', body: 'New current draft' })).status, 303);
   assert.equal((await post(fork, { revision, name: 'Stale fork', from: 'saved' })).status, 409);

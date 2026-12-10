@@ -552,10 +552,12 @@ export function studioAlternatives(record, links, left, right, { unsaved, compos
     }).join('')}</ol></details>` : '';
   const options = current => choices.map(choice =>
     `<option value="${choice.id}"${choice.id === current ? ' selected' : ''}>${safe(choice.name)}</option>`).join('');
+  // HTML discards the first newline immediately after a textarea start tag.
+  const editorText = body => (body.startsWith('\n') ? '\n' : '') + safe(body);
   const pane = (choice, side) => {
     if (!choice) return '<section><p>Create an alternative to start comparing.</p></section>';
     const isDraft = choice.id === 'draft';
-    const text = `<label>${side} text<textarea name="body" rows="20" maxlength="180000" data-comparison-text="${choice.id}"${isDraft ? ' required' : ''}>${safe(choice.body)}</textarea></label>`;
+    const text = `<label>${side} text<textarea name="body" rows="20" maxlength="180000" data-comparison-text="${choice.id}"${isDraft ? ' required' : ''}>${editorText(choice.body)}</textarea></label>`;
     const base = alternativeBases.find(item => item.revision === choice.baseRevision);
     return `<section><h2>${safe(choice.name)}</h2><p>${choice.body.match(/\S+/g)?.length ?? 0} words</p>
     <form method="post" action="${editor}?${safe(comparison)}&amp;alternative=save" data-alternative-editor>
@@ -580,11 +582,14 @@ export function studioAlternatives(record, links, left, right, { unsaved, compos
   return layout('Chapter alternatives', `<section class="studio"><p><a href="${editor}?chapter=${draft.slug}">← Chapter editor</a></p>
   <h1>Chapter alternatives</h1><p>${safe(draft.title)}</p>
   ${unsaved ? `<section class="notice"><h2>${unsaved.length === 2 ? 'Comparison changed' : 'Alternative changed'}</h2>
-  <p>Review the latest version below. Copy your unsaved text before leaving this page.</p>
-  ${unsaved.map(({ name, body }, index) => {
+  <p>Review the latest saved versions below. You can load your unsaved edits or copy the passages you want to keep.</p>
+  ${unsaved.map(({ id, name, body }, index) => {
     const side = unsaved.length === 1 ? '' : index === 0 ? 'left ' : 'right ';
-    return `<label>Unsaved ${side}name<input value="${safe(name)}" readonly></label>
-  <label>Unsaved ${side}text<textarea rows="10" readonly>${safe(body)}</textarea></label>`;
+    return `<div data-comparison-recovery>
+    <label>Unsaved ${side}name<input value="${safe(name)}" readonly></label>
+    <label>Unsaved ${side}text<textarea rows="10" readonly>${editorText(body)}</textarea></label>
+    ${id === first.id || id === second?.id ? `<button class="button" type="button" data-load-recovery="${id}" hidden>Load unsaved ${side}edit</button>` : ''}
+    <p role="status"></p></div>`;
   }).join('')}</section>` : ''}
   <form method="post" action="${editor}?chapter=${draft.slug}&amp;alternative=fork" class="actions">
   <input type="hidden" name="revision" value="${safe(revision)}">
