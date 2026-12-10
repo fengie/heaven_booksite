@@ -73,9 +73,12 @@ if (comparison) {
 const fileInput = document.querySelector('[data-import]');
 if (fileInput) {
   const form = fileInput.form;
-  const editor = form.elements.body;
-  const status = document.querySelector('[data-file-status]');
-  const fields = ['slug', 'number', 'title', 'opening', 'illustration', 'body'].map(name => form.elements[name]);
+  const editor = form.elements.namedItem(fileInput.dataset.import);
+  const status = form.querySelector('[data-file-status]');
+  const fieldNames = editor.name === 'source'
+    ? ['slug', 'title', 'synopsis', 'source']
+    : ['slug', 'number', 'title', 'opening', 'illustration', 'body'];
+  const fields = fieldNames.map(name => form.elements[name]);
   const value = field => field.type === 'checkbox' ? field.checked : field.value;
   const initialValues = fields.map(value);
   const guard = event => {
@@ -92,7 +95,7 @@ if (fileInput) {
   form.addEventListener('input', syncGuard);
   form.addEventListener('change', syncGuard);
   form.addEventListener('submit', event => {
-    if (event.submitter?.value !== 'preview') window.removeEventListener('beforeunload', guard);
+    if (event.submitter?.formTarget !== '_blank') window.removeEventListener('beforeunload', guard);
   });
   window.addEventListener('pageshow', syncGuard);
   syncGuard();
@@ -116,8 +119,8 @@ if (fileInput) {
         rejectFile('The editor changed while the file was loading. Choose the file again to import it.');
         return;
       }
-      if (text.length > 180000 || text.includes('\0')) {
-        rejectFile('Choose a plain text or Markdown chapter up to 180,000 characters.');
+      if (text.length > editor.maxLength || text.includes('\0')) {
+        rejectFile('Choose a plain text or Markdown file up to ' + editor.maxLength.toLocaleString('en-US') + ' characters.');
         return;
       }
       editor.value = text;

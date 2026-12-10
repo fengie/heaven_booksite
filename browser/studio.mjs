@@ -677,7 +677,20 @@ test('the owner can upload, preview, publish and withdraw a chapter from a real 
   await page.getByRole('link', { name: 'Import manuscript', exact: true }).click();
   await page.getByLabel('New novel slug').fill('browser-import');
   await page.getByLabel('Novel title').fill('Browser import');
-  await page.getByLabel('Manuscript', { exact: true }).fill('Prologue\n\nSynthetic opening.\n\n# Chapter 2: Echo\nA separate scene.');
+  const manuscript = 'Prologue\n\nSynthetic opening.\n\n# Chapter 2: Echo\nA separate scene.';
+  const manuscriptFile = page.getByLabel('Load manuscript file');
+  const manuscriptEditor = page.getByLabel('Manuscript', { exact: true });
+  await manuscriptFile.setInputFiles({
+    name: 'too-large.txt', mimeType: 'text/plain', buffer: Buffer.alloc(720001, 'a')
+  });
+  await page.getByText('Choose a smaller text file.', { exact: true }).waitFor();
+  assert.equal(await manuscriptEditor.inputValue(), '');
+  await manuscriptFile.setInputFiles({
+    name: 'compiled.md', mimeType: 'text/markdown', buffer: Buffer.from(manuscript)
+  });
+  await page.getByText('File loaded into the editor.', { exact: false }).waitFor();
+  assert.equal(await manuscriptEditor.inputValue(), manuscript);
+  assert.equal((await fetch(origin + '/novels/browser-import')).status, 404);
   await page.getByRole('button', { name: 'Preview manuscript' }).click();
   await page.getByText('Unpublished draft preview', { exact: true }).waitFor();
   const chapterPreviewDetails = page.locator('details').filter({ hasText: /Echo · Lines/ });

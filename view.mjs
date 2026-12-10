@@ -141,6 +141,8 @@ export function studioManuscriptImport(links, prefix, input = {}, { plan, proof,
   <label>New novel slug<input name="slug" required maxlength="96" pattern="[a-z0-9]+(-[a-z0-9]+)*" value="${field('slug')}"></label>
   <label>Novel title<input name="title" required maxlength="160" value="${field('title')}"></label>
   <label>Synopsis<textarea name="synopsis" rows="4" maxlength="1500">${field('synopsis')}</textarea></label>
+  <label>Load manuscript file<input type="file" accept=".txt,.md,text/plain,text/markdown" data-import="source"></label>
+  <p data-file-status role="status"></p>
   <label>Manuscript<textarea name="source" rows="18" maxlength="180000" required>
 ${field('source')}</textarea></label>
   <button class="button" type="submit" name="action" value="preview">Preview manuscript</button>
@@ -637,7 +639,7 @@ ${records.length ? `<ul>${chapterList}</ul>` : '<p>No chapters yet.</p>'}</aside
 <details class="opening-comparison" data-opening-comparison>
 <summary>Compare chapter openings</summary>${openingExamples}</details>
 <label class="illustration-option"><input type="checkbox" name="illustration" value="yes"${chapter?.illustration === true ? ' checked' : ''}> Reserve space for a chapter illustration</label>
-<label>Load manuscript file<input type="file" accept=".txt,.md,text/plain,text/markdown" data-import></label>
+<label>Load manuscript file<input type="file" accept=".txt,.md,text/plain,text/markdown" data-import="body"></label>
 <p data-file-status role="status"></p>
 <label>Chapter text<textarea name="body" rows="16" required maxlength="180000">${safe(chapter?.body)}</textarea></label>
 <p>Use blank lines between paragraphs. A line of three asterisks makes a scene break.</p>
