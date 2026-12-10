@@ -64,9 +64,11 @@ internal sealed class OriginPolicy
             || novel && uri.Query == "?view=import-source"
             && mediaType.Equals("text/plain", StringComparison.OrdinalIgnoreCase)
             && file == "booksite-import-source.txt" && bytes <= 1024 * 1024
-            || (uri.AbsolutePath == "/studio" || novel) && uri.Query == "?view=draft-export"
+            || (uri.AbsolutePath == "/studio" || novel)
             && mediaType.Equals("text/plain", StringComparison.OrdinalIgnoreCase)
-            && file == "booksite-saved-drafts.txt" && bytes <= 8 * 1024 * 1024;
+            && bytes <= 8 * 1024 * 1024
+            && (uri.Query == "?view=draft-export" && file == "booksite-saved-drafts.txt"
+                || uri.Query == "?view=draft-export&draftSet=current" && file == "booksite-current-drafts.txt");
     }
 
     public static bool IsExternalHttps(string input) => TryHttps(input, out _);

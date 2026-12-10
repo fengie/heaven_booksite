@@ -564,7 +564,7 @@ test('the owner can upload, preview, publish and withdraw a chapter from a real 
     page.waitForEvent('download'),
     page.getByRole('link', { name: 'Download saved drafts', exact: true }).click()
   ]);
-  assert.equal(draftDownload.suggestedFilename(), 'booksite-saved-drafts.txt');
+  assert.equal(draftDownload.suggestedFilename(), 'booksite-current-drafts.txt');
   assert.match(await readFile(await draftDownload.path(), 'utf8'), /Revised ending\./);
   await publishedLink.click();
   await page.waitForURL(chapter);
@@ -657,10 +657,18 @@ test('the owner can upload, preview, publish and withdraw a chapter from a real 
   await page.goto(studio);
   const [preferredDownload] = await Promise.all([
     page.waitForEvent('download'),
-    page.getByRole('link', { name: 'Download saved drafts', exact: true }).click()
+    page.getByRole('link', { name: 'Download preferred versions', exact: true }).click()
   ]);
+  assert.equal(preferredDownload.suggestedFilename(), 'booksite-saved-drafts.txt');
   const preferredText = await readFile(await preferredDownload.path(), 'utf8');
   assert.ok(preferredText.includes(alternativeText), 'The manuscript download should include the preferred alternate opening');
+  const [currentDownload] = await Promise.all([
+    page.waitForEvent('download'),
+    page.getByRole('link', { name: 'Download saved drafts', exact: true }).click()
+  ]);
+  const currentText = await readFile(await currentDownload.path(), 'utf8');
+  assert.match(currentText, /Synthetic text/);
+  assert.doesNotMatch(currentText, /Private browser alternative/);
   assert.doesNotMatch(await (await fetch(origin + chapter)).text(), /Private browser alternative/);
   await page.goto(compareUrl);
   await page.getByRole('button', { name: 'Prefer left' }).click();

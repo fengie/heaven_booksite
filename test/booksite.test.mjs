@@ -397,6 +397,26 @@ test('a saved draft export uses chapter order, current text and the selected pri
   const text = await download.text();
   assert.equal(text, '# Prologue: A prologue\n\nPrivate début.\n\nSecond paragraph.\n\n# Chapter 2: Afterward\n\nSaved revision.\n');
   assert.equal(Number(download.headers.get('content-length')), Buffer.byteLength(text));
+  const preferredChapter = '?chapter=prologue&view=alternatives';
+  const comparison = await (await get(editor + preferredChapter)).text();
+  const [, id, altRevision] = comparison.match(
+    /name="id" value="([a-f0-9-]+)"><input type="hidden" name="revision" value="([a-f0-9-]+)"/);
+  assert.equal((await post(editor + preferredChapter + '&alternative=save', {
+    id, revision: altRevision, name: 'Preferred prologue', body: 'Preferred passage only.'
+  })).status, 303);
+  const selected = await (await get(editor + preferredChapter)).text();
+  const newAltRevision = selected.match(new RegExp('name="id" value="' + id +
+    '"><input type="hidden" name="revision" value="([^"]+)"'))[1];
+  assert.equal((await post(editor + preferredChapter + '&alternative=prefer', {
+    id, revision: newAltRevision, preferred: 'draft'
+  })).status, 303);
+  const currentRoute = editor + draftRoute + '&draftSet=current';
+  const currentDraft = await get(currentRoute);
+  assert.equal(currentDraft.headers.get('content-disposition'), 'attachment; filename="booksite-current-drafts.txt"');
+  assert.equal(await currentDraft.text(), text);
+  assert.match(await (await get(editor + draftRoute)).text(), /Preferred passage only/);
+  assert.equal((await get(currentRoute + '&draftSet=current')).status, 400);
+  assert.equal((await fetch(url + currentRoute)).status, 401);
   assert.match(await (await fetch(url + '/novels/edition/read/late-chapter')).text(), /Published checkpoint/);
 });
 

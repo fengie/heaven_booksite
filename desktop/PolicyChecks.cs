@@ -70,6 +70,14 @@ internal static class PolicyChecks
         const string draftAttachment = "attachment; filename=\"booksite-saved-drafts.txt\"";
         Require(origin.AllowsStudioExport(book + drafts, "text/plain", draftAttachment, 8 * 1024 * 1024),
             "saved drafts attachment");
+        const string currentDrafts = "?view=draft-export&draftSet=current";
+        const string currentAttachment = "attachment; filename=\"booksite-current-drafts.txt\"";
+        Require(origin.AllowsStudioExport(book + "/account/novels/one" + currentDrafts, "text/plain", currentAttachment, 512),
+            "current private manuscript attachment");
+        Require(!origin.AllowsStudioExport(book + "/studio" + currentDrafts, "text/plain", draftAttachment, 512),
+            "current draft route rejects the preferred export filename");
+        Require(!origin.AllowsStudioExport(book + drafts, "text/plain", currentAttachment, 512),
+            "preferred draft route rejects the current export filename");
         Require(!origin.AllowsStudioExport(book + drafts, "text/plain", draftAttachment, 8 * 1024 * 1024 + 1),
             "oversized draft download");
         Require(!origin.AllowsStudioExport(book + "/read/one?view=draft-export", "text/plain", draftAttachment, 512),

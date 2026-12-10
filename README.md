@@ -14,7 +14,7 @@ If another tab saves first, open the conflict comparison to see the changed para
 
 Open **Highlighted differences** to compare the saved paragraphs of the selected pair. The view groups adjacent additions, removals and rewrites. Very large unmatched sections appear as one block with both versions intact.
 
-Use **Download saved drafts** in the author studio for a private text copy of that edition’s current chapter drafts, in reading order. The file contains saved chapter text and headings. Alternatives, worldbuilding and other editions stay in their own workspaces.
+Use **Download saved drafts** for a private text copy of the edition’s current chapter drafts in reading order. **Download preferred versions** uses each preferred alternative where one is set and otherwise uses the current draft. Both downloads contain chapter text and headings. Alternative histories and worldbuilding stay in the studio.
 
 Open **Share for review** to download a private JSON copy of the two saved versions in the comparison. The file identifies the exact revisions. A save in another tab requires reopening the comparison before downloading. Share the file with your chosen reviewer. The reviewer can read the copy without a Booksite account, and changes to the file never update the studio.
 

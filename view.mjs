@@ -680,7 +680,9 @@ ${chapterHeading(sample, opening, 'h3')}</section>`).join('');
 ${novel ? `<h2>${safe(novel.title)}</h2>` : ''}<p class="actions">${novel?.owner ?
     '<a href="/account/novels">Manage novels</a><a href="/account/profile">Profile studio</a>' :
     '<a href="/studio/novels">Manage novels</a><a href="/studio/profile">Profile studio</a><a href="/studio/accounts">Invite a reader</a>'}
-  ${novel ? `<a href="${editor}/settings">Novel settings</a>` : ''}<a href="${editor}?view=worldbuilding">Worldbuilding</a>${records.length ? ` <a href="${editor}?view=draft-export">Download saved drafts</a>` : ''}${novel?.importedManuscript ? ` <a href="${editor}?view=import-source">Download imported source</a>` : ''}</p>
+  ${novel ? `<a href="${editor}/settings">Novel settings</a>` : ''}<a href="${editor}?view=worldbuilding">Worldbuilding</a>${records.length ? `
+  <a href="${editor}?view=draft-export&amp;draftSet=current">Download saved drafts</a>
+  <a href="${editor}?view=draft-export">Download preferred versions</a>` : ''}${novel?.importedManuscript ? ` <a href="${editor}?view=import-source">Download imported source</a>` : ''}</p>
 ${message ? `<p role="status" class="notice">${safe(message)}</p>` : ''}
 ${loadedAlternative ? `<div class="notice"><p role="status">Unsaved text from ${safe(loadedAlternative.name)}. Save draft to replace the current draft.</p>
 <form method="get" action="${editor}" data-discard-draft-copy>

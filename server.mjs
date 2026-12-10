@@ -310,10 +310,14 @@ export function createBooksite({ directory, origin, ownerToken, allowLoopbackPre
       const chapterEditor = async (active, scopedNavigation) => {
         if (url.searchParams.get('view') === 'draft-export') {
           if (!reading) return allowRead();
+          const draftSets = url.searchParams.getAll('draftSet');
+          if (draftSets.length && (draftSets.length !== 1 || draftSets[0] !== 'current'))
+            return failure(400, 'Unknown draft selection', 'Choose one download option from the studio.');
+          const currentOnly = draftSets.length === 1;
           const chapters = [];
           let bytes = 0;
           const complete = await active.snapshotEdition(({ draft, alternatives, preferredAlternative }) => {
-            const preferred = alternatives?.find(choice => choice.id === preferredAlternative && !choice.archived);
+            const preferred = currentOnly ? null : alternatives?.find(choice => choice.id === preferredAlternative && !choice.archived);
             const label = draft.number === 0 ? 'Prologue' : 'Chapter ' + draft.number;
             const heading = draft.title.replace(/[\r\n]+/g, ' ').trim();
             const text = '# ' + label + ': ' + heading + '\n\n' + (preferred?.body ?? draft.body) + '\n';
@@ -325,7 +329,8 @@ export function createBooksite({ directory, origin, ownerToken, allowLoopbackPre
           if (!chapters.length) return failure(404, 'No saved drafts', 'Save a chapter before downloading your manuscript.');
           const text = ordered(chapters).map(chapter => chapter.text).join('\n');
           return send(200, text, { ...noStore, 'Content-Type': 'text/plain; charset=utf-8',
-            'Content-Disposition': 'attachment; filename="booksite-saved-drafts.txt"', 'Content-Length': bytes });
+            'Content-Disposition': `attachment; filename="booksite-${currentOnly ? 'current' : 'saved'}-drafts.txt"`,
+            'Content-Length': bytes });
         }
         if (url.searchParams.get('view') === 'worldbuilding') {
           if (writing) {
