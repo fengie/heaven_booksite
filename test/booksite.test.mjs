@@ -112,6 +112,20 @@ test('chapter alternatives are private, editable independently and survive a res
   const currentRevision = (await openPrivate(chapterPath)).match(/name="revision" value="([^"]+)"/)[1];
   const alternativeRevision = restored.match(new RegExp('name="id" value="' + first + '"><input type="hidden" name="revision" value="([^"]+)"'))[1];
   const manage = (action, fields) => post(compare + '&alternative=' + action, fields);
+  const openCopy = { id: first, revision: alternativeRevision, draftRevision: currentRevision };
+  const copyRoute = compare + '&alternative=edit-draft';
+  assert.equal((await post(copyRoute, openCopy, { origin })).status, 401);
+  assert.equal((await post(copyRoute, openCopy, { authorization, origin: 'https://elsewhere.example' })).status, 403);
+  assert.equal((await manage('edit-draft', { ...openCopy, draftRevision: revision })).status, 409);
+  assert.equal((await manage('edit-draft', { ...openCopy, revision: altRevision })).status, 409);
+  const copy = await manage('edit-draft', openCopy);
+  assert.equal(copy.status, 200);
+  assert.equal(copy.headers.get('cache-control'), 'no-store');
+  const copyEditor = await copy.text();
+  assert.match(copyEditor, /data-unsaved-draft-copy/);
+  assert.match(copyEditor, /<textarea name="body"[^>]*>(Private alternate passage|Other unsaved passage)<\/textarea>/);
+  assert.doesNotMatch(copyEditor, /name="intent" value="publish"/);
+  assert.match(await openPrivate(chapterPath), /<textarea name="body"[^>]*>New current draft<\/textarea>/);
   assert.equal((await manage('prefer', { id: first, revision: alternativeRevision, preferred: 'draft' })).status, 303);
   assert.match(await openPrivate(chapterPath + '&view=alternatives'), /Left name<input name="name" value="Renamed option"/);
   assert.equal((await manage('archive', { id: first, revision: alternativeRevision, preferred: first })).status, 409);
@@ -119,6 +133,7 @@ test('chapter alternatives are private, editable independently and survive a res
   assert.equal((await manage('prefer', { id: 'draft', revision: currentRevision, preferred: first })).status, 303);
   assert.equal((await manage('archive', { id: first, revision: alternativeRevision, preferred: 'draft' })).status, 303);
   assert.equal((await manage('save', { ...edit, revision: alternativeRevision })).status, 409);
+  assert.equal((await manage('edit-draft', openCopy)).status, 409);
   const archivePage = await openPrivate(compare);
   assert.match(archivePage, /Archived alternatives \(1\)/);
   assert.doesNotMatch(archivePage, /name="name" value="Renamed option"/);

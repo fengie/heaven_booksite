@@ -86,7 +86,8 @@ if (fileInput) {
     event.returnValue = true;
   };
   const syncGuard = () => {
-    if (fields.some((field, index) => value(field) !== initialValues[index])) {
+    if (form.hasAttribute('data-unsaved-draft-copy') ||
+        fields.some((field, index) => value(field) !== initialValues[index])) {
       window.addEventListener('beforeunload', guard);
     } else {
       window.removeEventListener('beforeunload', guard);
@@ -96,6 +97,9 @@ if (fileInput) {
   form.addEventListener('change', syncGuard);
   form.addEventListener('submit', event => {
     if (event.submitter?.formTarget !== '_blank') window.removeEventListener('beforeunload', guard);
+  });
+  document.querySelector('[data-discard-draft-copy]')?.addEventListener('submit', () => {
+    window.removeEventListener('beforeunload', guard);
   });
   window.addEventListener('pageshow', syncGuard);
   syncGuard();

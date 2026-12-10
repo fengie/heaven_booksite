@@ -6,6 +6,8 @@ The studio chapter list flags unpublished changes on chapters that are already l
 
 Open **Chapter alternatives** after saving a chapter to start a named version from the current draft or an empty editor. Choose any two versions to compare. Save each alternative independently or copy text into a new alternative. The fork retains the saved base for reference. Choose **Prefer** to make a version the default in the comparison. Archive other alternatives to remove them from the selectors and restore them from **Archived alternatives**. These actions leave the current draft and published chapter intact. A chapter can hold up to 16 alternatives, including archived versions.
 
+Use **Open [version name] in editor** to copy a saved alternative into the chapter editor as unsaved text. **Save draft** replaces the current private draft, and **Discard unsaved copy** returns to the comparison. The published chapter retains its current text until you explicitly publish a saved draft.
+
 Open **Highlighted differences** to compare the saved paragraphs of the selected pair. The view groups adjacent additions, removals and rewrites. Very large unmatched sections appear as one block with both versions intact.
 
 Open **Share for review** to download a private JSON copy of the two saved versions in the comparison. The file identifies the exact revisions. A save in another tab requires reopening the comparison before downloading. Share the file with your chosen reviewer. The reviewer can read the copy without a Booksite account, and changes to the file never update the studio.

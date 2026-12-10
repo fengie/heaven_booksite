@@ -364,6 +364,18 @@ export function createBooksite({ directory, origin, ownerToken, allowLoopbackPre
             const choice = url.searchParams.get(side);
             if (choice === 'draft' || validAlternativeId(choice)) comparison.set(side, choice);
           }
+          if (alternativeAction === 'edit-draft') {
+            const id = field('id');
+            const draftRevision = field('draftRevision');
+            if (!validAlternativeId(id) || !validAlternativeId(revision) ||
+                (draftRevision !== '' && !validAlternativeId(draftRevision)))
+              return failure(400, 'Check the alternative', 'Open a saved version from the comparison.');
+            const alternative = selected.alternatives?.find(item => item.id === id && !item.archived);
+            if (alternative?.revision !== revision || (selected.revision ?? '') !== draftRevision)
+              return failure(409, 'Comparison changed', 'Open the current comparison before copying text into the editor.');
+            const records = (await active.list()).sort((a, b) => a.draft.number - b.draft.number);
+            return send(200, studio(records, selected, scopedNavigation, '', { loadedAlternative: alternative }), noStore);
+          }
           if (alternativeAction === 'restore-checkpoint') {
             const id = field('id');
             const checkpoint = field('checkpoint');

@@ -635,6 +635,15 @@ test('the owner can upload, preview, publish and withdraw a chapter from a real 
   assert.equal(review.versions[1].body, alternativeText);
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 360);
 
+  await page.getByRole('button', { name: 'Open Alternate opening in editor' }).click();
+  await page.getByText('Unsaved text from Alternate opening.', { exact: false }).waitFor();
+  assert.equal(await page.getByLabel('Chapter text').inputValue(), alternativeText);
+  assert.equal(await page.getByRole('button', { name: 'Publish chapter', exact: true }).count(), 0);
+  assert.equal(await page.getByRole('button', { name: 'Save draft', exact: true }).count(), 1);
+  await page.getByRole('button', { name: 'Discard unsaved copy' }).click();
+  assert.match(await leftEditor.inputValue(), /^Synthetic text/);
+  assert.equal(await rightEditor.inputValue(), alternativeText);
+
   await page.getByRole('button', { name: 'Prefer right' }).click();
   await page.getByText('Preferred version', { exact: true }).waitFor();
   await page.getByRole('button', { name: 'Prefer left' }).click();

@@ -554,6 +554,11 @@ export function studioAlternatives(record, links, left, right, unsaved) {
     <label>${side} name<input name="name" value="${safe(choice.name)}" maxlength="80" required></label>
     ${text}<button class="button" type="submit">Save ${side.toLowerCase()}</button></form>` : text}
     <div class="actions">
+    ${choice.revision ? `<form method="post" action="${editor}?${safe(comparison)}&amp;alternative=edit-draft">
+    <input type="hidden" name="id" value="${choice.id}">
+    <input type="hidden" name="revision" value="${choice.revision}">
+    <input type="hidden" name="draftRevision" value="${safe(revision)}">
+    <button class="button" type="submit">Open ${safe(choice.name)} in editor</button></form>` : ''}
     ${choice.id === preferred ? '<p>Preferred version</p>' : management(choice, 'prefer', 'Prefer ' + side.toLowerCase())}
     ${choice.revision && choice.id !== preferred ? management(choice, 'archive', 'Archive ' + side.toLowerCase()) : ''}
     </div>
@@ -603,10 +608,11 @@ ${safe(checkpoint.body)}</textarea></label>
   </section>`, links, true);
 }
 
-export function studio(records, selected, links, message = '') {
+export function studio(records, selected, links, message = '', { loadedAlternative } = {}) {
   const novel = links.novel;
   const editor = studioUrl(novel);
   const chapter = selected?.draft;
+  const editorText = loadedAlternative?.body ?? chapter?.body ?? '';
   const sample = chapter ?? { number: null, title: 'Chapter title' };
   const openingLabel = opening => opening[0].toUpperCase() + opening.slice(1);
   const openingOptions = Object.keys(chapterOpenings).map(opening =>
@@ -628,13 +634,18 @@ ${novel ? `<h2>${safe(novel.title)}</h2>` : ''}<p class="actions">${novel?.owner
     '<a href="/studio/novels">Manage novels</a><a href="/studio/profile">Profile studio</a><a href="/studio/accounts">Invite a reader</a>'}
   ${novel ? `<a href="${editor}/settings">Novel settings</a>` : ''}<a href="${editor}?view=worldbuilding">Worldbuilding</a>${novel?.importedManuscript ? ` <a href="${editor}?view=import-source">Download imported source</a>` : ''}</p>
 ${message ? `<p role="status" class="notice">${safe(message)}</p>` : ''}
+${loadedAlternative ? `<div class="notice"><p role="status">Unsaved text from ${safe(loadedAlternative.name)}. Save draft to replace the current draft.</p>
+<form method="get" action="${editor}" data-discard-draft-copy>
+<input type="hidden" name="chapter" value="${chapter.slug}">
+<input type="hidden" name="view" value="alternatives">
+<button class="button" type="submit">Discard unsaved copy</button></form></div>` : ''}
 <div class="studio-layout"><aside><h2>Chapters</h2><p><a href="${editor}">New chapter</a></p>
 ${records.length ? `<div class="index-search" data-studio-chapter-search hidden>
 <label for="studio-chapter-search">Find a draft or chapter</label>
 <input type="search" id="studio-chapter-search" placeholder="Title or chapter number" autocomplete="off">
 </div><p class="index-status" role="status" data-studio-chapter-status></p>
 <ul data-studio-chapter-list>${chapterList}</ul>` : '<p>No chapters yet.</p>'}</aside>
-<div><form method="post" action="${editor}" rel="noopener">
+<div><form method="post" action="${editor}" rel="noopener"${loadedAlternative ? ' data-unsaved-draft-copy' : ''}>
 <input type="hidden" name="revision" value="${safe(selected?.revision)}">
 <div class="fields"><label>Chapter number<input name="number" type="number" min="0" max="10000" required value="${safe(chapter?.number)}"></label>
 <label>Chapter URL slug<input name="slug" required maxlength="96" pattern="[a-z0-9]+(-[a-z0-9]+)*" ${chapter ? 'readonly' : ''} value="${safe(chapter?.slug)}"></label></div>
@@ -645,11 +656,11 @@ ${records.length ? `<div class="index-search" data-studio-chapter-search hidden>
 <label class="illustration-option"><input type="checkbox" name="illustration" value="yes"${chapter?.illustration === true ? ' checked' : ''}> Reserve space for a chapter illustration</label>
 <label>Load manuscript file<input type="file" accept=".txt,.md,text/plain,text/markdown" data-import="body"></label>
 <p data-file-status role="status"></p>
-<label>Chapter text<textarea name="body" rows="16" required maxlength="180000">${safe(chapter?.body)}</textarea></label>
+<label>Chapter text<textarea name="body" rows="16" required maxlength="180000">${editorText.startsWith('\n') ? '\n' : ''}${safe(editorText)}</textarea></label>
 <p>Use blank lines between paragraphs. A line of three asterisks makes a scene break.</p>
 <div class="actions"><button class="button" name="intent" value="draft">Save draft</button>
 <button class="button" name="intent" value="preview" formtarget="_blank">Preview unsaved chapter</button>
-<button class="button primary" name="intent" value="publish">Publish chapter</button>
+${loadedAlternative ? '' : '<button class="button primary" name="intent" value="publish">Publish chapter</button>'}
 ${chapter ? `<a href="${editor}?chapter=${chapter.slug}&amp;view=preview">Preview saved draft</a>
 <a href="${editor}?chapter=${chapter.slug}&amp;view=alternatives">Chapter alternatives</a>` : ''}
 ${selected?.sourceDigest ? `<a href="${editor}?chapter=${chapter.slug}&amp;view=fork-base">Preview edition base</a>` : ''}
