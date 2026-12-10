@@ -873,7 +873,7 @@ test('the owner can upload, preview, publish and withdraw a chapter from a real 
   await page.getByLabel('Novel title').fill('Browser import');
   const manuscript = 'Prologue\n\nSynthetic opening.\n\n# Chapter II: Echo\nA separate scene.';
   const manuscriptFile = page.getByLabel('Load manuscript files', { exact: true });
-  const manuscriptEditor = page.getByLabel('Manuscript', { exact: true });
+  const manuscriptEditor = page.locator('textarea[name="source"]');
   await manuscriptFile.setInputFiles({
     name: 'too-large.txt', mimeType: 'text/plain', buffer: Buffer.alloc(720001, 'a')
   });
@@ -895,6 +895,16 @@ test('the owner can upload, preview, publish and withdraw a chapter from a real 
   assert.equal((await fetch(origin + '/novels/browser-import')).status, 404);
   await page.getByRole('button', { name: 'Preview manuscript' }).click();
   await page.getByText('Unpublished draft preview', { exact: true }).waitFor();
+  await manuscriptEditor.click();
+  const manuscriptPreviewUrl = page.url();
+  const warning = page.waitForEvent('dialog', { timeout: 3000 });
+  const leavingPreview = page.getByRole('link', { name: 'Manage novels' }).click();
+  const dialog = await warning;
+  assert.equal(dialog.type(), 'beforeunload');
+  await dialog.dismiss();
+  await leavingPreview;
+  assert.equal(page.url(), manuscriptPreviewUrl);
+  assert.equal(await manuscriptEditor.inputValue(), manuscript);
   const chapterPreviewDetails = page.locator('details').filter({ hasText: /Echo · Lines/ });
   await chapterPreviewDetails.locator('summary').click();
   assert.equal(await chapterPreviewDetails.getAttribute('open'), '');

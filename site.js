@@ -190,7 +190,7 @@ if (fileInput) {
     event.returnValue = true;
   };
   const syncGuard = () => {
-    if (form.hasAttribute('data-unsaved-draft-copy') ||
+    if (form.matches('[data-unsaved-draft-copy], [data-unsaved-manuscript]') ||
         fields.some((field, index) => value(field) !== initialValues[index])) {
       window.addEventListener('beforeunload', guard);
     } else {
