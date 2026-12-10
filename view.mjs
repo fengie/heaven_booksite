@@ -669,19 +669,21 @@ ${safe(checkpoint.body)}</textarea></label>
   </section>`, links, true);
 }
 
-export function studio(records, selected, links, message = '', { loadedAlternative } = {}) {
+export function studio(records, selected, links, message = '', { loadedAlternative, recoveredDraft } = {}) {
   const novel = links.novel;
   const editor = studioUrl(novel);
   const chapter = selected?.draft;
+  const fields = recoveredDraft ?? chapter;
+  const unsavedCopy = loadedAlternative || recoveredDraft;
   const draftReview = selected && chapterReviewSnapshot(selected, novel?.slug ?? '.original', 'draft');
-  const editorText = loadedAlternative?.body ?? chapter?.body ?? '';
-  const sample = chapter ?? { number: null, title: 'Chapter title' };
+  const editorText = loadedAlternative?.body ?? fields?.body ?? '';
+  const sample = fields ?? { number: null, title: 'Chapter title' };
   const openingLabel = opening => opening[0].toUpperCase() + opening.slice(1);
   const openingOptions = Object.keys(chapterOpenings).map(opening =>
-    `<option value="${opening}"${chapter?.opening === opening ? ' selected' : ''}>${openingLabel(opening)}</option>`).join('');
+    `<option value="${opening}"${fields?.opening === opening ? ' selected' : ''}>${openingLabel(opening)}</option>`).join('');
   const openingExamples = Object.keys(chapterOpenings).map(opening =>
     `<section class="opening-example"><div class="opening-example-label"><h2>${openingLabel(opening)}</h2>
-<button type="button" class="button" data-choose-opening="${opening}" aria-pressed="${chapter?.opening === opening}" hidden>Use ${openingLabel(opening)}</button></div>
+<button type="button" class="button" data-choose-opening="${opening}" aria-pressed="${fields?.opening === opening}" hidden>Use ${openingLabel(opening)}</button></div>
 ${chapterHeading(sample, opening, 'h3')}</section>`).join('');
   const chapterList = records.map(record => {
     const current = record.draft.slug === chapter?.slug ? ' aria-current="page"' : '';
@@ -698,6 +700,14 @@ ${novel ? `<h2>${safe(novel.title)}</h2>` : ''}<p class="actions">${novel?.owner
   <a href="${editor}?view=draft-export&amp;draftSet=current">Download saved drafts</a>
   <a href="${editor}?view=draft-export">Download preferred versions</a>` : ''}${novel?.importedManuscript ? ` <a href="${editor}?view=import-source">Download imported source</a>` : ''}</p>
 ${message ? `<p role="status" class="notice">${safe(message)}</p>` : ''}
+${recoveredDraft ? `<section class="notice"><h2>Chapter changed in another session</h2>
+<p>Your edits are in the editor below. Saving replaces the private draft. The published chapter stays as it is.</p>
+<p>Latest saved: ${chapterName(chapter)} · ${safe(chapter.title)} · ${safe(chapter.opening ?? 'automatic')} opening${chapter.illustration ? ' · illustration space reserved' : ''}</p>
+${chapterDifferences(chapter, recoveredDraft, { summary: 'Compare with the latest saved draft',
+  leftLabel: 'Latest saved text', rightLabel: 'Your recovered text', matchText: 'The paragraphs match.' })}
+<form method="get" action="${editor}" data-discard-draft-copy>
+<input type="hidden" name="chapter" value="${chapter.slug}">
+<button class="button" type="submit">Discard recovery and open saved draft</button></form></section>` : ''}
 ${loadedAlternative ? `<div class="notice"><p role="status">Unsaved text from ${safe(loadedAlternative.name)}. Save draft to replace the current draft.</p>
 <form method="get" action="${editor}" data-discard-draft-copy>
 <input type="hidden" name="chapter" value="${chapter.slug}">
@@ -709,22 +719,22 @@ ${records.length ? `<div class="index-search" data-studio-chapter-search hidden>
 <input type="search" id="studio-chapter-search" placeholder="Title or chapter number" autocomplete="off">
 </div><p class="index-status" role="status" data-studio-chapter-status></p>
 <ul data-studio-chapter-list>${chapterList}</ul>` : '<p>No chapters yet.</p>'}</aside>
-<div><form method="post" action="${editor}" rel="noopener"${loadedAlternative ? ' data-unsaved-draft-copy' : ''}>
+<div><form method="post" action="${editor}" rel="noopener"${unsavedCopy ? ' data-unsaved-draft-copy' : ''}>
 <input type="hidden" name="revision" value="${safe(selected?.revision)}">
-<div class="fields"><label>Chapter number<input name="number" type="number" min="0" max="10000" required value="${safe(chapter?.number)}"></label>
+<div class="fields"><label>Chapter number<input name="number" type="number" min="0" max="10000" required value="${safe(fields?.number)}"></label>
 <label>Chapter URL slug<input name="slug" required maxlength="96" pattern="[a-z0-9]+(-[a-z0-9]+)*" ${chapter ? 'readonly' : ''} value="${safe(chapter?.slug)}"></label></div>
-<label>Title<input name="title" required maxlength="160" value="${safe(chapter?.title)}"></label>
+<label>Title<input name="title" required maxlength="160" value="${safe(fields?.title)}"></label>
 <label>Chapter opening<select name="opening"><option value="">Automatic</option>${openingOptions}</select></label>
 <details class="opening-comparison" data-opening-comparison>
 <summary>Compare chapter openings</summary>${openingExamples}</details>
-<label class="illustration-option"><input type="checkbox" name="illustration" value="yes"${chapter?.illustration === true ? ' checked' : ''}> Reserve space for a chapter illustration</label>
+<label class="illustration-option"><input type="checkbox" name="illustration" value="yes"${fields?.illustration === true ? ' checked' : ''}> Reserve space for a chapter illustration</label>
 <label>Load manuscript file<input type="file" accept=".txt,.md,text/plain,text/markdown" data-import="body"></label>
 <p data-file-status role="status"></p>
 <label>Chapter text<textarea name="body" rows="16" required maxlength="180000">${editorText.startsWith('\n') ? '\n' : ''}${safe(editorText)}</textarea></label>
 <p>Use blank lines between paragraphs. A line of three asterisks makes a scene break.</p>
-<div class="actions"><button class="button" name="intent" value="draft">Save draft</button>
+<div class="actions"><button class="button" name="intent" value="draft">${recoveredDraft ? 'Save recovered draft' : 'Save draft'}</button>
 <button class="button" name="intent" value="preview" formtarget="_blank">Preview unsaved chapter</button>
-${loadedAlternative ? '' : '<button class="button primary" name="intent" value="publish">Publish chapter</button>'}
+${unsavedCopy ? '' : '<button class="button primary" name="intent" value="publish">Publish chapter</button>'}
 ${chapter ? `<a href="${editor}?chapter=${chapter.slug}&amp;view=preview">Preview saved draft</a>
 <a href="${editor}?chapter=${chapter.slug}&amp;view=alternatives">Chapter alternatives</a>` : ''}
 ${selected?.sourceDigest ? `<a href="${editor}?chapter=${chapter.slug}&amp;view=fork-base">Preview edition base</a>` : ''}

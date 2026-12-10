@@ -561,19 +561,31 @@ test('the owner can upload, preview, publish and withdraw a chapter from a real 
   }
   const unsaved = 'Synthetic unsaved edit from a second tab.\n\nKeep both paragraphs.';
   await stalePage.getByLabel('Chapter text').fill(unsaved);
+  await stalePage.getByLabel('Chapter number').fill('42');
+  await stalePage.getByLabel('Title', { exact: true }).fill('Recovered working title');
+  await stalePage.getByLabel('Chapter opening').selectOption('register');
+  await stalePage.getByLabel('Reserve space for a chapter illustration').check();
   const [conflict] = await Promise.all([
     stalePage.waitForResponse(response => response.request().method() === 'POST' && response.status() === 409),
-    stalePage.getByRole('button', { name: 'Save draft' }).click()
+    stalePage.getByRole('button', { name: 'Publish chapter', exact: true }).click()
   ]);
   assert.equal(conflict.headers()['cache-control'], 'no-store');
-  const recovery = stalePage.getByLabel('Unsaved chapter text');
+  const recovery = stalePage.getByLabel('Chapter text');
   assert.equal(await recovery.inputValue(), unsaved);
-  assert.equal(await recovery.getAttribute('readonly'), '');
+  assert.equal(await recovery.getAttribute('readonly'), null);
+  assert.equal(await stalePage.getByLabel('Chapter number').inputValue(), '42');
+  assert.equal(await stalePage.getByLabel('Title', { exact: true }).inputValue(), 'Recovered working title');
+  assert.equal(await stalePage.getByLabel('Chapter opening').inputValue(), 'register');
+  assert.equal(await stalePage.getByLabel('Reserve space for a chapter illustration').isChecked(), true);
+  assert.equal(await stalePage.getByRole('button', { name: 'Publish chapter', exact: true }).count(), 0);
+  await stalePage.getByText('Compare with the latest saved draft', { exact: true }).click();
+  assert.match(await stalePage.locator('.difference-left').first().innerText(), /Revised ending/);
+  assert.doesNotMatch(await (await fetch(origin + chapter)).text(), /Recovered working title|Synthetic unsaved edit/);
   for (const width of [1200, 320]) {
     await stalePage.setViewportSize({ width, height: 840 });
     assert.ok(await stalePage.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   }
-  await stalePage.getByRole('link', { name: 'Open latest saved chapter' }).click();
+  await stalePage.getByRole('button', { name: 'Discard recovery and open saved draft' }).click();
   assert.match(await stalePage.getByLabel('Chapter text').inputValue(), /Revised ending\.$/);
   assert.equal(await stalePage.getByLabel('Chapter opening').inputValue(), '');
   await stalePage.close();

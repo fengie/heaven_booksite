@@ -12,6 +12,8 @@ Use **Read left version** or **Read right version** to read the current text in 
 
 If another tab saves first, open the conflict comparison to see the changed paragraphs in the latest saved text and your unsaved edit. Copy individual passages or load the full edit into its original comparison pane, then save when you are ready.
 
+If a chapter editor save or publish attempt conflicts, Booksite reopens your submitted fields in the editor and shows the latest saved draft for comparison. **Save recovered draft** updates only the private draft. You can also discard the recovery and reopen the saved draft.
+
 Choose **Compare current edits** to compare both open panes before saving. The browser compares the text locally and leaves both editors intact. Open **Highlighted differences in saved versions** to compare the saved paragraphs. Both views group adjacent additions, removals and rewrites. Very large unmatched sections appear as one block with both versions intact.
 
 Use **Download saved drafts** for a private text copy of the edition’s current chapter drafts in reading order. **Download preferred versions** uses each preferred alternative where one is set and otherwise uses the current draft. Both downloads contain chapter text and headings. Alternative histories and worldbuilding stay in the studio.

@@ -483,7 +483,12 @@ export function createBooksite({ directory, origin, ownerToken, allowLoopbackPre
           if (!input) return failure(400, 'Check the chapter fields', 'Use a unique chapter slug, a title, and a text file within the upload limit.');
           if (input.intent === 'preview') return send(200, draftPreview(input.chapter, scopedNavigation, { unsaved: true }), noStore);
           const saved = await active.save(input.slug, input.chapter, input.intent, input.revision);
-          if (!saved) return send(409, studioConflict(input.slug, input.chapter, scopedNavigation), noStore);
+          if (!saved) {
+            const current = input.chapter && input.revision ? await active.read(input.slug) : null;
+            if (!current) return send(409, studioConflict(input.slug, input.chapter, scopedNavigation), noStore);
+            const records = (await active.list()).sort((a, b) => a.draft.number - b.draft.number);
+            return send(409, studio(records, current, scopedNavigation, '', { recoveredDraft: input.chapter }), noStore);
+          }
           return send(303, '', { ...noStore, Location: route + '?chapter=' + input.slug + '&status=' + input.intent });
         }
         if (!reading) return allowRead();
