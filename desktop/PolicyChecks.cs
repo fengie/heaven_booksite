@@ -83,6 +83,22 @@ internal static class PolicyChecks
         var sha = new string('a', 40);
         using var valid = new HttpClient(new Fixture("fengie/heaven_booksite", sha));
         Require(await BackendProbe.ReadAsync(valid, origin, "fengie/heaven_booksite", default) == sha, "revision");
+        Require(await BackendProbe.VerifyAsync(valid, origin, "fengie/heaven_booksite", sha, default) ==
+            new BackendVerification(0, "verified", sha), "trust, exact revision and anonymous studio denial");
+        Require(await BackendProbe.VerifyAsync(valid, origin, "fengie/heaven_booksite", "bad", default) ==
+            new BackendVerification(2, "invalid-expected-revision"), "invalid expected revision");
+        Require(await BackendProbe.VerifyAsync(valid, origin, "fengie/heaven_booksite", new string('b', 40), default) ==
+            new BackendVerification(4, "revision-mismatch", sha), "different installed revision");
+        using var publicStudio = new HttpClient(new Fixture("fengie/heaven_booksite", sha, studioPublic: true));
+        Require(await BackendProbe.VerifyAsync(publicStudio, origin, "fengie/heaven_booksite", sha, default) ==
+            new BackendVerification(5, "studio-denial-unverified", sha), "anonymous studio exposure");
+        using var cachedStudio = new HttpClient(new Fixture("fengie/heaven_booksite", sha, studioCached: true));
+        Require(await BackendProbe.VerifyAsync(cachedStudio, origin, "fengie/heaven_booksite", sha, default) ==
+            new BackendVerification(5, "studio-denial-unverified", sha), "cached studio denial");
+        using var untrusted = new HttpClient(new Fixture("fengie/heaven_booksite", sha, tlsError: true));
+        Require(await BackendProbe.VerifyAsync(untrusted, origin, "fengie/heaven_booksite", sha, default) ==
+            new BackendVerification(6, "https-trust-unverified"), "trusted HTTPS required");
+
         foreach (var fixture in new[] {
             new Fixture("wrong/product", sha), new Fixture("fengie/heaven_booksite", "unknown"),
             new Fixture("fengie/heaven_booksite", sha, cached: true),
@@ -235,10 +251,19 @@ internal static class PolicyChecks
     }
 
     private sealed class Fixture(string repository, string sha, bool cached = false,
-        bool redirect = false, bool oversized = false) : HttpMessageHandler
+        bool redirect = false, bool oversized = false, bool studioPublic = false, bool studioCached = false,
+        bool tlsError = false) : HttpMessageHandler
     {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
         {
+            if (tlsError) throw new HttpRequestException(HttpRequestError.SecureConnectionError, "Synthetic private error.");
+            if (request.RequestUri!.AbsolutePath == "/studio")
+            {
+                var studio = new HttpResponseMessage(studioPublic ? HttpStatusCode.OK : HttpStatusCode.Unauthorized);
+                studio.Headers.CacheControl = new System.Net.Http.Headers.CacheControlHeaderValue { NoStore = !studioCached };
+                return Task.FromResult(studio);
+            }
+
             var body = request.RequestUri!.AbsolutePath == "/healthz" ? "ok\n"
                 : oversized ? new string('x', 1025)
                 : $$"""{"repository":"{{repository}}","sha":"{{sha}}"}""";

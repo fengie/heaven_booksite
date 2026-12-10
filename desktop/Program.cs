@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Reflection;
+using System.Text.Json;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.WinForms;
 
@@ -8,6 +9,8 @@ namespace Heaven.Desktop;
 internal sealed record Product(string Name, string Id, string Repository, string? DefaultOrigin);
 internal static class Program
 {
+    private const string BooksiteRepository = "fengie/heaven_booksite";
+
     private static string? ReadDefaultOrigin() => typeof(Program).Assembly
         .GetCustomAttributes<AssemblyMetadataAttribute>()
         .SingleOrDefault(attribute => attribute.Key == "HeavenBooksiteDefaultOrigin")?.Value;
@@ -46,6 +49,25 @@ internal static class Program
             }
             catch { return 1; }
         }
+        if (args.Length == 3 && args[0] == "--verify-origin")
+        {
+            BackendVerification result;
+            try
+            {
+                result = BackendProbe.VerifyAsync(OriginPolicy.Parse(args[1]), BooksiteRepository,
+                    args[2], default).GetAwaiter().GetResult();
+            }
+            catch (ArgumentException) { result = new(2, "invalid-origin"); }
+            catch { result = new(3, "backend-unavailable"); }
+            Console.WriteLine(JsonSerializer.Serialize(new
+            {
+                scope = "anonymous-windows-client",
+                status = result.Status,
+                sourceSha = result.SourceSha
+            }));
+            return result.ExitCode;
+        }
+
         if (args.Length is 3 or 5 && args[0] == "--verify-release")
         {
             // Deliberately explicit and verification-only. The ordinary GUI
@@ -102,7 +124,7 @@ internal static class Program
         }
         if (args.Length != 0) return 2;
         ApplicationConfiguration.Initialize();
-        Application.Run(new DesktopHost(new Product("Heaven Booksite", "HeavenBooksite", "fengie/heaven_booksite", ReadDefaultOrigin())));
+        Application.Run(new DesktopHost(new Product("Heaven Booksite", "HeavenBooksite", BooksiteRepository, ReadDefaultOrigin())));
         return 0;
     }
 }
