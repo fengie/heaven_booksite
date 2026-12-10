@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { createBooksite } from '../server.mjs';
-import { planManuscript } from '../manuscript-import.mjs';
+import { combineManuscriptFiles, planManuscript } from '../manuscript-import.mjs';
 
 test('author studio HTTP is available only as an explicitly selected loopback preview', () => {
   const ownerToken = 'synthetic-owner-token-for-test-only-1234';
@@ -183,6 +183,20 @@ test('compiled manuscript plans preserve text and refuse uncertain destinations'
     '# Chapter 1\n', '# Chapter 10001\nBeyond limit', '# Chapter 1\n' + 'x'.repeat(180000),
     '# Chapter 1\nInvalid\u0000', Array.from({ length: 49 }, (_, i) => '# Chapter ' + (i + 1) + '\nScene').join('\n')
   ]) assert.ok(planManuscript(text).problem);
+});
+
+test('separate manuscript files are assembled by headings without changing their chapter text', () => {
+  const first = '\uFEFF# Chapter I: First\r\nOpening text.';
+  const second = '# Chapter 2: Second\nSecond text.';
+  const last = '# Chapter III\nClosing text.';
+  const combined = combineManuscriptFiles([last, first, second]);
+  assert.equal(combined.source, first.slice(1).replaceAll('\r\n', '\n') + '\n\n' + second + '\n\n' + last);
+  assert.deepEqual(combined.chapters.map(({ chapter }) => [chapter.number, chapter.body]),
+    [[1, 'Opening text.'], [2, 'Second text.'], [3, 'Closing text.']]);
+  assert.match(combineManuscriptFiles([second, '# Chapter II\nDifferent edition.']).problem, /overlap/);
+  assert.match(combineManuscriptFiles([first + '\n\n' + last, second]).problem, /overlap/);
+  assert.equal(combineManuscriptFiles([last, 'No heading.']).fileIndex, 1);
+  assert.match(combineManuscriptFiles([first + '\n\n```\nUnclosed code.', second]).problem, /changes a chapter boundary/);
 });
 
 test('author reviews and atomically imports a manuscript into a new private novel', async t => {

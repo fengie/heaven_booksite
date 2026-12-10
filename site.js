@@ -100,21 +100,41 @@ if (fileInput) {
   window.addEventListener('pageshow', syncGuard);
   syncGuard();
   fileInput.addEventListener('change', async () => {
-    const file = fileInput.files[0];
-    if (!file) return;
+    const files = Array.from(fileInput.files);
+    if (!files.length) return;
+    const current = () => fileInput.files.length === files.length &&
+      files.every((file, index) => fileInput.files[index] === file);
     const rejectFile = message => {
-      if (fileInput.files[0] !== file) return;
+      if (!current()) return;
       fileInput.value = '';
       status.textContent = message;
     };
     const initialText = editor.value;
-    if (file.size > 720000) {
-      rejectFile('Choose a smaller text file.');
+    if (files.reduce((bytes, file) => bytes + file.size, 0) > 720000) {
+      rejectFile(files.length === 1 ? 'Choose a smaller text file.' : 'Choose fewer or smaller text files.');
       return;
     }
     try {
-      const text = await file.text();
-      if (fileInput.files[0] !== file) return;
+      let text;
+      if (files.length === 1) text = await files[0].text();
+      else {
+        const { combineManuscriptFiles, maxManuscriptChapters } = await import('/manuscript-import.mjs');
+        if (!current()) return;
+        if (files.length > maxManuscriptChapters) {
+          rejectFile('Choose up to 48 text files.');
+          return;
+        }
+        const decoder = new TextDecoder('utf-8', { fatal: true });
+        const inputs = await Promise.all(files.map(async file => decoder.decode(await file.arrayBuffer())));
+        const plan = combineManuscriptFiles(inputs);
+        if (plan.problem) {
+          const file = files[plan.fileIndex];
+          rejectFile(file ? file.name + ': ' + plan.problem : plan.problem);
+          return;
+        }
+        text = plan.source;
+      }
+      if (!current()) return;
       if (editor.value !== initialText) {
         rejectFile('The editor changed while the file was loading. Choose the file again to import it.');
         return;
@@ -125,7 +145,9 @@ if (fileInput) {
       }
       editor.value = text;
       syncGuard();
-      status.textContent = 'File loaded into the editor. Review it before saving or publishing.';
+      status.textContent = files.length === 1
+        ? 'File loaded into the editor. Review it before saving or publishing.'
+        : files.length + ' files loaded in chapter order. Review the text, then preview the chapters.';
     } catch {
       rejectFile('The file could not be opened.');
     }

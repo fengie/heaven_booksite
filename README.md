@@ -16,6 +16,8 @@ Open **Saved revisions** on an alternative to read its earlier text. **Restore a
 
 In **Manage novels → Import manuscript**, choose a local `.txt` or `.md` manuscript or paste its text. Use standalone Prologue or numbered chapter headings, including standard Roman numerals such as Chapter XII. Markdown headings also work. Preview every proposed chapter before creating a private novel. Text before the first heading, malformed or out-of-order numbers, duplicate chapter numbers, and empty chapters require correction. The novel retains the normalized import source, available from **Download imported source** in its private studio.
 
+You can also choose several local chapter files in a single selection. Put an explicit heading in each file. Booksite orders complete chapter ranges in your browser and asks you to review the combined text before preview. Keep separate editions in separate imports when they use the same chapter numbers. For Google Docs, download local plain text or Markdown copies using **File → Download**. [Supported Google Docs export formats](https://developers.google.com/workspace/drive/api/guides/ref-export-formats)
+
 Use **Manage novels → Compare editions** to compare saved drafts from two novels you author. Select the corresponding chapters yourself, including split chapters or an unmatched passage. The comparison reads the saved revisions and does not change either edition or its published chapters.
 
 Name and save a reviewed chapter selection to reopen it from **Saved correspondences**. If one of the chapters changes, Booksite shows the current text and marks the correspondence as changed. Review the new comparison before saving a new correspondence.

@@ -678,7 +678,7 @@ test('the owner can upload, preview, publish and withdraw a chapter from a real 
   await page.getByLabel('New novel slug').fill('browser-import');
   await page.getByLabel('Novel title').fill('Browser import');
   const manuscript = 'Prologue\n\nSynthetic opening.\n\n# Chapter II: Echo\nA separate scene.';
-  const manuscriptFile = page.getByLabel('Load manuscript file');
+  const manuscriptFile = page.getByLabel('Load manuscript files', { exact: true });
   const manuscriptEditor = page.getByLabel('Manuscript', { exact: true });
   await manuscriptFile.setInputFiles({
     name: 'too-large.txt', mimeType: 'text/plain', buffer: Buffer.alloc(720001, 'a')
@@ -689,6 +689,14 @@ test('the owner can upload, preview, publish and withdraw a chapter from a real 
     name: 'compiled.md', mimeType: 'text/markdown', buffer: Buffer.from(manuscript)
   });
   await page.getByText('File loaded into the editor.', { exact: false }).waitFor();
+  assert.equal(await manuscriptEditor.inputValue(), manuscript);
+  const exportedChapter = (name, text) => ({ name, mimeType: 'text/plain', buffer: Buffer.from(text) });
+  const secondFile = exportedChapter('later.txt', '# Chapter II: Echo\nA separate scene.');
+  await manuscriptFile.setInputFiles([secondFile, exportedChapter('same-number.txt', '# Chapter 2\nDifferent edition.')]);
+  await page.getByRole('status').filter({ hasText: 'Chapter numbers overlap' }).waitFor();
+  assert.equal(await manuscriptEditor.inputValue(), manuscript, 'a rejected selection leaves the previous text in place');
+  await manuscriptFile.setInputFiles([secondFile, exportedChapter('opening.txt', 'Prologue\n\nSynthetic opening.')]);
+  await page.getByText('2 files loaded in chapter order.', { exact: false }).waitFor();
   assert.equal(await manuscriptEditor.inputValue(), manuscript);
   assert.equal((await fetch(origin + '/novels/browser-import')).status, 404);
   await page.getByRole('button', { name: 'Preview manuscript' }).click();

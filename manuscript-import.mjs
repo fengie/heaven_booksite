@@ -1,5 +1,5 @@
 export const maxManuscriptLength = 180000;
-const maxChapters = 48;
+export const maxManuscriptChapters = 48;
 const chapterHeading = /^(?:#{1,6}[ \t]+)?(?:chapter[ \t]+([0-9]{1,5}|[IVXLCDM]+)|(prologue))(?:(?:[ \t]*[:.\u2013\u2014-][ \t]*(.+))|\.)?[ \t]*$/i;
 const apparentHeading = /^(?:#{1,6}[ \t]+)?chapter[ \t]+(?:[0-9]|[IVXLCDM]+\b)/i;
 const standardRoman = /^M{0,3}(?:CM|CD|D?C{0,3})(?:XC|XL|L?X{0,3})(?:IX|IV|V?I{0,3})$/;
@@ -54,7 +54,7 @@ export function planManuscript(input) {
     if (number > 10000 || title.length > 160 || (headings.length && number <= headings.at(-1).number))
       return { problem: 'Check the number, order or title of the heading on line ' + (index + 1) + '.' };
     headings.push({ index, number, title });
-    if (headings.length > maxChapters) return { problem: 'Use up to 48 chapters in one import.' };
+    if (headings.length > maxManuscriptChapters) return { problem: 'Use up to 48 chapters in one import.' };
   }
   if (!headings.length) return { problem: 'Add a Prologue or numbered Chapter heading before the first passage.' };
   if (lines.slice(0, headings[0].index).some(line => line.trim()))
@@ -68,4 +68,26 @@ export function planManuscript(input) {
       range: { headingLine: index + 1, lastLine: end } });
   }
   return { source, chapters };
+}
+
+export function combineManuscriptFiles(files) {
+  if (!files.length || files.length > maxManuscriptChapters)
+    return { problem: 'Choose up to 48 text files.' };
+  const plans = [];
+  for (const [index, text] of files.entries()) {
+    const plan = planManuscript(text);
+    if (plan.problem) return { problem: plan.problem, fileIndex: index };
+    plans.push(plan);
+  }
+  plans.sort((left, right) => left.chapters[0].chapter.number - right.chapters[0].chapter.number);
+  for (let index = 1; index < plans.length; index++) {
+    if (plans[index - 1].chapters.at(-1).chapter.number >= plans[index].chapters[0].chapter.number)
+      return { problem: 'Chapter numbers overlap across the selected files. Use separate imports for different editions.' };
+  }
+  const combined = planManuscript(plans.map(plan => plan.source).join('\n\n'));
+  if (combined.problem) return combined;
+  const expected = plans.flatMap(plan => plan.chapters.map(({ chapter }) => chapter));
+  if (JSON.stringify(combined.chapters.map(({ chapter }) => chapter)) !== JSON.stringify(expected))
+    return { problem: 'Combining the files changes a chapter boundary. Check the text at the end of each file.' };
+  return combined;
 }
