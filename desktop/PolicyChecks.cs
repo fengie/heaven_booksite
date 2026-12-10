@@ -23,6 +23,7 @@ internal static class PolicyChecks
             savedOrigin + "/", "explicit override takes precedence");
         Require(OriginPolicy.SelectStartupOrigin(savedOrigin, null)?.Origin.AbsoluteUri ==
             savedOrigin + "/", "existing saved origin remains supported");
+        VerifySavedOriginReplacement(OriginPolicy.Parse(savedOrigin), OriginPolicy.Parse(releaseOrigin));
         foreach (var badOrigin in new[] { "", "http://release.example.test", "https://release.example.test/studio",
             "https://user:secret@release.example.test/", "https://release.example.test/?secret=x" })
         {
@@ -161,6 +162,32 @@ internal static class PolicyChecks
 
     // The packaged self-test uses only synthetic HTTP. No GitHub credentials,
     // real downloads, installed update, or production endpoint is contacted.
+    private static void VerifySavedOriginReplacement(OriginPolicy original, OriginPolicy updated)
+    {
+        var directory = Directory.CreateTempSubdirectory("booksite-origin-test-");
+        var target = Path.Combine(directory.FullName, "origin.txt");
+        try
+        {
+            Require(original.TrySaveOverride(directory.FullName), "first origin save");
+            using (File.Open(target, FileMode.Open, FileAccess.Read, FileShare.Read))
+            {
+                Require(!updated.TrySaveOverride(directory.FullName), "locked origin save is refused");
+                Require(File.ReadAllText(target) == original.Origin.AbsoluteUri, "failed save keeps previous origin");
+            }
+            Require(Directory.GetFileSystemEntries(directory.FullName).SequenceEqual(new[] { target }),
+                "failed save cleans its temporary file");
+            Require(updated.TrySaveOverride(directory.FullName), "confirmed origin can be replaced");
+            Require(File.ReadAllText(target) == updated.Origin.AbsoluteUri, "replacement stores the complete address");
+            Require(Directory.GetFileSystemEntries(directory.FullName).SequenceEqual(new[] { target }),
+                "successful save leaves one origin file");
+        }
+        finally
+        {
+            File.Delete(target);
+            directory.Delete();
+        }
+    }
+
     private static async Task VerifyReleaseDiscoveryAsync()
     {
         const string source = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";

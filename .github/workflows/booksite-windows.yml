@@ -112,7 +112,18 @@ jobs:
           $process = [System.Diagnostics.Process]::Start($start)
           try {
             if (-not $process.WaitForExit(260000)) { $process.Kill($true); throw 'Retained release installation fixture timed out.' }
-            if ($process.ExitCode -ne 0) { throw 'Retained release native installation fixture failed.' }
+            if ($process.ExitCode -ne 0) {
+              $reason = switch ($process.ExitCode) {
+                2 { 'invalid fixture arguments' }
+                11 { 'provider transport or HTTP refusal' }
+                12 { 'operation cancelled or deadline exceeded' }
+                13 { 'release identity, provenance or content verification refused' }
+                14 { 'filesystem permission refused' }
+                15 { 'filesystem or verifier I/O failed' }
+                default { 'unclassified fixture failure' }
+              }
+              throw "Retained release native installation fixture failed: $reason (exit $($process.ExitCode))."
+            }
           } finally { $process.Dispose() }
           Write-Host 'Exact retained v0.1.0 signed release, installed self-test, selected payload and disposable cleanup verified.'
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9

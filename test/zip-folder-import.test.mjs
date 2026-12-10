@@ -1,0 +1,113 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { unpackFolderExport } from '../document-sources/binary-extractors.mjs';
+import { createBooksite } from '../server.mjs';
+
+const python = process.platform === 'win32' ? 'python' : 'python3';
+const available = spawnSync(python, ['--version'], { stdio: 'ignore' }).status === 0;
+const skip = !available && process.env.BOOKSITE_REQUIRE_NATIVE_DOCUMENT_PARSERS !== '1';
+function zip(entries) {
+  const result = spawnSync(python, ['-c', 'import base64,io,json,sys,zipfile\nout=io.BytesIO()\nwith zipfile.ZipFile(out,"w",zipfile.ZIP_DEFLATED) as z:\n for name,data in json.load(sys.stdin): z.writestr(name,base64.b64decode(data))\nsys.stdout.buffer.write(out.getvalue())'], {
+    input: JSON.stringify(entries.map(([name, bytes]) => [name, Buffer.from(bytes).toString('base64')])),
+    maxBuffer: 4 * 1024 * 1024,
+  });
+  assert.equal(result.status, 0);
+  return result.stdout;
+}
+
+test('folder ZIP transport preserves exact member paths and bytes without disk extraction', { skip }, async () => {
+  const bytes = zip([['Edition/Arc I/first.txt', 'Chapter 1\nPrivate passage.'],
+    ['Edition/Arc II/second.md', '# Chapter 2\nSecond passage.'],
+    ['Edition/Reference/note.bin', Buffer.from([0, 255, 17])]]);
+  const result = await unpackFolderExport(bytes);
+  assert.deepEqual(result.map(x => x.path), [
+    ['Edition', 'Arc I', 'first.txt'], ['Edition', 'Arc II', 'second.md'], ['Edition', 'Reference', 'note.bin'],
+  ]);
+  assert.deepEqual(result[2].bytes, Buffer.from([0, 255, 17]));
+  for (const bad of [
+    zip([['../escape.txt', 'x']]),
+    zip([['same.txt', 'x'], ['same.txt', 'y']]),
+    zip(Array.from({ length: 128 }, (_, i) => ['folder/' + i + '.txt', 'x'])),
+    Buffer.from('not an archive'),
+  ]) {
+    await assert.rejects(unpackFolderExport(bad));
+  }
+});
+
+test('one uploaded Drive-export folder ZIP becomes private chapters and a reversible source archive', { skip }, async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'booksite-folder-export-'));
+  const ownerToken = 'synthetic-owner-token-for-folder-test-1234';
+  const authorization = 'Basic ' + Buffer.from('owner:' + ownerToken).toString('base64');
+  const origin = 'https://folder.example.test';
+  const server = createBooksite({ directory, origin, ownerToken });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(async () => {
+    await new Promise(resolve => server.close(resolve));
+    await rm(directory, { recursive: true, force: true, maxRetries: 3 });
+  });
+  const url = 'http://127.0.0.1:' + server.address().port;
+  const base = '/studio/novels?view=bulk-sources';
+  const draft = '/studio/novels/drive-folder';
+  const first = '# Chapter 1: Opening\n\nPrivate opening.';
+  const second = '# Chapter 2: Later\n\nPrivate ending.';
+  const docx = zip([
+    ['[Content_Types].xml', '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"/>'],
+    ['word/document.xml', '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>Chapter 3: Last</w:t></w:r></w:p><w:p><w:r><w:t>Last passage.</w:t></w:r></w:p></w:body></w:document>'],
+  ]);
+  const archive = zip([
+    ['Draft/Arc 1/first.txt', first],
+    ['Draft/Arc 2/second.md', second],
+    ['Draft/Arc 3/third.docx', docx],
+    ['Draft/Notes/idea.txt', 'A private reference, not a chapter.'],
+  ]);
+  const post = (action, body, headers = { authorization, origin }) => fetch(url + base + '&action=' + action, {
+    method: 'POST', redirect: 'manual', headers,
+    body: body instanceof FormData ? body : new URLSearchParams(body),
+  });
+  const upload = bytes => {
+    const form = new FormData();
+    form.append('files', new Blob([bytes], { type: 'application/zip' }), 'drive-export.zip');
+    return form;
+  };
+  assert.equal((await post('stage-local', upload(archive), { origin })).status, 401);
+  assert.equal((await post('stage-local', upload(archive), { authorization, origin: 'https://different.example' })).status, 403);
+  const rejected = await post('stage-local', upload(zip([['../escape.txt', 'not imported']])));
+  assert.equal(rejected.status, 400);
+  const staged = await post('stage-local', upload(archive));
+  assert.equal(staged.status, 200);
+  const html = await staged.text();
+  assert.match(html, /Sources \(5\)/);
+  assert.match(html, /drive-export.zip \/ Draft \/ Arc 3 \/ third.docx/);
+  assert.match(html, /FOLDER_EXPORT_ORIGINAL_RETAINED/);
+  assert.match(html, /A private reference, not a chapter/);
+  assert.match(html, /Last passage/);
+  const batch = html.match(/name="batch" value="([a-f0-9]{48})"/)?.[1];
+  assert.ok(batch);
+  const fields = { batch, slug: 'drive-folder', title: 'Private migration', synopsis: '',
+    'use-source-2-0': 'yes', 'use-source-3-0': 'yes', 'use-source-4-0': 'yes' };
+  const preview = await post('review', { ...fields, action: 'preview' });
+  assert.equal(preview.status, 200);
+  const previewHtml = await preview.text();
+  assert.match(previewHtml, /Proposed chapters \(3\)/);
+  const proof = previewHtml.match(/name="proof" value="([a-f0-9]{64})"/)?.[1];
+  assert.ok(proof);
+  assert.equal((await post('review', { ...fields, proof, action: 'commit' })).status, 303);
+  const get = (path, headers = { authorization }) => fetch(url + path, { headers });
+  assert.equal((await get('/novels/drive-folder', {})).status, 404);
+  const archivePath = draft + '?view=bulk-import-original&source=source-1';
+  assert.equal((await get(archivePath, {})).status, 401);
+  const original = await get(archivePath);
+  assert.equal(original.status, 200);
+  assert.match(original.headers.get('content-disposition'), /source-1\.zip/);
+  assert.deepEqual(Buffer.from(await original.arrayBuffer()), archive);
+  const originalDocx = await get(draft + '?view=bulk-import-original&source=source-4');
+  assert.deepEqual(Buffer.from(await originalDocx.arrayBuffer()), docx);
+  const referencePage = await get(draft + '?view=bulk-import-sources');
+  assert.match(await referencePage.text(), /A private reference, not a chapter/);
+  const saved = await get(draft + '?chapter=chapter-3');
+  assert.match(await saved.text(), /Last passage/);
+});

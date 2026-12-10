@@ -33,6 +33,37 @@ internal sealed class OriginPolicy
         return selected is null ? null : Parse(selected);
     }
 
+    internal bool TrySaveOverride(string directory)
+    {
+        var target = Path.Combine(directory, "origin.txt");
+        var temporary = Path.Combine(directory, ".origin-" + Guid.NewGuid().ToString("N") + ".tmp");
+        var owned = false;
+        try
+        {
+            using (var stream = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            {
+                owned = true;
+                stream.Write(Encoding.UTF8.GetBytes(Origin.AbsoluteUri));
+                stream.Flush(flushToDisk: true);
+            }
+            File.Move(temporary, target, overwrite: true);
+            owned = false;
+            return true;
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            return false;
+        }
+        finally
+        {
+            if (owned)
+            {
+                try { File.Delete(temporary); }
+                catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
+            }
+        }
+    }
+
     public bool Allows(string input) => TryHttps(input, out var uri) &&
         string.Equals(uri.IdnHost, Origin.IdnHost, StringComparison.OrdinalIgnoreCase) &&
         uri.Port == Origin.Port;

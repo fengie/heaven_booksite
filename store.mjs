@@ -233,7 +233,7 @@ export function createNovelCatalog(directory) {
     if (bytes.length !== record.size || createHash('sha256').update(bytes).digest('hex') !== record.sourceDigest)
       throw new Error('Invalid source bytes.');
     const extension = record.originalKind === 'google-docs' ? 'json' :
-      ({ text: 'txt', markdown: 'md', pdf: 'pdf', docx: 'docx', epub: 'epub' }[record.format] ?? 'bin');
+      ({ text: 'txt', markdown: 'md', pdf: 'pdf', docx: 'docx', epub: 'epub', zip: 'zip' }[record.format] ?? 'bin');
     return { id, extension, bytes };
   }
 

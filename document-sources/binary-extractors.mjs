@@ -3,6 +3,7 @@ import { fileURLToPath } from 'node:url';
 const helper = fileURLToPath(new URL('./parse-document.py', import.meta.url));
 const MAX_BYTES = 16 * 1024 * 1024;
 const MAX_OUTPUT = 8 * 1024 * 1024;
+const MAX_ARCHIVE_OUTPUT = 24 * 1024 * 1024;
 const MAX_ACTIVE = 2;
 let active = 0;
 
@@ -37,7 +38,7 @@ function invoke(format, bytes, { timeoutMs = 15000, python = process.platform ==
     child.stdout.on('data', bytes => {
       if (reason) return;
       length += bytes.length;
-      if (length > MAX_OUTPUT) { stop(failure('DOCUMENT_TEXT_LIMIT')); return; }
+      if (length > (format === 'zip' ? MAX_ARCHIVE_OUTPUT : MAX_OUTPUT)) { stop(failure('DOCUMENT_TEXT_LIMIT')); return; }
       chunks.push(bytes);
     });
     child.once('close', (code, signal) => {
@@ -61,4 +62,32 @@ function invoke(format, bytes, { timeoutMs = 15000, python = process.platform ==
 export function createNativeBinaryExtractors(options = {}) {
   return Object.freeze(Object.fromEntries(['pdf', 'docx', 'epub'].map(format =>
     [format, (bytes) => invoke(format, bytes, options)])));
+}
+
+
+// Decode the fixed parser's bounded archive transport and validate the
+// complete member list before handing it to the import transaction.
+export async function unpackFolderExport(bytes, options = {}) {
+  const result = await invoke('zip', bytes, options);
+  if (!Array.isArray(result?.members) || !result.members.length || result.members.length > 127)
+    throw failure('INVALID_ARCHIVE');
+  const seen = new Set();
+  let total = 0;
+  return result.members.map(member => {
+    const path = member?.path;
+    if (!Array.isArray(path) || !path.length || path.length > 128 ||
+        path.some(part => typeof part !== 'string' || !part || part === '.' || part === '..' ||
+          /[\\\/:\u0000-\u001f\u007f]/.test(part)) ||
+        path.join('/').length > 1024 || seen.has(path.join('/')) ||
+        !Number.isSafeInteger(member.size) || member.size < 0 ||
+        (total += member.size) > MAX_BYTES ||
+        typeof member.base64 !== 'string' ||
+        member.base64.length !== Math.ceil(member.size / 3) * 4)
+      throw failure('INVALID_ARCHIVE');
+    seen.add(path.join('/'));
+    const data = Buffer.from(member.base64, 'base64');
+    if (data.length !== member.size || data.toString('base64') !== member.base64)
+      throw failure('INVALID_ARCHIVE');
+    return { path: [...path], bytes: data };
+  });
 }

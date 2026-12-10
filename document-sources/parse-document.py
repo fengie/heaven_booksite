@@ -1,5 +1,6 @@
 """Bounded document text projection. No network, filesystem extraction or macros."""
 import io
+import base64
 import json
 import os
 import posixpath
@@ -48,6 +49,8 @@ def archive(data):
     total = 0
     for entry in entries:
         name = safe_name(entry.filename)
+        if entry.orig_filename != entry.filename:
+            fail()
         mode = (entry.external_attr >> 16) & 0xffff
         if (name in names or entry.flag_bits & 1 or
                 entry.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED) or
@@ -251,6 +254,29 @@ def epub(z):
         fail()
     return {"text": out.text(), "warnings": sorted(warnings), "ancillary": []}
 
+def folder_export(z):
+    # One Drive-downloaded ZIP is a transport container, not a manuscript.
+    # Keep every member's exact bytes and relative path. Do not extract to disk,
+    # follow links, or recursively expand a ZIP member. Reserve one source
+    # record for the original archive itself and enforce the same input cap.
+    members = [entry for entry in z.infolist() if not entry.is_dir()]
+    if not members or len(members) > 127:
+        fail()
+    total = 0
+    result = []
+    for entry in members:
+        total += entry.file_size
+        if total > MAX_INPUT:
+            fail()
+        path = safe_name(entry.filename)
+        data = read_entry(z, path)
+        result.append({
+            "path": path.split("/"),
+            "size": len(data),
+            "base64": base64.b64encode(data).decode("ascii"),
+        })
+    return {"members": result}
+
 def main():
     limits()
     if len(sys.argv) != 2:
@@ -260,13 +286,13 @@ def main():
         # PDF parser is the maintained distro Poppler executable. Replace this
         # process so timeout and resource limits apply to the actual parser.
         os.execvp("pdftotext", ["pdftotext", "-enc", "UTF-8", "-layout", "-nopgbrk", "-", "-"])
-    if fmt not in ("docx", "epub"):
+    if fmt not in ("docx", "epub", "zip"):
         fail()
     data = sys.stdin.buffer.read(MAX_INPUT + 1)
     if len(data) > MAX_INPUT:
         fail()
     with archive(data) as z:
-        result = docx(z) if fmt == "docx" else epub(z)
+        result = docx(z) if fmt == "docx" else epub(z) if fmt == "epub" else folder_export(z)
     print(json.dumps(result, ensure_ascii=False))
 
 if __name__ == "__main__":

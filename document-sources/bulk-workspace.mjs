@@ -1,7 +1,7 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { createDriveAuthorization } from './google-authorization.mjs';
 import { createGoogleDriveSource } from './google-drive.mjs';
-import { createNativeBinaryExtractors } from './binary-extractors.mjs';
+import { createNativeBinaryExtractors, unpackFolderExport } from './binary-extractors.mjs';
 import { extractDocumentSource } from './extract-text.mjs';
 import { maxManuscriptLength, maxManuscriptBytes, maxManuscriptChapters, planManuscript } from '../manuscript-import.mjs';
 import { validSlug, editionDigest } from '../store.mjs';
@@ -184,11 +184,11 @@ function renderStart(navigation, auth, connected, { listing, folder = 'root', pr
     '<label>Additional file or folder links / IDs<textarea name="roots" rows="3"></textarea></label>' +
     '<button class="button primary" type="submit">Review selected Drive sources</button></form>' : '';
   return layout('Import documents', '<section class="studio"><p><a href="/studio/novels">← Manage novels</a></p><h1>Import documents</h1>' +
-    '<p>Import a batch of existing manuscripts and reference documents into a new private edition. Preview everything before saving. Up to 128 files and 64 MiB per batch; 16 MiB per file.</p>' +
+    '<p>Import a batch of existing manuscripts and reference documents into a new private edition. Preview everything before saving. Up to 128 sources and 64 MiB per batch; 16 MiB per file or expanded ZIP folder.</p>' +
     (problem ? '<p class="notice" role="alert">' + safe(problem) + '</p>' : '') +
     '<form method="post" enctype="multipart/form-data" action="' + ROUTE + '&amp;action=stage-local">' +
-    '<h2>Upload local files</h2><label>Documents<input type="file" name="files" multiple required accept=".pdf,.docx,.epub,.txt,.md,.markdown"></label>' +
-    '<button type="submit" class="button primary">Review uploaded files</button></form>' +
+    '<h2>Upload local files</h2><label>Documents<input type="file" name="files" multiple required accept=".pdf,.docx,.epub,.txt,.md,.markdown,.zip"></label>' +
+    '<p>For an entire Drive folder, download it as a ZIP and upload that archive directly, without connecting an account. Folder paths and the original ZIP are retained.</p><button type="submit" class="button primary">Review uploaded files</button></form>' +
     '<h2>Google Drive</h2>' +
     (connectUrl ? '<p><a class="button primary" rel="noreferrer noopener" href="' + safe(connectUrl) + '">Continue to Google in this browser</a></p><p>Start and finish the connection in your ordinary system browser; imported editions appear in the desktop app too.</p>' :
       !auth.enabled ? '<p>Google Drive connection is not configured on this server. Local uploads still work.</p>' :
@@ -241,12 +241,17 @@ export function createBulkWorkspace({ origin, clientId, clientSecret, fetchImpl 
         file.sourceDigest = hash(raw);
         file.duplicateOf = seen.get(file.sourceDigest) ?? null;
         if (!file.duplicateOf) seen.set(file.sourceDigest, id);
-        try {
-          const projection = await extractDocumentSource(item.source, { binaryExtractors });
-          file.sections = projection.sections;
-          file.warnings = projection.warnings;
-          file.format = projection.format;
-        } catch (error) { file.problem = errorCode(error); }
+        if (item.folderExport === true) {
+          file.format = 'zip';
+          file.warnings = ['FOLDER_EXPORT_ORIGINAL_RETAINED'];
+        } else {
+          try {
+            const projection = await extractDocumentSource(item.source, { binaryExtractors });
+            file.sections = projection.sections;
+            file.warnings = projection.warnings;
+            file.format = projection.format;
+          } catch (error) { file.problem = errorCode(error); }
+        }
         sections += file.sections.length;
         text += file.sections.reduce((sum, part) => sum + part.text.length +
           (part.ancillary ?? []).reduce((n, p) => n + p.text.length, 0), 0);
@@ -269,7 +274,22 @@ export function createBulkWorkspace({ origin, clientId, clientSecret, fetchImpl 
     for (const file of files) {
       if (file.size > MAX_FILE_BYTES) fail('IMPORT_FILE_LIMIT');
       const metadata = { name: sourceName(file.name), mimeType: file.type || 'application/octet-stream', origin: 'local' };
-      yield { metadata, source: { kind: 'binary', metadata, bytes: Buffer.from(await file.arrayBuffer()) } };
+      const bytes = Buffer.from(await file.arrayBuffer());
+      const source = { kind: 'binary', metadata, bytes };
+      if (!/\.zip$/i.test(metadata.name)) {
+        yield { metadata, source };
+        continue;
+      }
+      // Validate the entire archive before staging any of its entries. Never
+      // expand a nested ZIP. The exact outer ZIP remains privately recoverable.
+      const members = await unpackFolderExport(bytes);
+      yield { metadata, source, folderExport: true };
+      const archiveDigest = hash(bytes);
+      for (const member of members) {
+        const child = { name: member.path.at(-1), path: [metadata.name, ...member.path],
+          mimeType: 'application/octet-stream', origin: 'local-zip', archiveDigest };
+        yield { metadata: child, source: { kind: 'binary', metadata: child, bytes: member.bytes } };
+      }
     }
   }
   async function* driveItems(form, accessToken) {
