@@ -1,4 +1,4 @@
-import { lstat, mkdir, readFile, readdir, realpath, unlink, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, readFile, readdir, realpath, rmdir, unlink, writeFile } from 'node:fs/promises';
 import { basename, dirname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
@@ -8,11 +8,16 @@ const retired = /^([a-f0-9]{40})\.served$/;
 const deploymentPattern = /^[a-z0-9][a-z0-9_-]*:[a-zA-Z0-9][a-zA-Z0-9_.-]*$/;
 
 export const imageArchive = (directory, revision) => join(directory, 'booksite-image-' + revision + '.tar.gz');
+export const managedImageArchive = (directory, revision) => join(directory, revision, 'booksite-image.tar.gz');
+
+async function isPrivateDirectory(directory) {
+  const stat = await lstat(directory);
+  return stat.isDirectory() && stat.uid === process.getuid() &&
+    (stat.mode & 0o077) === 0 && await realpath(directory) === directory;
+}
 
 async function checkCache(directory) {
-  const stat = await lstat(directory);
-  if (basename(directory) !== name || !stat.isDirectory() || stat.uid !== process.getuid() ||
-      (stat.mode & 0o077) || await realpath(directory) !== directory) {
+  if (basename(directory) !== name || !await isPrivateDirectory(directory)) {
     throw new Error('Use the private Booksite managed image cache.');
   }
 }
@@ -49,6 +54,22 @@ async function ownedFile(file, links = 1n) {
 
 const stableIdentity = stat => ['v3', stat.dev, stat.ino, stat.birthtimeNs, stat.size, stat.mtimeNs].join(':');
 
+async function managedFile(directory, revision, links) {
+  const file = managedImageArchive(directory, revision);
+  try {
+    return await isPrivateDirectory(dirname(file)) ? ownedFile(file, links) : null;
+  } catch (error) {
+    if (error.code === 'ENOENT') return null;
+    throw error;
+  }
+}
+
+export async function pendingManagedImage(directory, revision) {
+  if (!revisionPattern.test(revision ?? '')) throw new Error('A verified Booksite revision is required.');
+  await checkCache(directory);
+  return await managedFile(directory, revision, 1n) ? managedImageArchive(directory, revision) : null;
+}
+
 async function ownedMetadata(file) {
   const stat = await ownedFile(file);
   return stat && (stat.mode & 0o077n) === 0n && stat.size <= 1024n ? readFile(file, 'utf8') : null;
@@ -60,7 +81,7 @@ export async function managedArchiveIdentity(directory, archive, revision) {
   await checkCache(directory);
   if (resolve(archive) !== imageArchive(dirname(directory), revision)) return '';
   const stat = await ownedFile(archive, 2n);
-  const enrollment = await ownedFile(imageArchive(directory, revision), 2n);
+  const enrollment = await managedFile(directory, revision, 2n);
   return stat && enrollment && stat.dev === enrollment.dev && stat.ino === enrollment.ino
     ? stableIdentity(stat) + ':' + stat.ctimeNs : '';
 }
@@ -109,18 +130,23 @@ export async function retireSupersededImages(directory, current, previous, scope
     const verifiedIdentity = await ownedMetadata(marker);
     if (!verifiedIdentity) continue;
     const archive = imageArchive(dirname(directory), match[1]);
-    const enrollment = imageArchive(directory, match[1]);
+    const enrollment = managedImageArchive(directory, match[1]);
     if (await managedArchiveIdentity(directory, archive, match[1]) === verifiedIdentity) {
       await unlink(archive);
     } else {
       // If cleanup stopped after removing the root name, unlink changed ctime.
       // Resume only the exact surviving inode and only while the root is absent.
       if (await archiveStat(archive)) continue;
-      const remaining = await ownedFile(enrollment);
+      const remaining = await managedFile(directory, match[1], 1n);
       if (!remaining || remaining.birthtimeNs <= 0n ||
           stableIdentity(remaining) !== verifiedIdentity.slice(0, verifiedIdentity.lastIndexOf(':'))) continue;
     }
     await unlink(enrollment);
+    try {
+      await rmdir(dirname(enrollment));
+    } catch (error) {
+      if (error.code !== 'ENOTEMPTY' && error.code !== 'ENOENT') throw error;
+    }
     await unlink(marker);
   }
 }
@@ -137,7 +163,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     } else if (action === '--assert-scope' && (args.length === 2 || args.length === 3)) {
       const [scope, ...archives] = args;
       for (const directory of new Set(archives.map(archive => dirname(resolve(archive))))) {
-        if (basename(directory) === name) throw new Error('Use the original Booksite archive pathname.');
+        if (basename(directory) === name || basename(dirname(directory)) === name)
+          throw new Error('Use the original Booksite archive pathname.');
         await openManagedImageCache(directory, { scope, create: false });
       }
     } else if (action === '--identity' && args.length === 3) {

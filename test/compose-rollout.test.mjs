@@ -2,9 +2,10 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
+import { managedImageArchive } from '../scripts/managed-image-cache.mjs';
 
 const oldSha = 'a'.repeat(40);
 const newSha = 'b'.repeat(40);
@@ -32,7 +33,9 @@ function fixture(t, { initial = false, stopped = false, verifyHttps = false, cha
   if (managedCache) {
     mkdirSync(cache, { mode: 0o700 });
     writeFileSync(retiredArchive, 'retired synthetic image');
-    linkSync(retiredArchive, join(cache, 'booksite-image-' + retiredSha + '.tar.gz'));
+    const enrollment = managedImageArchive(cache, retiredSha);
+    mkdirSync(dirname(enrollment), { mode: 0o700 });
+    linkSync(retiredArchive, enrollment);
     const stat = statSync(retiredArchive, { bigint: true });
     const identity = ['v3', stat.dev, stat.ino, stat.birthtimeNs, stat.size, stat.mtimeNs, stat.ctimeNs].join(':');
     writeFileSync(join(cache, '.deployment'), managedScope, { mode: 0o600 });

@@ -1,11 +1,11 @@
 import { execFile } from 'node:child_process';
-import { link, lstat, mkdir, mkdtemp, rm } from 'node:fs/promises';
-import { join, resolve } from 'node:path';
+import { link, lstat, mkdir, mkdtemp, readdir, rename, rm } from 'node:fs/promises';
+import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseArgs, promisify } from 'node:util';
 import { observeBackendRevision } from './check-deployed-revision.mjs';
 import { verifyImageArchive } from './import-verified-image.mjs';
-import { imageArchive, openManagedImageCache } from './managed-image-cache.mjs';
+import { imageArchive, managedImageArchive, openManagedImageCache, pendingManagedImage } from './managed-image-cache.mjs';
 
 const exec = promisify(execFile);
 const repository = 'fengie/heaven_booksite';
@@ -21,6 +21,14 @@ async function archiveExists(path) {
   } catch (error) {
     if (error.code === 'ENOENT') return false;
     throw error;
+  }
+}
+
+async function publishArchive(file, destination) {
+  try {
+    await link(file, destination);
+  } catch (error) {
+    if (error.code !== 'EEXIST' || !await archiveExists(destination)) throw error;
   }
 }
 
@@ -63,7 +71,18 @@ export async function rolloutMain(archiveDirectory, previous, run = exec, fetchR
   const previousPath = imageArchive(directory, previous);
   if (!initial && !await archiveExists(previousPath))
     throw new Error('The previous verified archive is missing. No replacement was attempted.');
-  if (!await archiveExists(candidatePath)) {
+  const verifyDownload = async file => {
+    try {
+      await verifyImageArchive(file, candidate, (command, args) => run(command, args, { timeout: 180000 }));
+    } catch {
+      throw new Error('Downloaded Booksite archive attestation verification failed.');
+    }
+  };
+  const candidateExists = await archiveExists(candidatePath);
+  let pending = !candidateExists && managedCache ? await pendingManagedImage(cache, candidate) : null;
+  if (pending) {
+    await verifyDownload(pending);
+  } else if (!candidateExists) {
     const listBuilds = async filter => {
       const { stdout } = await run('gh', ['run', 'list', '--repo', repository, '--workflow', workflow,
         '--branch', 'main', '--commit', candidate, '--event', 'push', ...filter,
@@ -89,31 +108,29 @@ export async function rolloutMain(archiveDirectory, previous, run = exec, fetchR
         '--name', `booksite-image-${candidate}`, '--dir', stage], { timeout: 180000 });
       const file = join(stage, 'booksite-image.tar.gz');
       if (!await archiveExists(file)) throw new Error('The build did not supply its Booksite archive.');
-      try {
-        await verifyImageArchive(file, candidate, (command, args) => run(command, args, { timeout: 180000 }));
-      } catch {
-        throw new Error('Downloaded Booksite archive attestation verification failed.');
-      }
-      let published = false;
-      try {
-        await link(file, candidatePath);
-        published = true;
-      } catch (error) {
-        if (error.code !== 'EEXIST' || !await archiveExists(candidatePath)) throw error;
-      }
-      // Enroll only our own download. The old updater reads the root pathname,
-      // and the enrollment hard link shares the same archive bytes.
-      if (managedCache && published) {
+      await verifyDownload(file);
+      if (managedCache) {
+        if ((await readdir(stage)).length !== 1) throw new Error('Unexpected files in the Booksite download.');
+        const managed = managedImageArchive(cache, candidate);
+        // Moving the nonempty directory enrolls one verified file atomically.
+        // A competing nonempty slot is preserved and independently verified.
         try {
-          await link(file, imageArchive(cache, candidate));
+          await rename(stage, dirname(managed));
+          pending = managed;
         } catch (error) {
-          if (error.code !== 'EEXIST') throw error;
+          if (error.code !== 'EEXIST' && error.code !== 'ENOTEMPTY') throw error;
+          pending = await pendingManagedImage(cache, candidate);
+          if (pending) await verifyDownload(pending);
+          else if (!await archiveExists(candidatePath)) throw error;
         }
+      } else {
+        await publishArchive(file, candidatePath);
       }
     } finally {
       await rm(stage, { force: true, recursive: true });
     }
   }
+  if (pending) await publishArchive(pending, candidatePath);
 
   if (await currentMain() !== candidate) throw new Error('Booksite main changed while preparing the archive.');
   if (alreadyCurrent) return run('bash', [rollout, '--verify-current', candidatePath, candidate]);
