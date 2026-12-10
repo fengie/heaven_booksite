@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { createBooksite } from '../server.mjs';
+import { planManuscript } from '../manuscript-import.mjs';
 
 test('author studio HTTP is available only as an explicitly selected loopback preview', () => {
   const ownerToken = 'synthetic-owner-token-for-test-only-1234';
@@ -146,6 +147,89 @@ test('chapter alternatives are private, editable independently and survive a res
   assert.match(publicPage, /Published river checkpoint/);
   assert.doesNotMatch(publicPage, /alternate passage|unsaved passage|Renamed option|New current draft/);
   assert.equal((await fetch(url + compare)).status, 401);
+});
+
+test('compiled manuscript plans preserve text and refuse uncertain destinations', () => {
+  const source = '\uFEFF\r\nPrologue\r\n\r\nAn opening.\r\n\r\n***\r\n\r\nSecond scene.\r\n\r\n# Chapter 3: Rain\r\nA <storm>.\r\n';
+  const plan = planManuscript(source);
+  assert.equal(plan.source, source.slice(1).replaceAll('\r\n', '\n'));
+  assert.deepEqual(plan.chapters, [
+    { chapter: { slug: 'prologue', number: 0, title: 'Prologue', body: 'An opening.\n\n***\n\nSecond scene.' },
+      range: { headingLine: 2, lastLine: 9 } },
+    { chapter: { slug: 'chapter-3', number: 3, title: 'Rain', body: 'A <storm>.' },
+      range: { headingLine: 10, lastLine: 12 } }
+  ]);
+  assert.deepEqual(planManuscript(plan.source), plan);
+  assert.equal(planManuscript('# Chapter 2\nTitleless prose.').chapters[0].chapter.title, 'Chapter 2');
+  const literal = '# Chapter 1\n\n~~~text\n# Chapter 90\n~~~\n\nMore prose.\n\n# Chapter 2\nSecond.';
+  assert.equal(planManuscript(literal).chapters.length, 2);
+  assert.match(planManuscript(literal).chapters[0].chapter.body, /# Chapter 90/);
+
+  for (const text of [
+    'Unmapped contents\n\n# Chapter 1\nScene', '# Chapter 1\nScene\n# Chapter 1\nDuplicate',
+    '# Chapter 2\nScene\n# Chapter 1\nOut of order', '# Chapter 1 No separator\nScene',
+    '# Chapter 1\n', '# Chapter 10001\nBeyond limit', '# Chapter 1\n' + 'x'.repeat(180000),
+    '# Chapter 1\nInvalid\u0000', Array.from({ length: 49 }, (_, i) => '# Chapter ' + (i + 1) + '\nScene').join('\n')
+  ]) assert.ok(planManuscript(text).problem);
+});
+
+test('author reviews and atomically imports a manuscript into a new private novel', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'booksite-manuscript-'));
+  const ownerToken = 'synthetic-owner-token-for-test-only-1234';
+  const authorization = 'Basic ' + Buffer.from('owner:' + ownerToken).toString('base64');
+  const origin = 'https://novels.example.test';
+  let site, url;
+  async function start() {
+    site = createBooksite({ directory, origin, ownerToken });
+    await new Promise(resolve => site.listen(0, '127.0.0.1', resolve));
+    url = 'http://127.0.0.1:' + site.address().port;
+  }
+  const stop = () => new Promise(resolve => site.close(resolve));
+  t.after(async () => {
+    if (site?.listening) await stop();
+    await rm(directory, { recursive: true, force: true, maxRetries: 3 });
+  });
+  await start();
+  const route = '/studio/novels?view=import-manuscript';
+  const privateNovel = '/studio/novels/synthetic-import';
+  const publicNovel = '/novels/synthetic-import';
+  const source = 'Prologue\n\nHidden opening.\n\n# Chapter 3: Rain\nPrivate <rain>.';
+  const fields = { slug: 'synthetic-import', title: 'Synthetic import', synopsis: '', source };
+  const post = (action, changes = {}, headers = { authorization, origin }) => fetch(url + route, {
+    method: 'POST', redirect: 'manual', headers, body: new URLSearchParams({ ...fields, action, ...changes })
+  });
+  assert.equal((await post('preview', {}, { origin })).status, 401);
+  assert.equal((await post('preview', {}, { authorization, origin: 'https://elsewhere.example' })).status, 403);
+  assert.equal((await post('commit')).status, 409);
+  assert.equal((await post('preview', { source: 'Unassigned notes.\n\n' + source })).status, 400);
+  const preview = await post('preview');
+  assert.equal(preview.status, 200);
+  assert.equal(preview.headers.get('cache-control'), 'no-store');
+  const html = await preview.text();
+  assert.match(html, /Private &lt;rain&gt;/);
+  assert.match(html, /Lines 5–6/);
+  const proof = html.match(/name="proof" value="([a-f0-9]{64})"/)[1];
+  assert.equal((await post('commit', { source: source + ' Changed.', proof })).status, 409);
+  assert.equal((await fetch(url + privateNovel, { headers: { authorization } })).status, 404);
+
+  const commits = await Promise.all([post('commit', { proof }), post('commit', { proof })]);
+  assert.deepEqual(commits.map(result => result.status).sort(), [303, 409]);
+  assert.equal(commits.find(result => result.status === 303).headers.get('location'), privateNovel);
+  assert.equal((await fetch(url + publicNovel)).status, 404);
+  await stop();
+  await start();
+  const editor = await (await fetch(url + privateNovel, { headers: { authorization } })).text();
+  assert.match(editor, /chapter=prologue/);
+  assert.match(editor, /chapter=chapter-3/);
+  const saved = await (await fetch(url + privateNovel + '?chapter=chapter-3', { headers: { authorization } })).text();
+  assert.match(saved, /Private &lt;rain&gt;/);
+  const sourcePath = privateNovel + '?view=import-source';
+  assert.equal((await fetch(url + sourcePath)).status, 401);
+  const download = await fetch(url + sourcePath, { headers: { authorization } });
+  assert.equal(download.status, 200);
+  assert.equal(download.headers.get('cache-control'), 'no-store');
+  assert.equal(await download.text(), source);
+  assert.equal((await fetch(url + publicNovel + '/read/chapter-3')).status, 404);
 });
 
 test('owner novels preserve existing chapters and give each novel a private draft namespace', async t => {

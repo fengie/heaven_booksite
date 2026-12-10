@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { constants } from 'node:fs';
-import { access, link, mkdir, open, readFile, readdir, rename, rm, rmdir, writeFile } from 'node:fs/promises';
+import { access, link, mkdir, mkdtemp, open, readFile, readdir, rename, rm, rmdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { memberHandle } from './community.mjs';
 
@@ -132,6 +132,54 @@ export function createNovelCatalog(directory) {
       edition ? join(editionBases, edition.id) : undefined));
     return libraries.get(slug);
   }
+  async function importManuscript(novel, plan) {
+    if (!validSlug(novel.slug) || !plan.chapters.length) throw new Error('Invalid manuscript destination.');
+    if (await read(novel.slug)) return false;
+    await mkdir(root, { recursive: true, mode: 0o700 });
+    const staging = await mkdtemp(join(root, '.manuscript-'));
+    try {
+      const library = createLibrary(join(staging, 'chapters'));
+      for (const { chapter } of plan.chapters) {
+        if (!await library.save(chapter.slug, chapter, 'draft', ''))
+          throw new Error('Invalid manuscript chapter.');
+      }
+      const sourceDigest = editionDigest(plan.source);
+      const manifest = {
+        schema: 'heaven-booksite/manuscript-import/v1',
+        sourceDigest,
+        chapters: plan.chapters.map(({ chapter, range }) => ({ slug: chapter.slug, ...range, digest: editionDigest(chapter) }))
+      };
+      for (const [name, contents] of [
+        ['manuscript.txt', plan.source],
+        ['manuscript.json', JSON.stringify(manifest) + '\n'],
+        ['novel.json', JSON.stringify({ ...novel, importedManuscript: sourceDigest }) + '\n']
+      ]) {
+        await writeFile(join(staging, name), contents, { flag: 'wx', mode: 0o600, flush: true });
+      }
+      await syncDirectory(staging);
+      try {
+        await rename(staging, folder(novel.slug));
+      } catch (error) {
+        if (await read(novel.slug)) return false;
+        throw error;
+      }
+      await syncDirectory(root);
+      await syncDirectory(directory);
+      return true;
+    } finally {
+      // Only the unique staging directory can be removed here. The final
+      // directory, once renamed, is the authoritative result after a lost reply.
+      await rm(staging, { recursive: true, force: true });
+    }
+  }
+
+  async function importedManuscript(novel) {
+    if (!validEditionDigest(novel.importedManuscript)) return null;
+    const source = await readFile(join(folder(novel.slug), 'manuscript.txt'), 'utf8');
+    if (editionDigest(source) !== novel.importedManuscript) throw new Error('Invalid manuscript source.');
+    return source;
+  }
+
   async function forkEdition(novel, source, sourceKey) {
     if (!validSlug(novel.slug) || !(sourceKey === '.original' || validSlug(sourceKey)))
       throw new Error('Invalid edition address.');
@@ -216,7 +264,7 @@ export function createNovelCatalog(directory) {
       await rm(temp, { force: true });
     }
   }
-  return { read, list, create, edit, chapters, forkEdition, readCorrespondences, saveCorrespondence };
+  return { read, list, create, edit, chapters, forkEdition, importManuscript, importedManuscript, readCorrespondences, saveCorrespondence };
 }
 
 const validStoredChapter = (chapter, slug) => chapter?.slug === slug &&

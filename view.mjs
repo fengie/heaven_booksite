@@ -120,6 +120,7 @@ export function novelStudio(novels, links, person) {
 ${person ? '' : `<li><a href="/studio">${title}</a></li>`}${novels.map(novel =>
     `<li><a href="${studioUrl(novel)}">${safe(novel.title)}</a></li>`).join('')}</ul>
 ${novels.length >= (person ? 2 : 1) ? `<p><a href="${prefix}?view=editions">Compare editions</a></p>` : ''}
+<p><a href="${prefix}?view=import-manuscript">Import manuscript</a></p>
 <form method="post" action="${prefix}"><h2>Create a novel</h2>
 <label>Novel URL slug<input name="slug" required maxlength="96" pattern="[a-z0-9]+(-[a-z0-9]+)*"></label>
 <label>Novel title<input name="title" required maxlength="160"></label>
@@ -128,6 +129,29 @@ ${novels.length >= (person ? 2 : 1) ? `<p><a href="${prefix}?view=editions">Comp
 ${person ? '' : `<option value=".original">${title}</option>`}${novels.map(novel =>
   `<option value="${novel.slug}">${safe(novel.title)}</option>`).join('')}</select></label>
 <button class="button primary" type="submit">Create novel</button></form></section>`, links, true);
+}
+
+export function studioManuscriptImport(links, prefix, input = {}, { plan, proof, problem } = {}) {
+  const field = key => safe(input[key] ?? '');
+  return layout('Import manuscript', `<section class="studio">
+  <p><a href="${prefix}">← Manage novels</a></p><h1>Import manuscript</h1>
+  <p>Create a new novel from plain text. Use <code>Prologue</code> or <code>Chapter 12: Title</code> with a blank line before and after each heading. Markdown chapter headings also work. Keep the chapter numbers in reading order.</p>
+  ${problem ? `<p class="notice" role="alert">${safe(problem)}</p>` : ''}
+  <form method="post" action="${prefix}?view=import-manuscript">
+  <label>New novel slug<input name="slug" required maxlength="96" pattern="[a-z0-9]+(-[a-z0-9]+)*" value="${field('slug')}"></label>
+  <label>Novel title<input name="title" required maxlength="160" value="${field('title')}"></label>
+  <label>Synopsis<textarea name="synopsis" rows="4" maxlength="1500">${field('synopsis')}</textarea></label>
+  <label>Manuscript<textarea name="source" rows="18" maxlength="180000" required>
+${field('source')}</textarea></label>
+  <button class="button" type="submit" name="action" value="preview">Preview manuscript</button>
+  ${plan ? `<section><h2>Unpublished draft preview</h2>
+  <ol>${plan.chapters.map(({ chapter, range }) => `<li><details>
+  <summary>${chapterName(chapter)} · ${safe(chapter.title)} · Lines ${range.headingLine}–${range.lastLine}</summary>
+  <label>Chapter text<textarea rows="10" readonly>
+${safe(chapter.body)}</textarea></label></details></li>`).join('')}</ol>
+  <input type="hidden" name="proof" value="${proof}">
+  <button class="button primary" type="submit" name="action" value="commit">Create private drafts</button></section>` : ''}
+  </form></section>`, links, true);
 }
 
 export function studioEditions(editions, selected, links, prefix, { mappings = [], mapping, proof, stale } = {}) {
@@ -600,7 +624,7 @@ ${chapterHeading(sample, opening, 'h3')}</section>`).join('');
 ${novel ? `<h2>${safe(novel.title)}</h2>` : ''}<p class="actions">${novel?.owner ?
     '<a href="/account/novels">Manage novels</a><a href="/account/profile">Profile studio</a>' :
     '<a href="/studio/novels">Manage novels</a><a href="/studio/profile">Profile studio</a><a href="/studio/accounts">Invite a reader</a>'}
-  ${novel ? `<a href="${editor}/settings">Novel settings</a>` : ''}<a href="${editor}?view=worldbuilding">Worldbuilding</a></p>
+  ${novel ? `<a href="${editor}/settings">Novel settings</a>` : ''}<a href="${editor}?view=worldbuilding">Worldbuilding</a>${novel?.importedManuscript ? ` <a href="${editor}?view=import-source">Download imported source</a>` : ''}</p>
 ${message ? `<p role="status" class="notice">${safe(message)}</p>` : ''}
 <div class="studio-layout"><aside><h2>Chapters</h2><p><a href="${editor}">New chapter</a></p>
 ${records.length ? `<ul>${chapterList}</ul>` : '<p>No chapters yet.</p>'}</aside>

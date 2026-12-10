@@ -163,6 +163,25 @@ verify_checkpoint() {
   test "$(curl --silent --show-error --max-time 5 --output /dev/null --write-out '%{http_code}' "$path")" = 401
 }
 verify_checkpoint
+manuscript_source=$'Prologue\n\nSynthetic imported opening.\n\n# Chapter 2: Smoke\nSynthetic imported chapter.'
+manuscript_route="$url/studio/novels?view=import-manuscript"
+manuscript_fields=(--data-urlencode 'slug=smoke-manuscript' --data-urlencode 'title=Smoke manuscript'
+  --data-urlencode 'synopsis=' --data-urlencode "source=$manuscript_source")
+manuscript_preview=$(curl --fail --silent --show-error --max-time 5 --user "owner:$token" --header "Origin: $origin" \
+  "${manuscript_fields[@]}" --data-urlencode 'action=preview' "$manuscript_route")
+manuscript_proof=$(sed -nE 's/.*name="proof" value="([a-f0-9]{64})".*/\1/p' <<< "$manuscript_preview")
+[[ "$manuscript_proof" =~ ^[a-f0-9]{64}$ ]]
+test "$(curl --silent --show-error --max-time 5 --output /dev/null --write-out '%{http_code}' \
+  --user "owner:$token" --header "Origin: $origin" "${manuscript_fields[@]}" \
+  --data-urlencode 'action=commit' --data-urlencode "proof=$manuscript_proof" "$manuscript_route")" = 303
+verify_manuscript() {
+  local source_route="$url/studio/novels/smoke-manuscript?view=import-source"
+  test "$(curl --fail --silent --show-error --max-time 5 --user "owner:$token" "$source_route")" = "$manuscript_source"
+  test "$(curl --silent --show-error --max-time 5 --output /dev/null --write-out '%{http_code}' "$source_route")" = 401
+  test "$(curl --silent --show-error --max-time 5 --output /dev/null --write-out '%{http_code}' "$url/novels/smoke-manuscript")" = 404
+}
+verify_manuscript
+
 test "$(curl --silent --show-error --max-time 5 --output /dev/null --write-out '%{http_code}' \
   --user "owner:$token" --header "Origin: $origin" --data-urlencode 'id=' --data-urlencode 'revision=' \
   --data-urlencode 'kind=rule' --data-urlencode 'title=Smoke worldbuilding rule' \
@@ -238,7 +257,7 @@ verify_compose_release() {
   verify_public_chapter
   verify_private_preview
   verify_chapter_permissions
-  if [[ "$1" == "$image" ]]; then verify_checkpoint; verify_edition; verify_correspondence; fi
+  if [[ "$1" == "$image" ]]; then verify_checkpoint; verify_edition; verify_correspondence; verify_manuscript; fi
 }
 verify_compose_release "$image" "$revision"
 printf '%s' "$community_fixture" | BOOKSITE_OWNER_TOKEN="$token" node "$(dirname "$0")/smoke-community.mjs" verify "$url" "$origin"

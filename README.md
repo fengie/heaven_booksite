@@ -14,6 +14,8 @@ Turn on **Scroll versions together** to keep the editors at the same relative po
 
 Open **Saved revisions** on an alternative to read its earlier text. **Restore as new revision** returns the saved name and text while adding the replaced version to history. Include the complete chapter volume in backups so the private revision files and chapter records stay together.
 
+In **Manage novels → Import manuscript**, paste a compiled plain-text manuscript into a new private novel. Use standalone Prologue or numbered chapter headings, or Markdown headings, and preview every proposed chapter before creating drafts. Text before the first heading, duplicate or out-of-order numbers, and empty chapters require correction. The novel retains the normalized import source, available from **Download imported source** in its private studio.
+
 Use **Manage novels → Compare editions** to compare saved drafts from two novels you author. Select the corresponding chapters yourself, including split chapters or an unmatched passage. The comparison reads the saved revisions and does not change either edition or its published chapters.
 
 Name and save a reviewed chapter selection to reopen it from **Saved correspondences**. If one of the chapters changes, Booksite shows the current text and marks the correspondence as changed. Review the new comparison before saving a new correspondence.

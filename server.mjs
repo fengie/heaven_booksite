@@ -5,10 +5,11 @@ import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { chapterOpenings } from './chapter-design.mjs';
 import { commentId, createCommunity, memberHandle } from './community.mjs';
+import { planManuscript } from './manuscript-import.mjs';
 import { createProfile, imageForPost, maxImageBytes, postId } from './profile.mjs';
 import { chapterReviewSnapshot, createLibrary, createNovelCatalog, editionDigest, validAlternativeId, validEditionDigest, validSlug, worldbuildingKinds } from './store.mjs';
 import { draftPreview, editNovelDetails, editProfilePost, home, index, inviteStudio, layout, installApp, novelShelf, novelStudio, ordered, profilePage,
-  profilePost, profileStudio, reader, signInPage, sitemap, studio, studioAlternatives, studioAlternativeHistory, studioEditions,
+  profilePost, profileStudio, reader, signInPage, sitemap, studio, studioAlternatives, studioAlternativeHistory, studioEditions, studioManuscriptImport,
   studioConflict, studioWorldbuilding, title } from './view.mjs';
 
 const maxBodyBytes = 2 * 1024 * 1024;
@@ -433,6 +434,35 @@ export function createBooksite({ directory, origin, ownerToken, allowLoopbackPre
       const novelEditor = async (prefix, person) => {
         const owner = person?.handle ?? 'owner';
         if (route === prefix) {
+          if (url.searchParams.get('view') === 'import-manuscript') {
+            if (reading) return send(200, studioManuscriptImport(navigation, prefix), noStore);
+            if (!writing) return allowRead();
+            const form = await readFields(request);
+            const field = key => form?.getAll(key).length === 1 ? form.get(key) : null;
+            const slug = field('slug');
+            const details = novelDetails(form);
+            const source = field('source');
+            const action = field('action');
+            const input = { slug, ...details, source };
+            const render = (status, feedback) =>
+              send(status, studioManuscriptImport(navigation, prefix, input, feedback), noStore);
+            if (!validSlug(slug) || !details || !['preview', 'commit'].includes(action))
+              return render(400, { problem: 'Enter a new novel slug, a title, and a manuscript.' });
+            const plan = planManuscript(source);
+            if (plan.problem) return render(400, plan);
+            const novel = { slug, ...details };
+            if (person) Object.assign(novel, { owner, authorName: person.name });
+            // Bind the exact normalized source, destinations and author to the
+            // preview. Editing any of them requires another preview.
+            const proof = editionDigest([owner, novel, plan]);
+            if (action === 'preview') return render(200, { plan, proof });
+            if (field('proof') !== proof)
+              return render(409, { problem: 'The manuscript or novel details changed. Preview the new selection first.' });
+            if (!await novels.importManuscript(novel, plan))
+              return render(409, { problem: 'That novel address already exists. Choose a new one and preview again.' });
+            return send(303, '', { ...noStore, Location: prefix + '/' + novel.slug });
+          }
+
           if (url.searchParams.get('view') === 'editions') {
             if (!reading && !writing) return allowRead();
             const owned = (await novels.list()).filter(novel => (novel.owner ?? 'owner') === owner);
@@ -536,6 +566,14 @@ export function createBooksite({ directory, origin, ownerToken, allowLoopbackPre
           if (result === 'conflict') return send(409, editNovelDetails(novel, links, { submitted: details }), noStore);
           return send(303, '', { ...noStore, Location: route + '?status=saved' });
         }
+        if (url.searchParams.get('view') === 'import-source') {
+          if (!reading) return allowRead();
+          const source = await novels.importedManuscript(novel);
+          if (source === null) return failure(404, 'No imported manuscript', 'Open a novel created from a manuscript.');
+          return send(200, source, { ...noStore, 'Content-Type': 'text/plain; charset=utf-8',
+            'Content-Disposition': 'attachment; filename="booksite-import-source.txt"' });
+        }
+
         return await chapterEditor(novels.chapters(novel), { ...navigation, novel });
       };
       if (route === '/healthz' && reading) {

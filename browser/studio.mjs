@@ -674,6 +674,23 @@ test('the owner can upload, preview, publish and withdraw a chapter from a real 
   await page.setViewportSize({ width: 320, height: 840 });
   await page.goto('/studio');
   await page.getByRole('link', { name: 'Manage novels' }).click();
+  await page.getByRole('link', { name: 'Import manuscript', exact: true }).click();
+  await page.getByLabel('New novel slug').fill('browser-import');
+  await page.getByLabel('Novel title').fill('Browser import');
+  await page.getByLabel('Manuscript', { exact: true }).fill('Prologue\n\nSynthetic opening.\n\n# Chapter 2: Echo\nA separate scene.');
+  await page.getByRole('button', { name: 'Preview manuscript' }).click();
+  await page.getByText('Unpublished draft preview', { exact: true }).waitFor();
+  const chapterPreviewDetails = page.locator('details').filter({ hasText: /Echo · Lines/ });
+  await chapterPreviewDetails.locator('summary').click();
+  assert.equal(await chapterPreviewDetails.getAttribute('open'), '');
+  assert.equal(await chapterPreviewDetails.locator('textarea').inputValue(), 'A separate scene.');
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  await page.getByRole('button', { name: 'Create private drafts' }).click();
+  await page.waitForURL('/studio/novels/browser-import');
+  await page.getByRole('link', { name: 'Download imported source' }).waitFor();
+  assert.equal((await fetch(origin + '/novels/browser-import')).status, 404);
+  await page.getByRole('link', { name: 'Manage novels' }).click();
+
   await page.getByLabel('Novel URL slug').fill('another-novel');
   await page.getByLabel('Novel title').fill('Another Novel');
   await page.getByLabel('Synopsis').fill('Synthetic synopsis for the novel shelf.');
