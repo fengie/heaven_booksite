@@ -124,6 +124,22 @@ test('an archive directory bound to another project cannot be shared by either u
   assert.equal(await readFile(imageArchive(directory, previous), 'utf8'), 'original rollback');
 });
 
+test('first cache setup publishes one complete scope despite interrupted or competing initialization', linux, async t => {
+  const { directory } = await fixture(t);
+  const interrupted = await mkdtemp(join(directory, '.managed-init-'));
+  await writeFile(join(interrupted, '.deployment'), 'fixture:', { mode: 0o600 });
+  assert.equal(await openManagedImageCache(directory, { scope, create: false }), null);
+  const scopes = [scope, 'foreign:chapters'];
+  const results = await Promise.allSettled(scopes.map(value => openManagedImageCache(directory, { scope: value })));
+  const binding = await readFile(join(directory, 'managed-images', '.deployment'), 'utf8');
+  assert.ok(scopes.includes(binding));
+  assert.equal(results[scopes.indexOf(binding)].status, 'fulfilled');
+  const other = results[1 - scopes.indexOf(binding)];
+  assert.equal(other.status, 'rejected');
+  assert.match(other.reason.message, /belongs to another deployment/);
+  assert.equal(await readFile(join(interrupted, '.deployment'), 'utf8'), 'fixture:');
+});
+
 test('a managed rollout resumes an attested archive interrupted before publication', linux, async t => {
   const { directory, calls, run } = await fixture(t, { builds: [] });
   const cache = await openManagedImageCache(directory, { scope });

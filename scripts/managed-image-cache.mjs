@@ -1,4 +1,4 @@
-import { lstat, mkdir, readFile, readdir, realpath, rmdir, unlink, writeFile } from 'node:fs/promises';
+import { lstat, mkdtemp, readFile, readdir, realpath, rename, rm, rmdir, unlink, writeFile } from 'node:fs/promises';
 import { basename, dirname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
@@ -24,17 +24,30 @@ async function checkCache(directory) {
 
 export async function openManagedImageCache(root, { scope, create = true } = {}) {
   const directory = join(root, name);
-  if (create) await mkdir(directory, { recursive: true, mode: 0o700 });
+  if (create && !await archiveStat(directory)) {
+    validateScope(scope);
+    const stage = await mkdtemp(join(root, '.managed-init-'));
+    try {
+      await writeFile(join(stage, '.deployment'), scope, { flag: 'wx', mode: 0o600, flush: true });
+      // Publish the directory and its complete binding together. A competing
+      // nonempty directory remains the authority and is checked below.
+      try {
+        await rename(stage, directory);
+      } catch (error) {
+        if (error.code !== 'EEXIST' && error.code !== 'ENOTEMPTY') throw error;
+      }
+    } finally {
+      await rm(stage, { force: true, recursive: true });
+    }
+  }
   try {
     await checkCache(directory);
   } catch (error) {
     if (!create && error.code === 'ENOENT') return null;
     throw error;
   }
-  if (typeof scope !== 'string' || scope.length > 1024 || !deploymentPattern.test(scope))
-    throw new Error('Provide the owning Compose project and volume for this archive directory.');
-  if (create) await bindDeployment(directory, scope);
-  else await checkDeployment(directory, scope);
+  validateScope(scope);
+  await checkDeployment(directory, scope);
   return directory;
 }
 
@@ -86,14 +99,9 @@ export async function managedArchiveIdentity(directory, archive, revision) {
     ? stableIdentity(stat) + ':' + stat.ctimeNs : '';
 }
 
-async function bindDeployment(directory, scope) {
-  const binding = join(directory, '.deployment');
-  try {
-    await writeFile(binding, scope, { flag: 'wx', mode: 0o600 });
-  } catch (error) {
-    if (error.code !== 'EEXIST') throw error;
-  }
-  await checkDeployment(directory, scope);
+function validateScope(scope) {
+  if (typeof scope !== 'string' || scope.length > 1024 || !deploymentPattern.test(scope))
+    throw new Error('Provide the owning Compose project and volume for this archive directory.');
 }
 
 async function checkDeployment(directory, scope) {
