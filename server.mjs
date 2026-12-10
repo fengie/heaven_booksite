@@ -449,13 +449,17 @@ export function createBooksite({ directory, origin, ownerToken, allowLoopbackPre
             const composing = alternativeAction === 'compose';
             const from = composing ? 'combined' : field('from');
             const body = composing ? field('body')?.replaceAll('\r\n', '\n') : from === 'empty' ? '' : undefined;
-            if (composing ? (!body?.trim() || body.length > 180000) : (from !== 'saved' && from !== 'empty'))
+            const parts = !composing && from ? from.split(':') : [];
+            const source = parts.length === 2 && parts.every(validAlternativeId)
+              ? { id: parts[0], revision: parts[1] } : undefined;
+            if (composing ? (!body?.trim() || body.length > 180000) : (from !== 'saved' && from !== 'empty' && !source))
               return invalid();
-            const id = await active.forkAlternative(slug, name, revision, body);
+            const id = await active.forkAlternative(slug, name, revision, { body, source });
             if (!id && composing)
               return send(409, studioAlternatives(await active.read(slug), scopedNavigation,
                 comparison.get('left'), comparison.get('right'), { composition: { name, body } }), noStore);
-            if (!id) return failure(409, 'Alternative not created', 'Reload the saved chapter or check its alternative limit.');
+            if (!id) return failure(409, 'Alternative not created', 'Reload the comparison to select a current saved version or check its alternative limit.');
+            if (source) comparison.set('left', source.id);
             comparison.set('right', id);
             return returnTo();
           }

@@ -8,6 +8,8 @@ Open **Chapter alternatives** after saving a chapter to start a named version fr
 
 Use **Open [version name] in editor** to copy a saved alternative into the chapter editor as unsaved text. **Save draft** replaces the current private draft, and **Discard unsaved copy** returns to the comparison. The published chapter retains its current text until you explicitly publish a saved draft.
 
+In **Start from**, you can also choose a saved alternative. The comparison opens that source beside the new branch, and **Read fork base** keeps the exact starting text even after either version is edited.
+
 Use **Read left version** or **Read right version** to read the current text in that pane, including unsaved changes. Close the reader to resume editing in the same comparison.
 
 If another tab saves first, open the conflict comparison to see the changed paragraphs in the latest saved text and your unsaved edit. Copy individual passages or load the full edit into its original comparison pane, then save when you are ready.

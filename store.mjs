@@ -328,6 +328,9 @@ export function createLibrary(directory, baseDirectory) {
           record.alternatives.length > maxAlternatives || !record.alternatives.every(alternative =>
             validAlternativeId(alternative?.id) && validAlternativeId(alternative.revision) &&
             typeof alternative.baseRevision === 'string' && validAlternativeText(alternative) &&
+            (alternative.forkedFrom === undefined || (validAlternativeText(alternative.forkedFrom) &&
+              validAlternativeId(alternative.forkedFrom.id) && alternative.forkedFrom.id !== alternative.id &&
+              validAlternativeId(alternative.forkedFrom.revision))) &&
             (alternative.archived === undefined || typeof alternative.archived === 'boolean') &&
             (alternative.history === undefined || Array.isArray(alternative.history) &&
               alternative.history.every(validCheckpoint))) ||
@@ -479,15 +482,19 @@ export function createLibrary(directory, baseDirectory) {
     });
   }
 
-  async function forkAlternative(slug, name, revision, body) {
+  async function forkAlternative(slug, name, revision, { body, source } = {}) {
     const id = randomUUID();
     const saved = await change(slug, previous => {
       const alternatives = previous?.alternatives ?? [];
       if (!previous || (previous.revision ?? '') !== revision || alternatives.length >= maxAlternatives) return false;
+      const parent = source && alternatives.find(item => !item.archived &&
+        item.id === source.id && item.revision === source.revision);
+      if (source && !parent) return false;
       const bases = previous.alternativeBases ?? [];
       return { ...previous, alternativeBases: bases.some(base => base.revision === revision)
         ? bases : [...bases, { revision, chapter: previous.draft }], alternatives: [...alternatives, {
-        id, name, revision: randomUUID(), baseRevision: revision, body: body ?? previous.draft.body
+        id, name, revision: randomUUID(), baseRevision: revision, body: parent?.body ?? body ?? previous.draft.body,
+        ...(parent ? { forkedFrom: { id: parent.id, revision: parent.revision, name: parent.name, body: parent.body } } : {})
       }] };
     });
     return saved ? id : null;

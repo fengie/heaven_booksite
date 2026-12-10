@@ -565,7 +565,7 @@ export function studioAlternatives(record, links, left, right, { unsaved, compos
     if (!choice) return '<section><p>Create an alternative to start comparing.</p></section>';
     const isDraft = choice.id === 'draft';
     const text = `<label>${side} text<textarea name="body" rows="20" maxlength="180000" data-comparison-text="${choice.id}"${isDraft ? ' required' : ''}>${editorText(choice.body)}</textarea></label>`;
-    const base = alternativeBases.find(item => item.revision === choice.baseRevision);
+    const base = choice.forkedFrom ?? alternativeBases.find(item => item.revision === choice.baseRevision)?.chapter;
     return `<section><h2>${safe(choice.name)}</h2><p>${choice.body.match(/\S+/g)?.length ?? 0} words</p>
     <form method="post" action="${editor}?${safe(comparison)}&amp;alternative=save" data-alternative-editor>
     <input type="hidden" name="id" value="${choice.id}"><input type="hidden" name="revision" value="${choice.revision}">
@@ -584,7 +584,9 @@ export function studioAlternatives(record, links, left, right, { unsaved, compos
     ${choice.id === preferred ? '<p>Preferred version</p>' : management(choice, 'prefer', 'Prefer ' + side.toLowerCase())}
     ${!isDraft && choice.id !== preferred ? management(choice, 'archive', 'Archive ' + side.toLowerCase()) : ''}
     </div>
-    ${base ? `<details><summary>Read fork base</summary><label>Original text<textarea rows="12" readonly>${safe(base.chapter.body)}</textarea></label></details>` : ''}
+    ${base ? `<details><summary>Read fork base</summary>
+    ${choice.forkedFrom ? `<p>Saved alternative: ${safe(choice.forkedFrom.name)}</p>` : ''}
+    <label>Original text<textarea rows="12" readonly>${editorText(base.body)}</textarea></label></details>` : ''}
     ${history(choice)}</section>`;
   };
   return layout('Chapter alternatives', `<section class="studio"><p><a href="${editor}?chapter=${draft.slug}">← Chapter editor</a></p>
@@ -608,7 +610,9 @@ export function studioAlternatives(record, links, left, right, { unsaved, compos
   <form method="post" action="${editor}?chapter=${draft.slug}&amp;alternative=fork" class="actions">
   <input type="hidden" name="revision" value="${safe(revision)}">
   <label>New alternative name<input name="name" maxlength="80" required></label>
-  <label>Start from<select name="from"><option value="saved">Current saved draft</option><option value="empty">Empty draft</option></select></label>
+  <label><span id="alternative-source-label">Start from</span><select name="from" aria-labelledby="alternative-source-label"><option value="saved">Current saved draft</option><option value="empty">Empty draft</option>
+  ${choices.filter(choice => choice.id !== 'draft').map(choice =>
+    `<option value="${choice.id}:${choice.revision}">Saved alternative: ${safe(choice.name)}</option>`).join('')}</select></label>
   <button class="button" type="submit">Create alternative</button></form>
   ${second ? `<form method="get" action="${editor}" class="actions">
   <input type="hidden" name="chapter" value="${draft.slug}"><input type="hidden" name="view" value="alternatives">

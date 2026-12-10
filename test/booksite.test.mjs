@@ -234,6 +234,20 @@ test('chapter alternatives are private, editable independently and survive a res
   const baselineRevision = (await openPrivate(chapterPath)).match(/name="revision" value="([^"]+)"/)[1];
   const pairedRevision = beforeDraftPair.match(new RegExp('name="id" value="' + first +
     '"><input type="hidden" name="revision" value="([^"]+)"'))[1];
+  const forkFields = { revision: baselineRevision, name: 'Branch from paired opening', from: first + ':' + pairedRevision };
+  assert.equal((await post(fork, { ...forkFields, from: first + ':' + altRevision })).status, 409);
+  const branched = await post(fork, forkFields);
+  assert.equal(branched.status, 303);
+  const branchPath = branched.headers.get('location');
+  const branchAddress = new URL(branchPath, url);
+  assert.equal(branchAddress.searchParams.get('left'), first);
+  const child = branchAddress.searchParams.get('right');
+  const branchPage = await openPrivate(branchPath);
+  assert.match(branchPage, /Right text<textarea[^>]*>Private paired opening<\/textarea>/);
+  const childRevision = branchPage.match(new RegExp('name="id" value="' + child +
+    '"><input type="hidden" name="revision" value="([^"]+)"'))[1];
+  assert.equal((await post(branchPath + '&alternative=save', { id: child, revision: childRevision,
+    name: forkFields.name, body: 'Independent child change' })).status, 303);
   const draftPair = {
     'left-id': 'draft', 'left-revision': baselineRevision, 'left-name': 'Current saved draft',
     'left-body': 'Private revised baseline',
@@ -259,6 +273,10 @@ test('chapter alternatives are private, editable independently and survive a res
   const reopenedPair = await openPrivate(draftComparison);
   assert.match(reopenedPair, /Left text<textarea[^>]*>Private revised baseline<\/textarea>/);
   assert.match(reopenedPair, /Right text<textarea[^>]*>Private paired revision<\/textarea>/);
+  const reopenedBranch = await openPrivate(branchPath);
+  assert.match(reopenedBranch, /Left text<textarea[^>]*>Private paired revision<\/textarea>/);
+  assert.match(reopenedBranch, /Right text<textarea[^>]*>Independent child change<\/textarea>/);
+  assert.match(reopenedBranch, /Saved alternative: Paired first<\/p>\s*<label>Original text<textarea[^>]*>Private paired opening<\/textarea>/);
   assert.match(await openPrivate(chapterPath), /Title<input name="title"[^>]*value="Opening"/);
   const publicPage = await (await fetch(url + '/read/opening')).text();
   assert.match(publicPage, /Published river checkpoint/);

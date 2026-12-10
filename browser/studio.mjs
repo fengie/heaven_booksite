@@ -735,7 +735,11 @@ test('the owner can upload, preview, publish and withdraw a chapter from a real 
   assert.equal(await page.getByLabel('Saved text').inputValue(), alternativeText);
   await page.getByRole('link', { name: 'Chapter alternatives' }).click();
   await page.getByLabel('New alternative name').fill('Another alternate opening');
+  await page.getByLabel('Start from', { exact: true }).selectOption({ label: 'Saved alternative: Alternate opening' });
   await page.getByRole('button', { name: 'Create alternative' }).click();
+  assert.equal(await rightEditor.inputValue(), await leftEditor.inputValue());
+  await page.locator('.chapter-alternatives section').nth(1).getByText('Read fork base', { exact: true }).click();
+  assert.equal(await page.getByLabel('Original text').last().inputValue(), await leftEditor.inputValue());
   await page.locator('select[name="left"]').selectOption({ label: 'Alternate opening' });
   await page.getByRole('button', { name: 'Compare versions' }).click();
   const saveBoth = page.getByRole('button', { name: 'Save both alternatives' });
