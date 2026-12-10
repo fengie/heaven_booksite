@@ -96,14 +96,16 @@ test('the owner can upload, preview, publish and withdraw a chapter from a real 
   };
 
   await page.addInitScript(() => {
-    const read = File.prototype.text;
-    File.prototype.text = function () {
+    const read = File.prototype.arrayBuffer;
+    File.prototype.arrayBuffer = function () {
       if (this.name === 'chapter.txt' && window.rejectNextImport) {
         window.rejectNextImport = false;
         return Promise.reject(new Error('Synthetic intermittent file read failure'));
       }
       if (this.name !== 'delayed.txt') return read.call(this);
-      return new Promise(resolve => { window.finishDelayedImport = resolve; });
+      return new Promise(resolve => {
+        window.finishDelayedImport = text => resolve(new TextEncoder().encode(text).buffer);
+      });
     };
   });
   await page.goto('/studio');
@@ -884,6 +886,13 @@ test('the owner can upload, preview, publish and withdraw a chapter from a real 
   });
   await page.getByText('File loaded into the editor.', { exact: false }).waitFor();
   assert.equal(await manuscriptEditor.inputValue(), manuscript);
+  await manuscriptFile.setInputFiles({
+    name: 'invalid-utf8.txt', mimeType: 'text/plain',
+    buffer: Buffer.concat([Buffer.from('# Chapter 3\n\nPrevious editor text '), Buffer.from([0xff])])
+  });
+  await page.getByText('Choose a UTF-8 text or Markdown file.', { exact: true }).waitFor({ timeout: 3000 });
+  assert.equal(await manuscriptEditor.inputValue(), manuscript);
+  assert.equal(await manuscriptFile.inputValue(), '');
   const exportedChapter = (name, text) => ({ name, mimeType: 'text/plain', buffer: Buffer.from(text) });
   const secondFile = exportedChapter('later.txt', '# Chapter II: Echo\nA separate scene.');
   await manuscriptFile.setInputFiles([secondFile, exportedChapter('same-number.txt', '# Chapter 2\nDifferent edition.')]);

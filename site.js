@@ -223,18 +223,29 @@ if (fileInput) {
       return;
     }
     try {
-      let text;
-      if (files.length === 1) text = await files[0].text();
-      else {
+      let combine;
+      if (files.length > 1) {
         const { combineManuscriptFiles, maxManuscriptChapters } = await import('/manuscript-import.mjs');
         if (!current()) return;
         if (files.length > maxManuscriptChapters) {
           rejectFile('Choose up to 48 text files.');
           return;
         }
+        combine = combineManuscriptFiles;
+      }
+      const buffers = await Promise.all(files.map(file => file.arrayBuffer()));
+      if (!current()) return;
+      let inputs;
+      try {
         const decoder = new TextDecoder('utf-8', { fatal: true });
-        const inputs = await Promise.all(files.map(async file => decoder.decode(await file.arrayBuffer())));
-        const plan = combineManuscriptFiles(inputs);
+        inputs = buffers.map(buffer => decoder.decode(buffer));
+      } catch {
+        rejectFile('Choose a UTF-8 text or Markdown file.');
+        return;
+      }
+      let text = inputs[0];
+      if (combine) {
+        const plan = combine(inputs);
         if (plan.problem) {
           const file = files[plan.fileIndex];
           rejectFile(file ? file.name + ': ' + plan.problem : plan.problem);
@@ -242,7 +253,6 @@ if (fileInput) {
         }
         text = plan.source;
       }
-      if (!current()) return;
       if (editor.value !== initialText) {
         rejectFile('The editor changed while the file was loading. Choose the file again to import it.');
         return;
