@@ -159,7 +159,8 @@ test "$(curl --silent --show-error --max-time 5 --output /dev/null --write-out '
   --data-urlencode "revision=$checkpoint" --data-urlencode "name=Smoke alternative" \
   --data-urlencode "body=Synthetic unpublished alternative." "$url/studio?chapter=smoke-chapter&alternative=save")" = 303
 verify_checkpoint() {
-  local path="$url/studio?chapter=smoke-chapter&view=alternative-history&id=$alternative_id&checkpoint=$checkpoint"
+  local editor="${1-/studio}"
+  local path="$url$editor?chapter=smoke-chapter&view=alternative-history&id=$alternative_id&checkpoint=$checkpoint"
   local previous
   previous=$(curl --fail --silent --show-error --max-time 5 --user "owner:$token" "$path")
   [[ "$previous" == *"Synthetic private revision."* ]]
@@ -194,11 +195,17 @@ test "$(curl --silent --show-error --max-time 5 --output /dev/null --write-out '
   --data-urlencode 'title=Smoke edition' --data-urlencode 'synopsis=' --data-urlencode 'forkFrom=.original' \
   "$url/studio/novels")" = 303
 verify_edition() {
-  local base="$url/studio/novels/smoke-edition?chapter=smoke-chapter&view=fork-base"
-  local preview
+  local editor=/studio/novels/smoke-edition
+  local base="$url$editor?chapter=smoke-chapter&view=fork-base"
+  local versions="$url$editor?chapter=smoke-chapter&view=alternatives&left=draft&right=$alternative_id"
+  local preview comparison
   preview=$(curl --fail --silent --show-error --max-time 5 --user "owner:$token" "$base")
   [[ "$preview" == *"Private edition base"* && "$preview" == *"Synthetic private revision."* ]]
   test "$(curl --silent --show-error --max-time 5 --output /dev/null --write-out '%{http_code}' "$base")" = 401
+  comparison=$(curl --fail --silent --show-error --max-time 5 --user "owner:$token" "$versions")
+  [[ "$comparison" == *"Smoke alternative"* && "$comparison" == *"Synthetic unpublished alternative."* ]]
+  test "$(curl --silent --show-error --max-time 5 --output /dev/null --write-out '%{http_code}' "$versions")" = 401
+  verify_checkpoint "$editor"
   test "$(curl --silent --show-error --max-time 5 --output /dev/null --write-out '%{http_code}' \
     "$url/novels/smoke-edition/read/smoke-chapter")" = 404
 }
@@ -371,4 +378,4 @@ container=
 start "$image" "$revision"
 test "$(curl --silent --show-error --max-time 5 --output /dev/null --write-out '%{http_code}' "$url/studio")" = 503
 verify_public_chapter
-printf '%s\n' 'Booksite revision, studio access, chapter persistence and backup restore verified.'
+printf '%s\n' 'Booksite revision, studio access, chapter persistence and backup restore verified, including the inherited edition history.'
