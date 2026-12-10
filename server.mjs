@@ -13,6 +13,7 @@ import { draftPreview, editNovelDetails, editProfilePost, home, index, inviteStu
   studioConflict, studioWorldbuilding, title } from './view.mjs';
 
 const maxBodyBytes = 2 * 1024 * 1024;
+const maxDraftExportBytes = 8 * 1024 * 1024;
 const maxConcurrentPostUploads = 2;
 const assets = new Map([
   ['/site.css', [new URL('./site.css', import.meta.url), 'text/css; charset=utf-8']],
@@ -305,6 +306,24 @@ export function createBooksite({ directory, origin, ownerToken, allowLoopbackPre
         return failure(404, 'Page not found', 'Open the profile studio to manage posts.');
       };
       const chapterEditor = async (active, scopedNavigation) => {
+        if (url.searchParams.get('view') === 'draft-export') {
+          if (!reading) return allowRead();
+          const chapters = [];
+          let bytes = 0;
+          const complete = await active.snapshotEdition(({ draft }) => {
+            const label = draft.number === 0 ? 'Prologue' : 'Chapter ' + draft.number;
+            const heading = draft.title.replace(/[\r\n]+/g, ' ').trim();
+            const text = '# ' + label + ': ' + heading + '\n\n' + draft.body + '\n';
+            bytes += Buffer.byteLength(text) + (chapters.length ? 1 : 0);
+            if (bytes > maxDraftExportBytes) return false;
+            chapters.push({ slug: draft.slug, number: draft.number, text });
+          });
+          if (!complete) return failure(413, 'Draft export is too large', 'This download is limited to 8 MiB.');
+          if (!chapters.length) return failure(404, 'No saved drafts', 'Save a chapter before downloading your manuscript.');
+          const text = ordered(chapters).map(chapter => chapter.text).join('\n');
+          return send(200, text, { ...noStore, 'Content-Type': 'text/plain; charset=utf-8',
+            'Content-Disposition': 'attachment; filename="booksite-saved-drafts.txt"', 'Content-Length': bytes });
+        }
         if (url.searchParams.get('view') === 'worldbuilding') {
           if (writing) {
             const form = await readFields(request, 100 * 1024);

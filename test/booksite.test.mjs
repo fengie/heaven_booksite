@@ -323,6 +323,50 @@ test('author reviews and atomically imports a manuscript into a new private nove
   assert.equal((await fetch(url + publicNovel + '/read/chapter-3')).status, 404);
 });
 
+test('a saved draft export uses chapter order, current text and the selected private edition', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'booksite-draft-export-'));
+  const ownerToken = 'synthetic-owner-token-for-test-only-1234';
+  const authorization = 'Basic ' + Buffer.from('owner:' + ownerToken).toString('base64');
+  const origin = 'https://draft-export.example.test';
+  const site = createBooksite({ directory, origin, ownerToken });
+  await new Promise(resolve => site.listen(0, '127.0.0.1', resolve));
+  t.after(async () => {
+    await new Promise(resolve => site.close(resolve));
+    await rm(directory, { recursive: true, force: true, maxRetries: 3 });
+  });
+  const url = 'http://127.0.0.1:' + site.address().port;
+  const post = (path, fields) => fetch(url + path, {
+    method: 'POST', redirect: 'manual', headers: { authorization, origin }, body: new URLSearchParams(fields)
+  });
+  const get = path => fetch(url + path, { headers: { authorization } });
+  const draftRoute = '?view=draft-export';
+  assert.equal((await get('/studio' + draftRoute)).status, 404);
+  assert.equal((await post('/studio/novels', { slug: 'edition', title: 'Edition', synopsis: '' })).status, 303);
+  const editor = '/studio/novels/edition';
+  const last = { slug: 'late-chapter', number: '2', title: 'Afterward', body: 'Published checkpoint.', revision: '' };
+  assert.equal((await post(editor, { ...last, intent: 'publish' })).status, 303);
+  const original = { slug: 'prologue', number: '0', title: 'A prologue', body: 'Private début.\n\nSecond paragraph.', revision: '' };
+  assert.equal((await post(editor, { ...original, intent: 'draft' })).status, 303);
+  assert.equal((await post('/studio', { ...original, body: 'Original edition only.', intent: 'draft' })).status, 303);
+  const existing = await (await get(editor + '?chapter=' + last.slug)).text();
+  const revision = existing.match(/name="revision" value="([^"]+)"/)[1];
+  assert.equal((await post(editor, { ...last, revision, body: 'Saved revision.', intent: 'draft' })).status, 303);
+  assert.equal((await post(editor + '?chapter=' + original.slug + '&alternative=fork', {
+    name: 'Unselected alternative', from: 'empty', revision: (await (await get(editor + '?chapter=prologue')).text())
+      .match(/name="revision" value="([^"]+)"/)[1]
+  })).status, 303);
+  assert.equal((await fetch(url + editor + draftRoute)).status, 401);
+  assert.equal((await fetch(url + '/novels/edition' + draftRoute)).headers.get('content-disposition'), null);
+  const download = await get(editor + draftRoute);
+  assert.equal(download.status, 200);
+  assert.equal(download.headers.get('cache-control'), 'no-store');
+  assert.equal(download.headers.get('content-disposition'), 'attachment; filename="booksite-saved-drafts.txt"');
+  const text = await download.text();
+  assert.equal(text, '# Prologue: A prologue\n\nPrivate début.\n\nSecond paragraph.\n\n# Chapter 2: Afterward\n\nSaved revision.\n');
+  assert.equal(Number(download.headers.get('content-length')), Buffer.byteLength(text));
+  assert.match(await (await fetch(url + '/novels/edition/read/late-chapter')).text(), /Published checkpoint/);
+});
+
 test('owner novels preserve existing chapters and give each novel a private draft namespace', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'booksite-novels-'));
   const ownerToken = 'synthetic-owner-token-for-test-only-1234';

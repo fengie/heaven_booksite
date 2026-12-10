@@ -416,9 +416,10 @@ export function createLibrary(directory, baseDirectory) {
       for (const slug of (await index()).keys()) {
         const record = await read(slug);
         if (!record) throw new Error('An edition source chapter disappeared during the fork.');
-        await visitChapter(record);
+        if (await visitChapter(record) === false) return false;
       }
-      await visitWorldbuilding((await readWorldbuilding()).notes);
+      if (visitWorldbuilding) await visitWorldbuilding((await readWorldbuilding()).notes);
+      return true;
     });
   }
 

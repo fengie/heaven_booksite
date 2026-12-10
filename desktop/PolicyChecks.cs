@@ -66,6 +66,14 @@ internal static class PolicyChecks
             reviewAttachment, 512), "member review attachment");
         Require(origin.AllowsStudioExport(source, "text/plain; charset=utf-8", sourceAttachment, 512),
             "owner imported manuscript source");
+        const string drafts = "/studio?view=draft-export";
+        const string draftAttachment = "attachment; filename=\"booksite-saved-drafts.txt\"";
+        Require(origin.AllowsStudioExport(book + drafts, "text/plain", draftAttachment, 8 * 1024 * 1024),
+            "saved drafts attachment");
+        Require(!origin.AllowsStudioExport(book + drafts, "text/plain", draftAttachment, 8 * 1024 * 1024 + 1),
+            "oversized draft download");
+        Require(!origin.AllowsStudioExport(book + "/read/one?view=draft-export", "text/plain", draftAttachment, 512),
+            "public reader cannot download private drafts");
         foreach (var denied in new[] {
             "https://other.example.test:14443/studio" + reviewQuery,
             book + "/read/opening" + reviewQuery,

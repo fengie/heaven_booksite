@@ -60,6 +60,14 @@ test('invited accounts can discuss published chapters and posts within their own
   assert.equal((await post(novelEditor, { ...chapter, intent: 'draft' }, { cookie })).status, 303);
   assert.equal((await fetch(url + novelPage)).status, 404);
   assert.equal((await fetch(url + novelEditor + '?chapter=sample', { headers: { cookie: secondCookie } })).status, 404);
+  const memberDraft = novelEditor + '?view=draft-export';
+  const memberExport = await fetch(url + memberDraft, { headers: { cookie } });
+  assert.equal(memberExport.status, 200);
+  assert.match(await memberExport.text(), /Synthetic chapter[\s\S]*Example\./);
+  const foreignDraft = await fetch(url + memberDraft, { headers: { cookie: secondCookie } });
+  assert.equal(foreignDraft.status, 404);
+  assert.equal(foreignDraft.headers.get('content-disposition'), null);
+  assert.doesNotMatch(await foreignDraft.text(), /Synthetic chapter|Example\./);
   assert.equal((await fetch(url + '/studio/novels/reader-story', { headers: { authorization } })).status, 404);
   const foreignEdition = '/account/novels?view=editions&left=reader-story&right=.original&leftChapter=sample';
   for (const session of [cookie, secondCookie]) {

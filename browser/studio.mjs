@@ -560,6 +560,12 @@ test('the owner can upload, preview, publish and withdraw a chapter from a real 
   assert.match(await stalePage.getByLabel('Chapter text').inputValue(), /Revised ending\.$/);
   assert.equal(await stalePage.getByLabel('Chapter opening').inputValue(), '');
   await stalePage.close();
+  const [draftDownload] = await Promise.all([
+    page.waitForEvent('download'),
+    page.getByRole('link', { name: 'Download saved drafts', exact: true }).click()
+  ]);
+  assert.equal(draftDownload.suggestedFilename(), 'booksite-saved-drafts.txt');
+  assert.match(await readFile(await draftDownload.path(), 'utf8'), /Revised ending\./);
   await publishedLink.click();
   await page.waitForURL(chapter);
   assert.equal(await page.locator('.chapter-opening').getAttribute('data-opening'), opening);
