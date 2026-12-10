@@ -193,6 +193,18 @@ test('owner novels preserve existing chapters and give each novel a private draf
   assert.match(comparison, /SDH prose/);
   assert.match(comparison, /Second novel prose[\s\S]*Private text here/);
   assert.match(comparison, /Highlighted differences/);
+  const mappingFields = [['name', 'Reviewed <split>'], ['leftChapter', 'first'], ['rightChapter', 'next'],
+    ['rightChapter', 'first'], ['proof', comparison.match(/name="proof" value="([a-f0-9]{64})"/)[1]]];
+  assert.equal((await post(compare, mappingFields, { origin })).status, 401);
+  assert.equal((await post(compare, mappingFields, { authorization, origin: 'https://elsewhere.test' })).status, 403);
+  const savedMapping = await post(compare, mappingFields);
+  assert.equal(savedMapping.status, 303);
+  const mappingPath = savedMapping.headers.get('location');
+  assert.equal((await post(compare, mappingFields)).headers.get('location'), mappingPath);
+  const mapped = await (await fetch(url + mappingPath, { headers: { authorization } })).text();
+  assert.match(mapped, /Reviewed &lt;split&gt;/);
+  assert.match(mapped, /matches the saved chapter revisions/);
+  assert.equal((await fetch(url + mappingPath)).status, 401);
   const unmatched = await (await fetch(url + compare + '&rightChapter=next', { headers: { authorization } })).text();
   assert.match(unmatched, /No chapter selected on this side/);
   assert.doesNotMatch(unmatched, /Second novel prose|SDH prose/);
@@ -207,6 +219,7 @@ test('owner novels preserve existing chapters and give each novel a private draf
   const sourceEdit = await (await fetch(url + editor + '?chapter=first', { headers: { authorization } })).text();
   const sourceRevision = sourceEdit.match(/name="revision" value="([^"]+)"/)[1];
   assert.equal((await post(editor, { ...chapter, revision: sourceRevision, body: 'New source prose.', intent: 'draft' })).status, 303);
+  assert.equal((await post(compare, mappingFields)).status, 409);
   const forkEdit = await (await fetch(url + forkEditor + '?chapter=first', { headers: { authorization } })).text();
   assert.match(forkEdit, /Second novel prose/);
   assert.doesNotMatch(forkEdit, /New source prose/);
@@ -216,6 +229,9 @@ test('owner novels preserve existing chapters and give each novel a private draf
     body: 'Independent fork prose.', intent: 'draft' })).status, 303);
   await stop();
   url = await start();
+  const savedAfterRestart = await (await fetch(url + mappingPath, { headers: { authorization } })).text();
+  assert.match(savedAfterRestart, /chapter revisions have changed/);
+  assert.match(savedAfterRestart, /New source prose/);
   const frozenPath = forkEditor + '?chapter=first&view=fork-base';
   assert.equal((await fetch(url + frozenPath)).status, 401);
   const frozen = await (await fetch(url + frozenPath, { headers: { authorization } })).text();

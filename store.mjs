@@ -13,6 +13,13 @@ const validAlternativeText = item => typeof item?.name === 'string' && item.name
   item.name.length <= 80 && typeof item.body === 'string' && item.body.length <= 180000;
 const validCheckpoint = item => validAlternativeId(item?.revision) &&
   typeof item.recordedAt === 'string' && !Number.isNaN(Date.parse(item.recordedAt));
+export const validEditionDigest = value => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
+export const editionDigest = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
+const validCorrespondence = item => typeof item?.name === 'string' && item.name.length > 0 && item.name.length <= 80 &&
+  Array.isArray(item.chapters) && item.chapters.length === 2 && item.chapters.some(side => side?.length > 0) &&
+  item.chapters.every(side => Array.isArray(side) && side.length <= 4 &&
+    side.every(row => Array.isArray(row) && row.length === 2 && validSlug(row[0]) && validEditionDigest(row[1])) &&
+    new Set(side.map(row => row[0])).size === side.length);
 
 async function syncDirectory(directory) {
   if (process.platform !== 'linux') return;
@@ -23,6 +30,7 @@ async function syncDirectory(directory) {
 export function createNovelCatalog(directory) {
   const root = join(directory, '.novels');
   const editionBases = join(root, '.edition-bases');
+  const editionMappings = join(root, '.edition-correspondences');
   const libraries = new Map();
   const edits = new Map();
   const folder = slug => join(root, slug);
@@ -141,7 +149,45 @@ export function createNovelCatalog(directory) {
       }
     }
   }
-  return { read, list, create, edit, chapters, forkEdition };
+
+  const correspondenceDirectory = (owner, keys) => join(editionMappings, editionDigest([owner, keys]));
+  async function readCorrespondences(owner, keys) {
+    const dir = correspondenceDirectory(owner, keys);
+    const files = await readdir(dir, { withFileTypes: true }).catch(error => {
+      if (error.code === 'ENOENT') return [];
+      throw error;
+    });
+    return Promise.all(files.filter(file => file.isFile() && /^[a-f0-9]{64}\.json$/.test(file.name))
+      .sort((a, b) => a.name.localeCompare(b.name)).map(async file => {
+        const value = JSON.parse(await readFile(join(dir, file.name), 'utf8'));
+        const id = file.name.slice(0, -5);
+        if (!validCorrespondence(value) || editionDigest(value) !== id)
+          throw new Error('Invalid saved edition correspondence.');
+        return { ...value, id };
+      }));
+  }
+  async function saveCorrespondence(owner, keys, value) {
+    if (!validCorrespondence(value)) throw new Error('Invalid edition correspondence.');
+    const dir = correspondenceDirectory(owner, keys);
+    const id = editionDigest(value);
+    const contents = JSON.stringify(value) + '\n';
+    await mkdir(dir, { recursive: true, mode: 0o700 });
+    const temp = join(dir, '.' + randomUUID() + '.tmp');
+    try {
+      await writeFile(temp, contents, { flag: 'wx', mode: 0o600, flush: true });
+      const file = join(dir, id + '.json');
+      try {
+        await link(temp, file);
+      } catch (error) {
+        if (error.code !== 'EEXIST' || await readFile(file, 'utf8') !== contents) throw error;
+      }
+      for (const parent of [dir, editionMappings, root, directory]) await syncDirectory(parent);
+      return id;
+    } finally {
+      await rm(temp, { force: true });
+    }
+  }
+  return { read, list, create, edit, chapters, forkEdition, readCorrespondences, saveCorrespondence };
 }
 
 const validStoredChapter = (chapter, slug) => chapter?.slug === slug &&

@@ -6,7 +6,7 @@ import { pathToFileURL } from 'node:url';
 import { chapterOpenings } from './chapter-design.mjs';
 import { commentId, createCommunity, memberHandle } from './community.mjs';
 import { createProfile, imageForPost, maxImageBytes, postId } from './profile.mjs';
-import { createLibrary, createNovelCatalog, validAlternativeId, validSlug } from './store.mjs';
+import { createLibrary, createNovelCatalog, editionDigest, validAlternativeId, validEditionDigest, validSlug } from './store.mjs';
 import { draftPreview, editNovelDetails, editProfilePost, home, index, inviteStudio, layout, installApp, novelShelf, novelStudio, ordered, profilePage,
   profilePost, profileStudio, reader, signInPage, sitemap, studio, studioAlternatives, studioAlternativeHistory, studioEditions,
   studioConflict, title } from './view.mjs';
@@ -392,33 +392,58 @@ export function createBooksite({ directory, origin, ownerToken, allowLoopbackPre
       const novelEditor = async (prefix, person) => {
         const owner = person?.handle ?? 'owner';
         if (route === prefix) {
+          if (url.searchParams.get('view') === 'editions') {
+            if (!reading && !writing) return allowRead();
+            const owned = (await novels.list()).filter(novel => (novel.owner ?? 'owner') === owner);
+            const editions = owned.map(novel => ({ key: novel.slug, title: novel.title, novel }));
+            if (!person) editions.unshift({ key: '.original', title, novel: null });
+            const keys = ['left', 'right'].map(side => url.searchParams.get(side));
+            const requested = keys.map(key => editions.find(edition => edition.key === key));
+            if (!writing && keys.every(key => key === null))
+              return send(200, studioEditions(editions, [], navigation, prefix), noStore);
+            if (!requested.every(Boolean) || keys[0] === keys[1])
+              return failure(400, 'Choose two editions', 'Select two different novels from your author studio.');
+            const form = writing ? await readFields(request, 8 * 1024) : url.searchParams;
+            if (!form) return failure(400, 'Check the chapter selection', 'Choose up to four distinct chapters on each side.');
+            const mappings = await novels.readCorrespondences(owner, keys);
+            const mappingId = !writing ? form.get('mapping') : null;
+            const mapping = mappingId ? mappings.find(item => item.id === mappingId) : null;
+            if (mappingId && !mapping)
+              return failure(404, 'Correspondence not found', 'Choose a saved chapter correspondence for these editions.');
+            const wanted = mapping ? mapping.chapters.map(side => side.map(([slug]) => slug)) :
+              ['leftChapter', 'rightChapter'].map(field => form.getAll(field));
+            if (wanted.some(slugs => slugs.length > 4 || new Set(slugs).size !== slugs.length || !slugs.every(validSlug)))
+              return failure(400, 'Check the chapter selection', 'Choose up to four distinct chapters on each side.');
+            const selected = [];
+            for (const [i, edition] of requested.entries()) {
+              const active = edition.novel ? novels.chapters(edition.novel) : library;
+              const outline = ordered((await active.list()).map(record => record.draft));
+              const chosen = new Set(wanted[i]);
+              const chapters = await Promise.all(outline.filter(chapter => chosen.has(chapter.slug))
+                .map(chapter => active.read(chapter.slug)));
+              if (chapters.length !== chosen.size || chapters.some(record => !record))
+                return failure(404, 'Chapter not found', 'Choose chapters from the selected edition.');
+              selected.push({ ...edition, outline, chapters });
+            }
+            const anchors = selected.map(edition => edition.chapters.map(record =>
+              [record.draft.slug, editionDigest([record.revision ?? null, record.draft])]));
+            const proof = editionDigest([owner, keys, anchors]);
+            if (writing) {
+              const name = form.getAll('name').length === 1 ? form.get('name').trim() : '';
+              const expected = form.getAll('proof').length === 1 ? form.get('proof') : null;
+              if (!name || name.length > 80 || !validEditionDigest(expected) || !anchors.some(side => side.length))
+                return failure(400, 'Check the correspondence', 'Name a comparison with at least one selected chapter.');
+              if (expected !== proof)
+                return failure(409, 'Comparison changed', 'Open and review the current chapter revisions before saving.');
+              const id = await novels.saveCorrespondence(owner, keys, { name, chapters: anchors });
+              const address = new URLSearchParams({ view: 'editions', left: keys[0], right: keys[1], mapping: id });
+              return send(303, '', { ...noStore, Location: prefix + '?' + address });
+            }
+            const stale = mapping && editionDigest(mapping.chapters) !== editionDigest(anchors);
+            return send(200, studioEditions(editions, selected, navigation, prefix, { mappings, mapping, proof, stale }), noStore);
+          }
           if (reading) {
             const owned = (await novels.list()).filter(novel => (novel.owner ?? 'owner') === owner);
-            if (url.searchParams.get('view') === 'editions') {
-              const editions = owned.map(novel => ({ key: novel.slug, title: novel.title, novel }));
-              if (!person) editions.unshift({ key: '.original', title, novel: null });
-              const keys = ['left', 'right'].map(side => url.searchParams.get(side));
-              const requested = keys.map(key => editions.find(edition => edition.key === key));
-              if (keys.some(key => key !== null) && (!requested.every(Boolean) || keys[0] === keys[1]))
-                return failure(400, 'Choose two editions', 'Select two different novels from your author studio.');
-              const selected = [];
-              if (requested.every(Boolean)) {
-                const wanted = ['leftChapter', 'rightChapter'].map(field => url.searchParams.getAll(field));
-                if (wanted.some(slugs => slugs.length > 4 || new Set(slugs).size !== slugs.length || !slugs.every(validSlug)))
-                  return failure(400, 'Check the chapter selection', 'Choose up to four distinct chapters on each side.');
-                for (const [i, edition] of requested.entries()) {
-                  const active = edition.novel ? novels.chapters(edition.novel) : library;
-                  const outline = ordered((await active.list()).map(record => record.draft));
-                  const chosen = new Set(wanted[i]);
-                  const chapters = await Promise.all(outline.filter(chapter => chosen.has(chapter.slug))
-                    .map(chapter => active.read(chapter.slug)));
-                  if (chapters.length !== chosen.size || chapters.some(record => !record))
-                    return failure(404, 'Chapter not found', 'Choose chapters from the selected edition.');
-                  selected.push({ ...edition, outline, chapters });
-                }
-              }
-              return send(200, studioEditions(editions, selected, navigation, prefix), noStore);
-            }
             return send(200, novelStudio(owned, navigation, person), noStore);
           }
           if (!writing) return allowRead();

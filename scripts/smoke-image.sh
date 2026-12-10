@@ -177,6 +177,25 @@ verify_edition() {
     "$url/novels/smoke-edition/read/smoke-chapter")" = 404
 }
 verify_edition
+edition_pair='/studio/novels?view=editions&left=.original&right=smoke-edition'
+proof=$(curl --fail --silent --show-error --max-time 5 --user "owner:$token" \
+  "$url$edition_pair&leftChapter=smoke-chapter&rightChapter=smoke-chapter" |
+  sed -n 's/.*name="proof" value="\([a-f0-9]\{64\}\)".*/\1/p')
+[[ "$proof" =~ ^[a-f0-9]{64}$ ]]
+read -r correspondence_status correspondence_redirect < <(curl --silent --show-error --max-time 5 --output /dev/null \
+  --write-out '%{http_code} %{redirect_url}\n' --user "owner:$token" --header "Origin: $origin" \
+  --data-urlencode "proof=$proof" --data-urlencode 'name=Smoke correspondence' \
+  --data-urlencode 'leftChapter=smoke-chapter' --data-urlencode 'rightChapter=smoke-chapter' "$url$edition_pair")
+[[ "$correspondence_status" == 303 && "$correspondence_redirect" == "$url$edition_pair&mapping="* ]]
+correspondence_path=${correspondence_redirect#"$url"}
+verify_correspondence() {
+  local comparison
+  comparison=$(curl --fail --silent --show-error --max-time 5 --user "owner:$token" "$url$correspondence_path")
+  [[ "$comparison" == *"Smoke correspondence"* && "$comparison" == *"matches the saved chapter revisions."* ]]
+  test "$(curl --silent --show-error --max-time 5 --output /dev/null --write-out '%{http_code}' \
+    "$url$correspondence_path")" = 401
+}
+verify_correspondence
 community_fixture=$(BOOKSITE_OWNER_TOKEN="$token" node "$(dirname "$0")/smoke-community.mjs" seed "$url" "$origin")
 
 docker stop "$container" >/dev/null
@@ -206,7 +225,7 @@ verify_compose_release() {
   verify_public_chapter
   verify_private_preview
   verify_chapter_permissions
-  if [[ "$1" == "$image" ]]; then verify_checkpoint; verify_edition; fi
+  if [[ "$1" == "$image" ]]; then verify_checkpoint; verify_edition; verify_correspondence; fi
 }
 verify_compose_release "$image" "$revision"
 printf '%s' "$community_fixture" | BOOKSITE_OWNER_TOKEN="$token" node "$(dirname "$0")/smoke-community.mjs" verify "$url" "$origin"

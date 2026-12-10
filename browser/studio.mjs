@@ -708,6 +708,12 @@ test('the owner can upload, preview, publish and withdraw a chapter from a real 
   assert.equal(await page.getByLabel('Saved text').last().inputValue(), prose);
   await page.setViewportSize({ width: 320, height: 840 });
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 320);
+  await page.getByLabel('Correspondence name').fill('Opening comparison');
+  await page.getByRole('button', { name: 'Save correspondence' }).click();
+  await page.getByRole('link', { name: 'Opening comparison' }).waitFor();
+  await page.reload();
+  await page.getByText('This correspondence matches the saved chapter revisions.').waitFor();
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 320);
   await page.getByRole('link', { name: 'Manage novels' }).click();
   await page.getByLabel('Novel URL slug').fill('browser-edition');
   await page.getByLabel('Novel title').fill('Browser edition');
