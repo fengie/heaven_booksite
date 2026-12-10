@@ -702,6 +702,20 @@ test('the owner can upload, preview, publish and withdraw a chapter from a real 
   await page.waitForURL('/studio/novels/browser-import');
   await page.getByRole('link', { name: 'Download imported source' }).waitFor();
   assert.equal((await fetch(origin + '/novels/browser-import')).status, 404);
+  const draftSearch = page.getByRole('searchbox', { name: 'Find a draft or chapter' });
+  const drafts = page.locator('[data-studio-chapter-list]');
+  await draftSearch.fill('unknown draft');
+  await page.getByText('No matching chapters.', { exact: true }).waitFor();
+  assert.equal(await drafts.isVisible(), false);
+  await draftSearch.fill(' ＥＣＨＯ ');
+  assert.deepEqual(await drafts.locator('li:visible a').allTextContents(), ['Echo']);
+  await draftSearch.fill('0');
+  assert.deepEqual(await drafts.locator('li:visible a').allTextContents(), ['Prologue']);
+  await draftSearch.fill('02');
+  await drafts.getByRole('link', { name: 'Echo' }).click();
+  await page.waitForURL(/\/studio\/novels\/browser-import\?chapter=chapter-2$/);
+  assert.equal(await page.getByLabel('Chapter text').inputValue(), 'A separate scene.');
+  assert.equal((await fetch(origin + '/novels/browser-import/read/chapter-2')).status, 404);
   await page.getByRole('link', { name: 'Manage novels' }).click();
 
   await page.getByLabel('Novel URL slug').fill('another-novel');

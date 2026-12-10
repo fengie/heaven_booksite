@@ -165,15 +165,12 @@ if (openingComparison) {
 }
 
 const chapterIndex = document.querySelector('[data-chapter-index]');
-if (chapterIndex) {
-  const search = document.querySelector('#chapter-search');
-  const status = document.querySelector('[data-index-status]');
+function enableChapterSearch(list, controls, status, describe) {
+  if (!list) return;
+  const search = controls.querySelector('input');
   const normalize = value => value.normalize('NFKC').toLowerCase().trim().replace(/\s+/g, ' ');
-  const entries = Array.from(chapterIndex.children, row => ({
-    row,
-    label: normalize(Array.from(row.querySelector('.index-entry').children, part => part.textContent).join(' '))
-  }));
-  search.addEventListener('input', () => {
+  const entries = Array.from(list.children, row => ({ row, label: normalize(describe(row)) }));
+  const filter = () => {
     const query = normalize(search.value);
     const chapterNumber = /^\d+$/.test(query) ? String(Number(query)) : null;
     let matches = 0;
@@ -181,11 +178,17 @@ if (chapterIndex) {
       row.hidden = chapterNumber === null ? !label.includes(query) : row.dataset.chapterNumber !== chapterNumber;
       if (!row.hidden) matches++;
     }
-    chapterIndex.hidden = matches === 0;
+    list.hidden = matches === 0;
     status.textContent = query ? (matches === 0 ? 'No matching chapters.' : `${matches} of ${entries.length} chapters shown.`) : '';
-  });
-  document.querySelector('[data-index-search]').hidden = false;
+  };
+  search.addEventListener('input', filter);
+  filter();
+  controls.hidden = false;
 }
+enableChapterSearch(chapterIndex, document.querySelector('[data-index-search]'), document.querySelector('[data-index-status]'),
+  row => Array.from(row.querySelector('.index-entry').children, part => part.textContent).join(' '));
+enableChapterSearch(document.querySelector('[data-studio-chapter-list]'), document.querySelector('[data-studio-chapter-search]'),
+  document.querySelector('[data-studio-chapter-status]'), row => row.firstElementChild.textContent);
 
 const prefs = {
     get(key) { try { return localStorage.getItem(key); } catch { return null; } },
