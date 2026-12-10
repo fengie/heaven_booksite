@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { once } from 'node:events';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -624,6 +624,17 @@ test('the owner can upload, preview, publish and withdraw a chapter from a real 
   assert.equal(await page.getByLabel('Scroll versions together').isChecked(), true);
   assert.doesNotMatch(await page.evaluate(() => sessionStorage.getItem('booksite-comparison-position')),
     /Private browser alternative|Synthetic passage/);
+  await page.getByText('Share for review', { exact: true }).click();
+  const [download] = await Promise.all([
+    page.waitForEvent('download'),
+    page.getByRole('button', { name: 'Download review copy' }).click()
+  ]);
+  assert.equal(download.suggestedFilename(), 'booksite-chapter-review.json');
+  const review = JSON.parse(await readFile(await download.path(), 'utf8'));
+  assert.equal(review.versions[0].body, await leftEditor.inputValue());
+  assert.equal(review.versions[1].body, alternativeText);
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 360);
+
   await page.getByRole('button', { name: 'Prefer right' }).click();
   await page.getByText('Preferred version', { exact: true }).waitFor();
   await page.getByRole('button', { name: 'Prefer left' }).click();

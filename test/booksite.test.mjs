@@ -61,6 +61,29 @@ test('chapter alternatives are private, editable independently and survive a res
   assert.match(page, /First &lt;private&gt;/);
   assert.match(page, /<textarea name="body"[^>]*>Published river checkpoint<\/textarea>/);
   assert.match(page, /<textarea name="body"[^>]*><\/textarea>/);
+  const download = compare + '&alternative=review-download';
+  const proof = page.match(/name="proof" value="([a-f0-9]{64})"/)[1];
+  assert.equal((await post(download, { proof }, { origin })).status, 401);
+  assert.equal((await post(download, { proof },
+    { authorization, origin: 'https://elsewhere.example' })).status, 403);
+  assert.equal((await fetch(url + download, { headers: { authorization } }))
+    .headers.get('content-disposition'), null);
+  assert.equal((await post(download + '&right=' + second, { proof })).status, 400);
+  assert.equal((await post(download, [['proof', proof], ['proof', proof]])).status, 400);
+  const review = await post(download, { proof });
+  assert.equal(review.status, 200);
+  assert.equal(review.headers.get('cache-control'), 'no-store');
+  assert.equal(review.headers.get('content-disposition'), 'attachment; filename="booksite-chapter-review.json"');
+  const packet = await review.json();
+  assert.deepEqual(Object.keys(packet), ['schema', 'chapter', 'versions']);
+  assert.equal(packet.schema, 'heaven-booksite/chapter-review/v1');
+  assert.deepEqual(packet.chapter, { number: 0, title: 'Opening' });
+  assert.deepEqual(packet.versions.map(({ side, name, body }) => ({ side, name, body })), [
+    { side: 'left', name: 'First <private>', body: 'Published river checkpoint' },
+    { side: 'right', name: 'Second private', body: '' }
+  ]);
+  assert.ok(packet.versions.every(version => /^[a-f0-9]{64}$/.test(version.revision)));
+
   const altRevision = page.match(new RegExp('name="id" value="' + first + '"><input type="hidden" name="revision" value="([^"]+)"'))[1];
   const edit = { id: first, revision: altRevision, name: 'Renamed option', body: 'Private alternate passage' };
   const blockedHistory = join(directory, '.chapter-revisions');
@@ -71,6 +94,7 @@ test('chapter alternatives are private, editable independently and survive a res
   const saves = await Promise.all([post(compare + '&alternative=save', edit),
     post(compare + '&alternative=save', { ...edit, body: 'Other unsaved passage' })]);
   assert.deepEqual(saves.map(response => response.status).sort(), [303, 409]);
+  assert.equal((await post(download, { proof })).status, 409);
   const conflict = await saves.find(response => response.status === 409).text();
   assert.match(conflict, /Copy your unsaved text/);
   assert.match(conflict, /Private alternate passage|Other unsaved passage/);
@@ -109,6 +133,10 @@ test('chapter alternatives are private, editable independently and survive a res
   assert.equal(historyResponse.status, 200);
   assert.equal(historyResponse.headers.get('cache-control'), 'no-store');
   assert.match(await historyResponse.text(), /Saved text<textarea[^>]*>\s*Published river checkpoint<\/textarea>/);
+  const revisedProof = restoredComparison.match(/name="proof" value="([a-f0-9]{64})"/)[1];
+  const revisedReview = await post(download, { proof: revisedProof });
+  assert.equal(revisedReview.status, 200);
+  assert.notEqual((await revisedReview.json()).versions[0].revision, packet.versions[0].revision);
   const restoreCheckpoint = { id: first, revision: revisionAfterArchive, checkpoint: altRevision };
   assert.equal((await manage('restore-checkpoint', { ...restoreCheckpoint, revision: altRevision })).status, 409);
   assert.equal((await manage('restore-checkpoint', restoreCheckpoint)).status, 303);

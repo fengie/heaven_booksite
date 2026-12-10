@@ -8,6 +8,8 @@ Open **Chapter alternatives** after saving a chapter to start a named version fr
 
 Open **Highlighted differences** to compare the saved paragraphs of the selected pair. The view groups adjacent additions, removals and rewrites. Very large unmatched sections appear as one block with both versions intact.
 
+Open **Share for review** to download a private JSON copy of the two saved versions in the comparison. The file identifies the exact revisions. A save in another tab requires reopening the comparison before downloading. Share the file with your chosen reviewer. The reviewer can read the copy without a Booksite account, and changes to the file never update the studio.
+
 Turn on **Scroll versions together** to keep the editors at the same relative point. Editor positions and selection offsets are remembered in the current tab, including when saving or switching versions of that chapter.
 
 Open **Saved revisions** on an alternative to read its earlier text. **Restore as new revision** returns the saved name and text while adding the replaced version to history. Include the complete chapter volume in backups so the private revision files and chapter records stay together.

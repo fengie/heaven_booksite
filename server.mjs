@@ -6,7 +6,7 @@ import { pathToFileURL } from 'node:url';
 import { chapterOpenings } from './chapter-design.mjs';
 import { commentId, createCommunity, memberHandle } from './community.mjs';
 import { createProfile, imageForPost, maxImageBytes, postId } from './profile.mjs';
-import { createLibrary, createNovelCatalog, editionDigest, validAlternativeId, validEditionDigest, validSlug, worldbuildingKinds } from './store.mjs';
+import { chapterReviewSnapshot, createLibrary, createNovelCatalog, editionDigest, validAlternativeId, validEditionDigest, validSlug, worldbuildingKinds } from './store.mjs';
 import { draftPreview, editNovelDetails, editProfilePost, home, index, inviteStudio, layout, installApp, novelShelf, novelStudio, ordered, profilePage,
   profilePost, profileStudio, reader, signInPage, sitemap, studio, studioAlternatives, studioAlternativeHistory, studioEditions,
   studioConflict, studioWorldbuilding, title } from './view.mjs';
@@ -333,6 +333,22 @@ export function createBooksite({ directory, origin, ownerToken, allowLoopbackPre
         if (writing && alternativeAction !== null) {
           const selected = validSlug(slug) ? await active.read(slug) : null;
           if (!selected) return failure(404, 'Chapter not found', 'Choose a saved chapter in the studio.');
+          if (alternativeAction === 'review-download') {
+            const form = await readFields(request, 2048);
+            const sides = ['left', 'right'].map(side => url.searchParams.getAll(side));
+            const proof = form?.get('proof');
+            if (form?.getAll('proof').length !== 1 || !validEditionDigest(proof) ||
+                sides.some(ids => ids.length !== 1 || (ids[0] !== 'draft' && !validAlternativeId(ids[0]))))
+              return failure(400, 'Check the review selection', 'Choose two saved versions in your chapter comparison.');
+            const snapshot = chapterReviewSnapshot(selected, scopedNavigation.novel?.slug ?? '.original', sides[0][0], sides[1][0]);
+            if (!snapshot || editionDigest(snapshot) !== proof)
+              return failure(409, 'Comparison changed', 'Open the current comparison before downloading a review copy.');
+            return send(200, JSON.stringify(snapshot, null, 2) + '\n', {
+              ...noStore, 'Content-Type': 'application/json; charset=utf-8',
+              'Content-Disposition': 'attachment; filename="booksite-chapter-review.json"'
+            });
+          }
+
           const form = await readFields(request);
           const field = key => form?.getAll(key).length === 1 ? form.get(key) : null;
           const revision = field('revision');

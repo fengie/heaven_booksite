@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { coverDesigns, publishedCover } from './cover-design.mjs';
 import { chapterOpenings, chapterSeal, selectChapterOpening } from './chapter-design.mjs';
 import { compareChapterParagraphs } from './chapter-differences.mjs';
-import { worldbuildingKinds } from './store.mjs';
+import { chapterReviewSnapshot, editionDigest, worldbuildingKinds } from './store.mjs';
 
 export const title = 'Shattered Dao Heart';
 const author = 'YouHui WuGui';
@@ -495,6 +495,13 @@ export function studioAlternatives(record, links, left, right, unsaved) {
   const second = otherChoices.find(choice => choice.id === right) ?? otherChoices[0];
   const comparison = new URLSearchParams({ chapter: draft.slug, view: 'alternatives',
     left: first.id, ...(second ? { right: second.id } : {}) });
+  const snapshot = second && chapterReviewSnapshot(record, links.novel?.slug ?? '.original', first.id, second.id);
+  const reviewDownload = snapshot ? `<details><summary>Share for review</summary>
+  <p>Download just these two saved versions. Share the private file only with the reviewer you choose.</p>
+  <form method="post" action="${editor}?${safe(comparison)}&amp;alternative=review-download">
+  <input type="hidden" name="proof" value="${editionDigest(snapshot)}">
+  <button class="button" type="submit">Download review copy</button></form></details>` : '';
+
   const management = (choice, action, label) =>
     `<form method="post" action="${editor}?${safe(comparison)}&amp;alternative=${action}">
     <input type="hidden" name="id" value="${choice.id}">
@@ -546,6 +553,7 @@ export function studioAlternatives(record, links, left, right, unsaved) {
   ${second ? '<label class="illustration-option"><input type="checkbox" data-sync-comparison> Scroll versions together</label>' : ''}
   <div class="chapter-alternatives" data-comparison-chapter="${draft.slug}">${pane(first, 'Left')}${pane(second, 'Right')}</div>
   ${second ? chapterDifferences(first, second) : ''}
+  ${reviewDownload}
   ${archived.length ? `<details><summary>Archived alternatives (${archived.length})</summary><ul>${archived.map(choice =>
     `<li>${safe(choice.name)}${management(choice, 'restore', 'Restore ' + choice.name)}${history(choice)}</li>`).join('')}</ul></details>` : ''}
   </section>`, links, true);

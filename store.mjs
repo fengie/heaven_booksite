@@ -15,6 +15,25 @@ const validCheckpoint = item => validAlternativeId(item?.revision) &&
   typeof item.recordedAt === 'string' && !Number.isNaN(Date.parse(item.recordedAt));
 export const validEditionDigest = value => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
 export const editionDigest = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
+export function chapterReviewSnapshot(record, editionKey, left, right) {
+  if (left === right) return null;
+  const { draft, alternatives = [], revision } = record;
+  const ids = [left, right];
+  const versions = ids.map(id => id === 'draft' ? { name: 'Current saved draft', body: draft.body, revision } :
+    alternatives.find(choice => choice.id === id && !choice.archived));
+  if (!versions.every(Boolean)) return null;
+  return {
+    schema: 'heaven-booksite/chapter-review/v1',
+    chapter: { number: draft.number, title: draft.title },
+    versions: versions.map(({ name, body, revision: storedRevision }, index) => ({
+      side: index === 0 ? 'left' : 'right',
+      name,
+      revision: editionDigest([editionKey, draft.slug, ids[index], storedRevision ?? null, name, body]),
+      body
+    }))
+  };
+}
+
 const validCorrespondence = item => typeof item?.name === 'string' && item.name.length > 0 && item.name.length <= 80 &&
   Array.isArray(item.chapters) && item.chapters.length === 2 && item.chapters.some(side => side?.length > 0) &&
   item.chapters.every(side => Array.isArray(side) && side.length <= 4 &&

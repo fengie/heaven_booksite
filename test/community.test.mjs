@@ -74,6 +74,22 @@ test('invited accounts can discuss published chapters and posts within their own
   assert.equal((await post(novelEditor, { ...chapter, intent: 'publish' }, { cookie: secondCookie })).status, 404);
   const editor = await (await fetch(url + novelEditor + '?chapter=sample', { headers: { cookie } })).text();
   const revision = editor.match(/name="revision" value="([^"]+)"/)[1];
+  const memberFork = await post(novelEditor + '?chapter=sample&alternative=fork',
+    { revision, name: 'Member review alternative', from: 'saved' }, { cookie });
+  assert.equal(memberFork.status, 303);
+  const selection = new URL(memberFork.headers.get('location'), url);
+  selection.searchParams.set('left', 'draft');
+  const comparison = await (await fetch(selection, { headers: { cookie } })).text();
+  const proof = comparison.match(/name="proof" value="([a-f0-9]{64})"/)[1];
+  const download = selection.pathname + selection.search + '&alternative=review-download';
+  const ownCopy = await post(download, { proof }, { cookie });
+  assert.equal(ownCopy.status, 200);
+  assert.equal((await ownCopy.json()).versions[1].name, 'Member review alternative');
+  const foreignCopy = await post(download, { proof }, { cookie: secondCookie });
+  assert.equal(foreignCopy.status, 404);
+  assert.equal(foreignCopy.headers.get('content-disposition'), null);
+  assert.doesNotMatch(await foreignCopy.text(), /Member review alternative/);
+
   assert.equal((await post(novelEditor, { ...chapter, body: 'Independent member chapter.', intent: 'publish', revision }, { cookie })).status, 303);
   assert.match(await (await fetch(url + novelPage)).text(), /href="\/people\/reader-one">Reader &lt;one&gt;/);
   assert.match(await (await fetch(url + novelPage + '/read/sample')).text(), /Independent member chapter/);
