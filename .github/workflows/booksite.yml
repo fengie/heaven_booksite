@@ -64,7 +64,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Build and smoke test the exact checkout
-        run: bash scripts/build-verified-image.sh
+        run: bash scripts/build-verified-image.sh --retain-archive
       - name: Attest the tested archive
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
         with:
