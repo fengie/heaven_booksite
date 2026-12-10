@@ -400,6 +400,13 @@ export function studioAlternatives(record, links, left, right, unsaved) {
     <input type="hidden" name="preferred" value="${preferred}">
     <button class="button" type="submit">${safe(label)}</button></form>`;
   const archived = alternatives.filter(choice => choice.archived);
+  const history = choice => choice.history?.length ? `<details><summary>Saved revisions (${choice.history.length})</summary>
+    <ol reversed>${choice.history.slice().reverse().map(entry => {
+      const address = new URLSearchParams({ chapter: draft.slug, view: 'alternative-history',
+        id: choice.id, checkpoint: entry.revision });
+      const date = entry.recordedAt.slice(0, 19).replace('T', ' ') + ' UTC';
+      return `<li><a href="${editor}?${safe(address)}"><time datetime="${safe(entry.recordedAt)}">${safe(date)}</time></a></li>`;
+    }).join('')}</ol></details>` : '';
   const options = current => choices.map(choice =>
     `<option value="${choice.id}"${choice.id === current ? ' selected' : ''}>${safe(choice.name)}</option>`).join('');
   const pane = (choice, side) => {
@@ -415,7 +422,8 @@ export function studioAlternatives(record, links, left, right, unsaved) {
     ${choice.id === preferred ? '<p>Preferred version</p>' : management(choice, 'prefer', 'Prefer ' + side.toLowerCase())}
     ${choice.revision && choice.id !== preferred ? management(choice, 'archive', 'Archive ' + side.toLowerCase()) : ''}
     </div>
-    ${base ? `<details><summary>Read fork base</summary><label>Original text<textarea rows="12" readonly>${safe(base.chapter.body)}</textarea></label></details>` : ''}</section>`;
+    ${base ? `<details><summary>Read fork base</summary><label>Original text<textarea rows="12" readonly>${safe(base.chapter.body)}</textarea></label></details>` : ''}
+    ${history(choice)}</section>`;
   };
   return layout('Chapter alternatives', `<section class="studio"><p><a href="${editor}?chapter=${draft.slug}">← Chapter editor</a></p>
   <h1>Chapter alternatives</h1><p>${safe(draft.title)}</p>
@@ -437,7 +445,25 @@ export function studioAlternatives(record, links, left, right, unsaved) {
   <div class="chapter-alternatives" data-comparison-chapter="${draft.slug}">${pane(first, 'Left')}${pane(second, 'Right')}</div>
   ${second ? chapterDifferences(first, second) : ''}
   ${archived.length ? `<details><summary>Archived alternatives (${archived.length})</summary><ul>${archived.map(choice =>
-    `<li>${safe(choice.name)}${management(choice, 'restore', 'Restore ' + choice.name)}</li>`).join('')}</ul></details>` : ''}
+    `<li>${safe(choice.name)}${management(choice, 'restore', 'Restore ' + choice.name)}${history(choice)}</li>`).join('')}</ul></details>` : ''}
+  </section>`, links, true);
+}
+
+export function studioAlternativeHistory(record, alternative, checkpoint, links) {
+  const editor = studioUrl(links.novel);
+  const comparison = new URLSearchParams({ chapter: record.draft.slug, view: 'alternatives',
+    right: alternative.id });
+  return layout('Saved revision', `<section class="studio"><p><a href="${editor}?${safe(comparison)}">← Chapter alternatives</a></p>
+  <h1>Saved revision</h1><p>${safe(checkpoint.name)}</p>
+  <label>Saved text<textarea rows="20" readonly>
+${safe(checkpoint.body)}</textarea></label>
+  ${alternative.archived ? '<p>Restore the archived alternative before applying an earlier revision.</p>' :
+    `<form method="post" action="${editor}?${safe(comparison)}&amp;alternative=restore-checkpoint">
+    <input type="hidden" name="id" value="${alternative.id}">
+    <input type="hidden" name="revision" value="${alternative.revision}">
+    <input type="hidden" name="checkpoint" value="${checkpoint.revision}">
+    <p>This restores the saved text and name as a new revision. The current text remains in history.</p>
+    <button class="button" type="submit">Restore as new revision</button></form>`}
   </section>`, links, true);
 }
 

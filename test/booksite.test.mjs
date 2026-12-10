@@ -63,6 +63,11 @@ test('chapter alternatives are private, editable independently and survive a res
   assert.match(page, /<textarea name="body"[^>]*><\/textarea>/);
   const altRevision = page.match(new RegExp('name="id" value="' + first + '"><input type="hidden" name="revision" value="([^"]+)"'))[1];
   const edit = { id: first, revision: altRevision, name: 'Renamed option', body: 'Private alternate passage' };
+  const blockedHistory = join(directory, '.chapter-revisions');
+  await writeFile(blockedHistory, 'Synthetic storage obstruction', { flag: 'wx' });
+  assert.equal((await post(compare + '&alternative=save', edit)).status, 500);
+  assert.doesNotMatch(await openPrivate(compare), /Private alternate passage/);
+  await rm(blockedHistory);
   const saves = await Promise.all([post(compare + '&alternative=save', edit),
     post(compare + '&alternative=save', { ...edit, body: 'Other unsaved passage' })]);
   assert.deepEqual(saves.map(response => response.status).sort(), [303, 409]);
@@ -93,7 +98,22 @@ test('chapter alternatives are private, editable independently and survive a res
   const archiveRevision = archivePage.match(new RegExp('name="id" value="' + first +
     '">\\s*<input type="hidden" name="revision" value="([^"]+)"'))[1];
   assert.equal((await manage('restore', { id: first, revision: archiveRevision, preferred: 'draft' })).status, 303);
-  assert.match(await openPrivate(compare), /name="name" value="Renamed option"/);
+  const restoredComparison = await openPrivate(compare);
+  assert.match(restoredComparison, /name="name" value="Renamed option"/);
+  const revisionAfterArchive = restoredComparison.match(new RegExp('name="id" value="' + first +
+    '"><input type="hidden" name="revision" value="([^"]+)"'))[1];
+  const revisionUrl = (id, checkpoint) => chapterPath + '&view=alternative-history&id=' + id + '&checkpoint=' + checkpoint;
+  assert.equal((await fetch(url + revisionUrl(first, altRevision))).status, 401);
+  assert.equal((await fetch(url + revisionUrl(second, altRevision), { headers: { authorization } })).status, 404);
+  const historyResponse = await fetch(url + revisionUrl(first, altRevision), { headers: { authorization } });
+  assert.equal(historyResponse.status, 200);
+  assert.equal(historyResponse.headers.get('cache-control'), 'no-store');
+  assert.match(await historyResponse.text(), /Saved text<textarea[^>]*>\s*Published river checkpoint<\/textarea>/);
+  const restoreCheckpoint = { id: first, revision: revisionAfterArchive, checkpoint: altRevision };
+  assert.equal((await manage('restore-checkpoint', { ...restoreCheckpoint, revision: altRevision })).status, 409);
+  assert.equal((await manage('restore-checkpoint', restoreCheckpoint)).status, 303);
+  assert.match(await openPrivate(compare), /name="name" value="First &lt;private&gt;"/);
+  assert.match(await openPrivate(revisionUrl(first, revisionAfterArchive)), /Private alternate passage|Other unsaved passage/);
   const publicPage = await (await fetch(url + '/read/opening')).text();
   assert.match(publicPage, /Published river checkpoint/);
   assert.doesNotMatch(publicPage, /alternate passage|unsaved passage|Renamed option|New current draft/);

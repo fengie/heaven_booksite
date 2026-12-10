@@ -9,6 +9,16 @@ export const validSlug = slug => typeof slug === 'string' && slug.length <= 96 &
 export const validAlternativeId = id => typeof id === 'string' &&
   /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(id);
 const maxAlternatives = 16;
+const validAlternativeText = item => typeof item?.name === 'string' && item.name.length > 0 &&
+  item.name.length <= 80 && typeof item.body === 'string' && item.body.length <= 180000;
+const validCheckpoint = item => validAlternativeId(item?.revision) &&
+  typeof item.recordedAt === 'string' && !Number.isNaN(Date.parse(item.recordedAt));
+
+async function syncDirectory(directory) {
+  if (process.platform !== 'linux') return;
+  const handle = await open(directory, 'r');
+  try { await handle.sync(); } finally { await handle.close(); }
+}
 
 export function createNovelCatalog(directory) {
   const root = join(directory, '.novels');
@@ -107,6 +117,8 @@ const recordMetadata = record => ({
 export function createLibrary(directory) {
   let pending = Promise.resolve();
   let indexPromise;
+  const historyDirectory = join(directory, '.chapter-revisions');
+  const checkpointFile = revision => join(historyDirectory, revision + '.json');
 
   async function ready() {
     await mkdir(directory, { recursive: true, mode: 0o700 });
@@ -122,10 +134,10 @@ export function createLibrary(directory) {
       if (record.alternatives !== undefined && (!Array.isArray(record.alternatives) ||
           record.alternatives.length > maxAlternatives || !record.alternatives.every(alternative =>
             validAlternativeId(alternative?.id) && validAlternativeId(alternative.revision) &&
-            typeof alternative.baseRevision === 'string' && typeof alternative.name === 'string' &&
-            alternative.name.length > 0 && alternative.name.length <= 80 &&
+            typeof alternative.baseRevision === 'string' && validAlternativeText(alternative) &&
             (alternative.archived === undefined || typeof alternative.archived === 'boolean') &&
-            typeof alternative.body === 'string' && alternative.body.length <= 180000) ||
+            (alternative.history === undefined || Array.isArray(alternative.history) &&
+              alternative.history.every(validCheckpoint))) ||
           new Set(record.alternatives.map(alternative => alternative.id)).size !== record.alternatives.length))
         throw new Error('Invalid saved chapter alternatives.');
       if (record.alternativeBases !== undefined && (!Array.isArray(record.alternativeBases) ||
@@ -170,7 +182,7 @@ export function createLibrary(directory) {
     const operation = pending.then(async () => {
       await ready();
       const previous = await read(slug);
-      const next = update(previous);
+      const next = await update(previous);
       if (!next) return false;
       const entries = await index();
       const temp = join(directory, '.' + randomUUID() + '.tmp');
@@ -181,14 +193,7 @@ export function createLibrary(directory) {
         entries.set(slug, recordMetadata(next));
         // The Linux serving image must persist the renamed directory entry
         // as well as the file contents before acknowledging a save.
-        if (process.platform === 'linux') {
-          const parent = await open(directory, 'r');
-          try {
-            await parent.sync();
-          } finally {
-            await parent.close();
-          }
-        }
+        await syncDirectory(directory);
       } finally {
         await rm(temp, { force: true });
       }
@@ -224,15 +229,54 @@ export function createLibrary(directory) {
     return saved ? id : null;
   }
 
-  function saveAlternative(slug, id, revision, name, body) {
-    return change(slug, previous => {
-      const alternatives = previous?.alternatives;
-      if (!alternatives?.some(alternative => alternative.id === id && !alternative.archived &&
-          alternative.revision === revision)) return false;
-      return { ...previous, alternatives: alternatives.map(alternative => alternative.id === id
-        ? { ...alternative, name, body, revision: randomUUID() } : alternative) };
+  async function readAlternativeCheckpoint(slug, alternative, revision) {
+    if (!validAlternativeId(revision) || !alternative?.history?.some(entry => entry.revision === revision)) return null;
+    const item = JSON.parse(await readFile(checkpointFile(revision), 'utf8'));
+    if (item?.slug !== slug || item.id !== alternative.id || item.revision !== revision || !validAlternativeText(item))
+      throw new Error('Invalid private chapter revision.');
+    return { name: item.name, body: item.body, revision };
+  }
+
+  async function recordCheckpoint(slug, alternative) {
+    const { id, revision, name, body } = alternative;
+    const contents = JSON.stringify({ slug, id, revision, name, body }) + '\n';
+    const path = checkpointFile(revision);
+    const temp = join(historyDirectory, '.' + randomUUID() + '.tmp');
+    await mkdir(historyDirectory, { recursive: true, mode: 0o700 });
+    try {
+      await writeFile(temp, contents, { flag: 'wx', mode: 0o600, flush: true });
+      try {
+        await link(temp, path);
+      } catch (error) {
+        // A retry after a failed chapter save may find the same checkpoint.
+        if (error.code !== 'EEXIST' || await readFile(path, 'utf8') !== contents) throw error;
+      }
+      await syncDirectory(historyDirectory);
+      return { revision, recordedAt: new Date().toISOString() };
+    } finally {
+      await rm(temp, { force: true });
+    }
+  }
+
+  function editAlternative(slug, id, revision, selectText) {
+    return change(slug, async previous => {
+      const alternative = previous?.alternatives?.find(item => item.id === id);
+      if (!alternative || alternative.archived || alternative.revision !== revision) return false;
+      const text = await selectText(alternative);
+      if (!validAlternativeText(text)) return false;
+      if (text.name === alternative.name && text.body === alternative.body) return previous;
+      const checkpoint = await recordCheckpoint(slug, alternative);
+      return { ...previous, alternatives: previous.alternatives.map(item => item.id === id
+        ? { ...alternative, name: text.name, body: text.body, revision: randomUUID(),
+          history: [...(alternative.history ?? []), checkpoint] } : item) };
     });
   }
+
+  const saveAlternative = (slug, id, revision, name, body) =>
+    editAlternative(slug, id, revision, () => ({ name, body }));
+
+  const restoreAlternativeCheckpoint = (slug, id, revision, checkpoint) =>
+    editAlternative(slug, id, revision, alternative => readAlternativeCheckpoint(slug, alternative, checkpoint));
 
   function manageAlternative(slug, id, revision, expectedPreferred, action) {
     return change(slug, previous => {
@@ -252,5 +296,6 @@ export function createLibrary(directory) {
     });
   }
 
-  return { read, list, ready, save, forkAlternative, saveAlternative, manageAlternative };
+  return { read, list, ready, save, forkAlternative, saveAlternative, manageAlternative,
+    readAlternativeCheckpoint, restoreAlternativeCheckpoint };
 }

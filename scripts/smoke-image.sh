@@ -144,6 +144,25 @@ verify_public_chapter() {
 }
 
 verify_public_chapter
+draft_revision=$(docker exec --user 1000:1000 "$container" node -p 'require("/data/smoke-chapter.json").revision')
+test "$(curl --silent --show-error --max-time 5 --output /dev/null --write-out '%{http_code}' \
+  --user "owner:$token" --header "Origin: $origin" --data-urlencode "revision=$draft_revision" \
+  --data-urlencode "name=Smoke alternative" --data-urlencode "from=saved" \
+  "$url/studio?chapter=smoke-chapter&alternative=fork")" = 303
+read -r alternative_id checkpoint < <(docker exec --user 1000:1000 "$container" node -p \
+  'const a = require("/data/smoke-chapter.json").alternatives[0]; a.id + " " + a.revision')
+test "$(curl --silent --show-error --max-time 5 --output /dev/null --write-out '%{http_code}' \
+  --user "owner:$token" --header "Origin: $origin" --data-urlencode "id=$alternative_id" \
+  --data-urlencode "revision=$checkpoint" --data-urlencode "name=Smoke alternative" \
+  --data-urlencode "body=Synthetic unpublished alternative." "$url/studio?chapter=smoke-chapter&alternative=save")" = 303
+verify_checkpoint() {
+  local path="$url/studio?chapter=smoke-chapter&view=alternative-history&id=$alternative_id&checkpoint=$checkpoint"
+  local previous
+  previous=$(curl --fail --silent --show-error --max-time 5 --user "owner:$token" "$path")
+  [[ "$previous" == *"Synthetic private revision."* ]]
+  test "$(curl --silent --show-error --max-time 5 --output /dev/null --write-out '%{http_code}' "$path")" = 401
+}
+verify_checkpoint
 community_fixture=$(BOOKSITE_OWNER_TOKEN="$token" node "$(dirname "$0")/smoke-community.mjs" seed "$url" "$origin")
 
 docker stop "$container" >/dev/null
@@ -173,6 +192,7 @@ verify_compose_release() {
   verify_public_chapter
   verify_private_preview
   verify_chapter_permissions
+  if [[ "$1" == "$image" ]]; then verify_checkpoint; fi
 }
 verify_compose_release "$image" "$revision"
 printf '%s' "$community_fixture" | BOOKSITE_OWNER_TOKEN="$token" node "$(dirname "$0")/smoke-community.mjs" verify "$url" "$origin"

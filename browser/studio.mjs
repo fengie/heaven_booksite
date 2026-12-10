@@ -637,6 +637,15 @@ test('the owner can upload, preview, publish and withdraw a chapter from a real 
   assert.match(await differences.locator('.difference-right').textContent(), /Private browser alternative/);
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 360);
   assert.doesNotMatch(await (await fetch(origin + chapter)).text(), /Private browser alternative/);
+  await page.getByText('Saved revisions (1)', { exact: true }).click();
+  await page.locator('.chapter-alternatives a:has(time)').click();
+  assert.match(await page.getByLabel('Saved text').inputValue(), /^Synthetic text/);
+  await page.getByRole('button', { name: 'Restore as new revision' }).click();
+  assert.match(await rightEditor.inputValue(), /^Synthetic text/);
+  await page.getByText('Saved revisions (2)', { exact: true }).click();
+  await page.locator('.chapter-alternatives a:has(time)').first().click();
+  assert.equal(await page.getByLabel('Saved text').inputValue(), alternativeText);
+  await page.getByRole('link', { name: 'Chapter alternatives' }).click();
   await page.setViewportSize({ width: 1200, height: 900 });
   await page.getByRole('link', { name: 'Chapter editor' }).click();
   await page.getByText('Take the chapter offline', { exact: true }).click();

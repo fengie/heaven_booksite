@@ -8,7 +8,8 @@ import { commentId, createCommunity, memberHandle } from './community.mjs';
 import { createProfile, imageForPost, maxImageBytes, postId } from './profile.mjs';
 import { createLibrary, createNovelCatalog, validAlternativeId, validSlug } from './store.mjs';
 import { draftPreview, editNovelDetails, editProfilePost, home, index, inviteStudio, layout, installApp, novelShelf, novelStudio, ordered, profilePage,
-  profilePost, profileStudio, reader, signInPage, sitemap, studio, studioAlternatives, studioConflict, title } from './view.mjs';
+  profilePost, profileStudio, reader, signInPage, sitemap, studio, studioAlternatives, studioAlternativeHistory,
+  studioConflict, title } from './view.mjs';
 
 const maxBodyBytes = 2 * 1024 * 1024;
 const maxConcurrentPostUploads = 2;
@@ -318,6 +319,15 @@ export function createBooksite({ directory, origin, ownerToken, allowLoopbackPre
             const choice = url.searchParams.get(side);
             if (choice === 'draft' || validAlternativeId(choice)) comparison.set(side, choice);
           }
+          if (alternativeAction === 'restore-checkpoint') {
+            const id = field('id');
+            const checkpoint = field('checkpoint');
+            if (![id, revision, checkpoint].every(validAlternativeId))
+              return failure(400, 'Check the revision', 'Open a saved revision before restoring it.');
+            if (!await active.restoreAlternativeCheckpoint(slug, id, revision, checkpoint))
+              return failure(409, 'Alternative changed', 'Open the current alternative and review its revisions before restoring.');
+            return returnTo();
+          }
           if (['prefer', 'archive', 'restore'].includes(alternativeAction)) {
             const id = field('id');
             const preferred = field('preferred');
@@ -361,6 +371,12 @@ export function createBooksite({ directory, origin, ownerToken, allowLoopbackPre
         if (slug && !selected) return failure(404, 'Chapter not found', 'Choose a saved chapter in the studio.');
         if (selected && url.searchParams.get('view') === 'preview')
           return send(200, draftPreview(selected.draft, scopedNavigation), noStore);
+        if (selected && url.searchParams.get('view') === 'alternative-history') {
+          const alternative = selected.alternatives?.find(item => item.id === url.searchParams.get('id'));
+          const checkpoint = await active.readAlternativeCheckpoint(slug, alternative, url.searchParams.get('checkpoint'));
+          if (!checkpoint) return failure(404, 'Revision not found', 'Open a saved revision from its chapter comparison.');
+          return send(200, studioAlternativeHistory(selected, alternative, checkpoint, scopedNavigation), noStore);
+        }
         if (selected && url.searchParams.get('view') === 'alternatives')
           return send(200, studioAlternatives(selected, scopedNavigation, url.searchParams.get('left'),
             url.searchParams.get('right')), noStore);
