@@ -19,7 +19,8 @@ const folderType = 'application/vnd.google-apps.folder';
 const safe = value => String(value ?? '').replace(/[&<>"']/g, c =>
   ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
-const noStore = { 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer' };
+// Preserve Origin on same-origin form submissions for the existing CSRF guard.
+const noStore = { 'Cache-Control': 'no-store', 'Referrer-Policy': 'same-origin' };
 const errorCode = err => typeof err?.code === 'string' && /^[A-Z][A-Z0-9_]{0,79}$/.test(err.code)
   ? err.code : 'IMPORT_FAILED';
 function fail(code) { const error = new Error(code); error.code = code; throw error; }
@@ -189,7 +190,7 @@ function renderStart(navigation, auth, connected, { listing, folder = 'root', pr
     '<h2>Upload local files</h2><label>Documents<input type="file" name="files" multiple required accept=".pdf,.docx,.epub,.txt,.md,.markdown"></label>' +
     '<button type="submit" class="button primary">Review uploaded files</button></form>' +
     '<h2>Google Drive</h2>' +
-    (connectUrl ? '<p><a class="button primary" rel="noreferrer noopener" href="' + safe(connectUrl) + '">Continue to Google in this browser</a></p><p>Use your ordinary system browser, not an embedded sign-in window.</p>' :
+    (connectUrl ? '<p><a class="button primary" rel="noreferrer noopener" href="' + safe(connectUrl) + '">Continue to Google in this browser</a></p><p>Start and finish the connection in your ordinary system browser; imported editions appear in the desktop app too.</p>' :
       !auth.enabled ? '<p>Google Drive connection is not configured on this server. Local uploads still work.</p>' :
       connected ? '<p>Connected for this short-lived browser session. Drive is read-only.</p><p><a href="' + browseHref('root') + '">Browse Google Drive</a></p>' +
         '<form method="post" action="' + ROUTE + '&amp;action=stage-drive"><label>Paste one or more Google Docs / Drive file or folder links<textarea name="roots" rows="4" required></textarea></label>' +
@@ -313,7 +314,7 @@ export function createBulkWorkspace({ origin, clientId, clientSecret, fetchImpl 
       if (view === 'drive-callback') {
         if (request.method !== 'GET') return allowRead();
         const completed = await auth.complete(url.searchParams, request.headers.cookie);
-        return send(303, '', { ...noStore, 'Set-Cookie': completed.cookie, Location: ROUTE });
+        return send(303, '', { ...noStore, 'Referrer-Policy': 'no-referrer', 'Set-Cookie': completed.cookie, Location: ROUTE });
       }
       if (view === 'drive-disconnect') {
         if (!writing) return allowRead();
