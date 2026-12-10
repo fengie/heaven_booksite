@@ -372,13 +372,22 @@ ${copy}<a href="${studioUrl(links.novel)}?chapter=${safe(slug)}">Open latest sav
 
 export function studioAlternatives(record, links, left, right, unsaved) {
   const editor = studioUrl(links.novel);
-  const { draft, alternatives = [], alternativeBases = [], revision } = record;
-  const choices = [{ id: 'draft', name: 'Current saved draft', body: draft.body }, ...alternatives];
-  const first = choices.find(choice => choice.id === left) ?? choices[0];
+  const { draft, alternatives = [], alternativeBases = [], revision, preferredAlternative } = record;
+  const preferred = preferredAlternative ?? 'draft';
+  const choices = [{ id: 'draft', name: 'Current saved draft', body: draft.body },
+    ...alternatives.filter(choice => !choice.archived)];
+  const first = choices.find(choice => choice.id === left) ?? choices.find(choice => choice.id === preferred);
   const otherChoices = choices.filter(choice => choice.id !== first.id);
   const second = otherChoices.find(choice => choice.id === right) ?? otherChoices[0];
   const comparison = new URLSearchParams({ chapter: draft.slug, view: 'alternatives',
     left: first.id, ...(second ? { right: second.id } : {}) });
+  const management = (choice, action, label) =>
+    `<form method="post" action="${editor}?${safe(comparison)}&amp;alternative=${action}">
+    <input type="hidden" name="id" value="${choice.id}">
+    <input type="hidden" name="revision" value="${safe(choice.id === 'draft' ? revision : choice.revision)}">
+    <input type="hidden" name="preferred" value="${preferred}">
+    <button class="button" type="submit">${safe(label)}</button></form>`;
+  const archived = alternatives.filter(choice => choice.archived);
   const options = current => choices.map(choice =>
     `<option value="${choice.id}"${choice.id === current ? ' selected' : ''}>${safe(choice.name)}</option>`).join('');
   const pane = (choice, side) => {
@@ -390,6 +399,10 @@ export function studioAlternatives(record, links, left, right, unsaved) {
     <input type="hidden" name="id" value="${choice.id}"><input type="hidden" name="revision" value="${choice.revision}">
     <label>${side} name<input name="name" value="${safe(choice.name)}" maxlength="80" required></label>
     ${text}<button class="button" type="submit">Save ${side.toLowerCase()}</button></form>` : text}
+    <div class="actions">
+    ${choice.id === preferred ? '<p>Preferred version</p>' : management(choice, 'prefer', 'Prefer ' + side.toLowerCase())}
+    ${choice.revision && choice.id !== preferred ? management(choice, 'archive', 'Archive ' + side.toLowerCase()) : ''}
+    </div>
     ${base ? `<details><summary>Read fork base</summary><label>Original text<textarea rows="12" readonly>${safe(base.chapter.body)}</textarea></label></details>` : ''}</section>`;
   };
   return layout('Chapter alternatives', `<section class="studio"><p><a href="${editor}?chapter=${draft.slug}">← Chapter editor</a></p>
@@ -408,7 +421,10 @@ export function studioAlternatives(record, links, left, right, unsaved) {
   <label>Left version<select name="left">${options(first.id)}</select></label>
   <label>Right version<select name="right">${options(second.id)}</select></label>
   <button class="button" type="submit">Compare versions</button></form>` : ''}
-  <div class="chapter-alternatives">${pane(first, 'Left')}${pane(second, 'Right')}</div></section>`, links, true);
+  <div class="chapter-alternatives">${pane(first, 'Left')}${pane(second, 'Right')}</div>
+  ${archived.length ? `<details><summary>Archived alternatives (${archived.length})</summary><ul>${archived.map(choice =>
+    `<li>${safe(choice.name)}${management(choice, 'restore', 'Restore ' + choice.name)}</li>`).join('')}</ul></details>` : ''}
+  </section>`, links, true);
 }
 
 export function studio(records, selected, links, message = '') {

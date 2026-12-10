@@ -124,6 +124,7 @@ export function createLibrary(directory) {
             validAlternativeId(alternative?.id) && validAlternativeId(alternative.revision) &&
             typeof alternative.baseRevision === 'string' && typeof alternative.name === 'string' &&
             alternative.name.length > 0 && alternative.name.length <= 80 &&
+            (alternative.archived === undefined || typeof alternative.archived === 'boolean') &&
             typeof alternative.body === 'string' && alternative.body.length <= 180000) ||
           new Set(record.alternatives.map(alternative => alternative.id)).size !== record.alternatives.length))
         throw new Error('Invalid saved chapter alternatives.');
@@ -131,6 +132,9 @@ export function createLibrary(directory) {
           record.alternativeBases.length > maxAlternatives || !record.alternativeBases.every(base =>
             typeof base?.revision === 'string' && validStoredChapter(base.chapter, slug))))
         throw new Error('Invalid saved chapter alternative bases.');
+      if (record.preferredAlternative != null &&
+          !record.alternatives?.some(alternative => alternative.id === record.preferredAlternative && !alternative.archived))
+        throw new Error('Invalid preferred chapter alternative.');
       return record;
     } catch (error) {
       if (error.code === 'ENOENT') return null;
@@ -223,11 +227,30 @@ export function createLibrary(directory) {
   function saveAlternative(slug, id, revision, name, body) {
     return change(slug, previous => {
       const alternatives = previous?.alternatives;
-      if (!alternatives?.some(alternative => alternative.id === id && alternative.revision === revision)) return false;
+      if (!alternatives?.some(alternative => alternative.id === id && !alternative.archived &&
+          alternative.revision === revision)) return false;
       return { ...previous, alternatives: alternatives.map(alternative => alternative.id === id
         ? { ...alternative, name, body, revision: randomUUID() } : alternative) };
     });
   }
 
-  return { read, list, ready, save, forkAlternative, saveAlternative };
+  function manageAlternative(slug, id, revision, expectedPreferred, action) {
+    return change(slug, previous => {
+      if (!previous || (previous.preferredAlternative ?? 'draft') !== expectedPreferred) return false;
+      if (id === 'draft')
+        return action === 'prefer' && (previous.revision ?? '') === revision
+          ? { ...previous, preferredAlternative: null } : false;
+      const alternative = previous.alternatives?.find(item => item.id === id);
+      if (!alternative || alternative.revision !== revision) return false;
+      if (action === 'prefer')
+        return alternative.archived ? false : { ...previous, preferredAlternative: id };
+      if (action === 'archive' && (alternative.archived || previous.preferredAlternative === id)) return false;
+      if (action === 'restore' && !alternative.archived) return false;
+      if (action !== 'archive' && action !== 'restore') return false;
+      return { ...previous, alternatives: previous.alternatives.map(item => item.id === id
+        ? { ...item, archived: action === 'archive', revision: randomUUID() } : item) };
+    });
+  }
+
+  return { read, list, ready, save, forkAlternative, saveAlternative, manageAlternative };
 }

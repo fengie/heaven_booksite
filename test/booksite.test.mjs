@@ -77,6 +77,23 @@ test('chapter alternatives are private, editable independently and survive a res
   assert.match(restored, /Renamed option/);
   assert.match(restored, /Second private/);
   assert.match(restored, /Original text<textarea[^>]*>Published river checkpoint<\/textarea>/);
+  const currentRevision = (await openPrivate(chapterPath)).match(/name="revision" value="([^"]+)"/)[1];
+  const alternativeRevision = restored.match(new RegExp('name="id" value="' + first + '"><input type="hidden" name="revision" value="([^"]+)"'))[1];
+  const manage = (action, fields) => post(compare + '&alternative=' + action, fields);
+  assert.equal((await manage('prefer', { id: first, revision: alternativeRevision, preferred: 'draft' })).status, 303);
+  assert.match(await openPrivate(chapterPath + '&view=alternatives'), /Left name<input name="name" value="Renamed option"/);
+  assert.equal((await manage('archive', { id: first, revision: alternativeRevision, preferred: first })).status, 409);
+  assert.equal((await manage('prefer', { id: 'draft', revision: currentRevision, preferred: 'draft' })).status, 409);
+  assert.equal((await manage('prefer', { id: 'draft', revision: currentRevision, preferred: first })).status, 303);
+  assert.equal((await manage('archive', { id: first, revision: alternativeRevision, preferred: 'draft' })).status, 303);
+  assert.equal((await manage('save', { ...edit, revision: alternativeRevision })).status, 409);
+  const archivePage = await openPrivate(compare);
+  assert.match(archivePage, /Archived alternatives \(1\)/);
+  assert.doesNotMatch(archivePage, /name="name" value="Renamed option"/);
+  const archiveRevision = archivePage.match(new RegExp('name="id" value="' + first +
+    '">\\s*<input type="hidden" name="revision" value="([^"]+)"'))[1];
+  assert.equal((await manage('restore', { id: first, revision: archiveRevision, preferred: 'draft' })).status, 303);
+  assert.match(await openPrivate(compare), /name="name" value="Renamed option"/);
   const publicPage = await (await fetch(url + '/read/opening')).text();
   assert.match(publicPage, /Published river checkpoint/);
   assert.doesNotMatch(publicPage, /alternate passage|unsaved passage|Renamed option|New current draft/);

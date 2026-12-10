@@ -310,11 +310,27 @@ export function createBooksite({ directory, origin, ownerToken, allowLoopbackPre
           const form = await readFields(request);
           const field = key => form?.getAll(key).length === 1 ? form.get(key) : null;
           const revision = field('revision');
-          const name = field('name')?.trim();
           const invalid = () => failure(400, 'Check the alternative', 'Use a name of up to 80 characters and text within the chapter limit.');
-          if (!name || name.length > 80 || (revision !== '' && !validAlternativeId(revision))) return invalid();
+          if (revision !== '' && !validAlternativeId(revision)) return invalid();
           const comparison = new URLSearchParams({ chapter: slug, view: 'alternatives' });
           const returnTo = () => send(303, '', { ...noStore, Location: route + '?' + comparison });
+          for (const side of ['left', 'right']) {
+            const choice = url.searchParams.get(side);
+            if (choice === 'draft' || validAlternativeId(choice)) comparison.set(side, choice);
+          }
+          if (['prefer', 'archive', 'restore'].includes(alternativeAction)) {
+            const id = field('id');
+            const preferred = field('preferred');
+            if ((!validAlternativeId(id) && !(id === 'draft' && alternativeAction === 'prefer')) ||
+                (preferred !== 'draft' && !validAlternativeId(preferred)))
+              return failure(400, 'Check the alternative', 'Choose a chapter version from the comparison.');
+            if (!await active.manageAlternative(slug, id, revision, preferred, alternativeAction))
+              return failure(409, 'Alternative changed', 'Reload the comparison before changing the preferred or archived version.');
+            if (alternativeAction === 'restore') comparison.set('right', id);
+            return returnTo();
+          }
+          const name = field('name')?.trim();
+          if (!name || name.length > 80) return invalid();
           if (alternativeAction === 'fork') {
             const from = field('from');
             if (from !== 'saved' && from !== 'empty') return invalid();
@@ -328,10 +344,6 @@ export function createBooksite({ directory, origin, ownerToken, allowLoopbackPre
           const body = field('body')?.replaceAll('\r\n', '\n');
           if (!validAlternativeId(id) || !validAlternativeId(revision) || body === undefined || body.length > 180000)
             return invalid();
-          for (const side of ['left', 'right']) {
-            const choice = url.searchParams.get(side);
-            if (choice === 'draft' || validAlternativeId(choice)) comparison.set(side, choice);
-          }
           if (await active.saveAlternative(slug, id, revision, name, body)) return returnTo();
           return send(409, studioAlternatives(await active.read(slug), scopedNavigation,
             comparison.get('left'), comparison.get('right'), { name, body }), noStore);
