@@ -22,7 +22,11 @@ test('installation metadata, icons and instructions work across configured origi
       assert.match(html, /href="\/install">Install app</);
       const instructions = await fetch(origin + '/install');
       assert.equal(instructions.status, 200);
-      assert.match(await instructions.text(), /Add to Home Screen/);
+      const installHtml = await instructions.text();
+      assert.match(installHtml, /Add to Home Screen/);
+      assert.match(installHtml, /href="https:\/\/github\.com\/fengie\/heaven_booksite\/releases"[^>]*>Download Windows preview/);
+      assert.match(installHtml, /SHA256SUMS\.txt/);
+      assert.match(installHtml, /reachable Booksite HTTPS address trusted by Windows/);
       const response = await fetch(origin + '/app.webmanifest');
       assert.equal(response.status, 200);
       assert.match(response.headers.get('content-type'), /^application\/manifest\+json/);
