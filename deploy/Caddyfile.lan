@@ -7,5 +7,11 @@
 https://{$BOOKSITE_LAN_HOSTNAME} {
 	bind {$BOOKSITE_LAN_ADDRESS}
 	tls internal
-	reverse_proxy 127.0.0.1:14173
+	@lanClients remote_ip {$BOOKSITE_LAN_CLIENTS}
+	handle @lanClients {
+		reverse_proxy 127.0.0.1:14173
+	}
+	handle {
+		respond 403
+	}
 }
