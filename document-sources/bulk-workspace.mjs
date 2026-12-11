@@ -5,7 +5,7 @@ import { createNativeBinaryExtractors, unpackFolderExport } from './binary-extra
 import { extractDocumentSource } from './extract-text.mjs';
 import { folderManifestName, readFolderImportManifest } from './folder-manifest.mjs';
 import { maxManuscriptLength, maxManuscriptBytes, maxManuscriptChapters, planManuscript } from '../manuscript-import.mjs';
-import { validSlug, editionDigest } from '../store.mjs';
+import { validSlug, validEditionDigest, editionDigest } from '../store.mjs';
 import { layout } from '../view.mjs';
 
 const ROUTE = '/studio/novels?view=bulk-sources';
@@ -456,15 +456,35 @@ export function createBulkWorkspace({ origin, clientId, clientSecret, fetchImpl 
       if (!['review', 'cancel'].includes(action)) return startPage(400, { problem: 'Unknown import action.' });
       const form = await readFields(request, 256 * 1024);
       const id = scalar(form, 'batch');
+      const slug = scalar(form, 'slug');
+      const intent = scalar(form, 'action');
+      const submittedProof = scalar(form, 'proof');
+      const isCommit = action === 'review' && intent === 'commit' && idPattern.test(id ?? '') &&
+        validSlug(slug) && validEditionDigest(submittedProof);
+      const savedEdition = () => send(303, '', { ...noStore, Location: '/studio/novels/' + slug });
+      let receipt;
+      if (isCommit) {
+        // Bind recovery to the exact submitted form, without saving the form or source payload.
+        const ordered = new URLSearchParams(form);
+        ordered.sort();
+        receipt = editionDigest(['booksite/manuscript-import-receipt/v1', ordered.toString()]);
+      }
       const batch = idPattern.test(id ?? '') ? batches.get(id) : null;
-      if (!batch || batch.committing) return startPage(409, { problem: 'Preview expired or already committed. Start a fresh import.' });
+      if (!batch && receipt) {
+        try {
+          if (await novels.recoverManuscriptImport(slug, receipt)) return savedEdition();
+        } catch (error) {
+          if (error?.code !== 'IMPORT_DURABILITY_UNVERIFIED') throw error;
+          return startPage(503, { problem: 'The private edition is visible in the author studio. Storage did not confirm it. Retry the same confirmation to verify this edition.' });
+        }
+      }
+      if (!batch || batch.committing) return startPage(409, { problem: 'This import preview is unavailable. Check your private editions before starting a new import.' });
       if (action === 'cancel') {
         if (batch.recoveryProof) return startPage(409, { problem: 'Open the existing edition in the author studio or return to the import and verify it.' });
         batches.delete(id);
         return send(303, '', { ...noStore, Location: ROUTE });
       }
-      const novel = { slug: scalar(form, 'slug'), ...novelDetails(form) };
-      const intent = scalar(form, 'action');
+      const novel = { slug, ...novelDetails(form) };
       const result = makePlan(batch, form);
       const page = (status, proof, problem) => send(status, renderBatch(batch, navigation, novel, result, proof, problem), noStore);
       if (!validSlug(novel.slug) || !novel.title || !['preview', 'commit'].includes(intent))
@@ -477,18 +497,19 @@ export function createBulkWorkspace({ origin, clientId, clientSecret, fetchImpl 
         if (await novels.read(novel.slug)) return page(409, null, 'This novel address already exists.');
         return page(200, proof, null);
       }
-      if (scalar(form, 'proof') !== proof) return page(409, null, 'The selection changed. Preview it again.');
+      if (!receipt || submittedProof !== proof) return page(409, null, 'The selection changed. Preview it again.');
       if (batch.files.some(file => file.problem) && scalar(form, 'acknowledge') !== 'yes')
         return page(400, proof, 'Review and acknowledge failed source extractions before committing.');
       batch.committing = true;
       try {
-        if (!await novels.importManuscript(novel, result.plan, batch.files, proof))
+        if (!await novels.importManuscript(novel, result.plan, batch.files, batch.recoveryReceipt ?? receipt))
           return page(409, null, 'This novel address already exists.');
         batches.delete(id);
-        return send(303, '', { ...noStore, Location: '/studio/novels/' + novel.slug });
+        return savedEdition();
       } catch (error) {
         if (error?.code !== 'IMPORT_DURABILITY_UNVERIFIED') throw error;
         batch.recoveryProof = proof;
+        batch.recoveryReceipt ??= receipt;
         return page(503, proof, 'The private edition is visible in the author studio. Storage did not confirm it. Verify this edition before starting another import.');
       } finally { batch.committing = false; }
     } catch (error) {
