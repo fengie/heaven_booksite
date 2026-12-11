@@ -185,7 +185,7 @@ export async function readOwnerToken(environment = process.env) {
 }
 
 export function createBooksite({ directory, origin, ownerToken, allowLoopbackPreview = false, links = {}, sourceSha = null,
-  googleDrive = {}, accessMode = 'public', ownerOrigin }) {
+  googleDrive = {}, accessMode = 'public', ownerOrigin, directIngress = false }) {
   if (!['public', 'guest', 'invite-only'].includes(accessMode)) throw Error('Invalid Booksite access mode.');
   const inviteOnly = accessMode === 'invite-only';
   const appOnly = accessMode !== 'public';
@@ -227,6 +227,8 @@ export function createBooksite({ directory, origin, ownerToken, allowLoopbackPre
       privateStudio.href !== privateStudio.origin + '/' || privateStudio.origin === publicOrigin?.origin ||
       !['127.0.0.1', 'localhost', '[::1]'].includes(privateStudio.hostname)))
     throw Error('The private studio requires a distinct loopback HTTPS origin.');
+  if (directIngress && (!privateStudio || !publicOrigin || !appOnly))
+    throw Error('Direct ingress requires an HTTPS app mode and a private studio origin.');
   const accessHeaders = appOnly ? { ...noStore, 'X-Robots-Tag': 'noindex, nofollow' } : {};
   const bulkImport = createBulkWorkspace({ ...googleDrive, origin: publicOrigin?.origin });
   const community = createCommunity(directory, ownerToken, Boolean(publicOrigin));
@@ -247,7 +249,7 @@ export function createBooksite({ directory, origin, ownerToken, allowLoopbackPre
     return works;
   }
 
-  return createServer(async (request, response) => {
+  async function serve(request, response, direct = false) {
     const send = (status, body, headers = {}) => {
       response.writeHead(status, { ...fixedHeaders, 'Content-Type': 'text/html; charset=utf-8', ...headers, ...accessHeaders });
       response.end(request.method === 'HEAD' ? undefined : body);
@@ -261,7 +263,7 @@ export function createBooksite({ directory, origin, ownerToken, allowLoopbackPre
       const reading = request.method === 'GET' || request.method === 'HEAD';
       const writing = request.method === 'POST';
       const sameOrigin = originUrl && request.headers.origin === originUrl.origin;
-      const ownerHost = !privateStudio || request.headers.host?.toLowerCase() === privateStudio.host;
+      const ownerHost = !direct && (!privateStudio || request.headers.host?.toLowerCase() === privateStudio.host);
       const ownerWrite = privateStudio ? ownerHost && request.headers.origin === privateStudio.origin : sameOrigin;
       let memberSession;
       const member = () => memberSession ??= community.session(request.headers.cookie)
@@ -923,7 +925,11 @@ export function createBooksite({ directory, origin, ownerToken, allowLoopbackPre
       if (!response.headersSent && !response.destroyed)
         failure(500, 'The page could not be loaded', 'Try again in a moment.');
     }
-  });
+  }
+  const site = createServer(serve);
+  // Keep a single app state while making the public socket unavailable to older images.
+  if (directIngress) site.directListener = createServer((request, response) => serve(request, response, true));
+  return site;
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
@@ -942,6 +948,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
     directory,
     origin, ownerToken: await readOwnerToken(), sourceSha, accessMode: process.env.BOOKSITE_ACCESS_MODE,
     ownerOrigin: process.env.BOOKSITE_OWNER_ORIGIN || undefined,
+    directIngress: process.env.BOOKSITE_DIRECT_INGRESS === 'true',
     googleDrive: { clientId: process.env.BOOKSITE_GOOGLE_CLIENT_ID, clientSecret: process.env.BOOKSITE_GOOGLE_CLIENT_SECRET },
     allowLoopbackPreview: sourceSha === null && host === '127.0.0.1',
     links: { author: process.env.BOOKSITE_AUTHOR_URL || 'https://linktr.ee/YouHuiWuGui',
@@ -968,4 +975,5 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
     });
   }
   site.listen(port, host, () => console.log(`Booksite listening on ${host}:${port}`));
+  site.directListener?.listen(4174, host, () => console.log('Booksite direct ingress backend listening on port 4174'));
 }

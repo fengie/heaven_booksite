@@ -12,7 +12,7 @@ https://{$BOOKSITE_PUBLIC_IPV4} {
 			disable_http_challenge
 		}
 	}
-	reverse_proxy 127.0.0.1:14173 {
+	reverse_proxy 127.0.0.1:14174 {
 		header_up Host {$BOOKSITE_PUBLIC_IPV4}
 		header_up -Authorization
 	}
