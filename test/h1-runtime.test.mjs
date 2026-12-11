@@ -39,8 +39,19 @@ test('H1 apply prints one Toolbox receipt for a pending release, replacement, or
   const stub = (name, content) => writeFileSync(join(directory, 'bin', name), '#!/bin/bash\nset -euo pipefail\n' + content, { mode: 0o700 });
   stub('docker', `
 case "$5" in
+  *BOOKSITE_ACCESS_MODE*) printf '%s\\n' "\${FIXTURE_ACCESS_SETTING:-}";;
   *Config.Env*) printf 'BOOKSITE_ORIGIN=https://localhost:14443\\n';;
-  *) printf 'true sha256:%s %s volume:heaven-booksite-local-chapters\\n' '${'1'.repeat(64)}' '${'2'.repeat(64)}';;
+  *)
+    id='${'2'.repeat(64)}'
+    mount='volume:heaven-booksite-local-chapters'
+    case "\${FIXTURE_VOLUME:-valid}" in
+      wrong) mount='volume:other-chapters';;
+      readonly)
+        if [[ "$5" == *'.RW'* ]]; then mount=readonly; fi;;
+      replaced)
+        if [[ -f probed ]]; then id='${'3'.repeat(64)}'; fi;;
+    esac
+    printf 'true sha256:%s %s %s\\n' '${'1'.repeat(64)}' "$id" "$mount";;
 esac
 `);
   stub('node', `
@@ -48,7 +59,9 @@ case "$1" in
   --input-type=module)
     if [[ "$3" == *observeBackendRevision* ]]; then cat installed; fi;;
   scripts/rollout-main.mjs)
+
     test "$6" = --managed-cache
+    test "$BOOKSITE_ACCESS_MODE" = "\${FIXTURE_EXPECT_ACCESS_MODE:-public}"
     if [[ "$FIXTURE_PENDING" == true ]]; then exit 75; fi
     if [[ "$3" == --expected-main ]]; then
       printf '%s' "$4" > installed
@@ -61,10 +74,21 @@ case "$1" in
   scripts/check-deployed-revision.mjs)
     if [[ "$FIXTURE_READBACK_FAIL" == true ]]; then exit 1; fi
     test "$3" = "$(cat installed)"
+    touch probed
     printf '{"origin":"https://localhost:14443","revision":"%s"}\\n' "$3";;
   *) exit 2;;
 esac
 `);
+  for (const volume of ['valid', 'wrong', 'readonly', 'replaced']) {
+    rmSync(join(directory, 'probed'), { force: true });
+    const verified = spawnSync('/bin/bash', [script, 'verify', previous], {
+      cwd: directory, encoding: 'utf8', env: { ...process.env, FIXTURE_HOST: directory,
+        FIXTURE_VOLUME: volume, FIXTURE_READBACK_FAIL: 'false' }
+    });
+    assert.equal(verified.status, volume === 'valid' ? 0 : 1, volume);
+    if (volume === 'valid') assert.equal(JSON.parse(verified.stdout).revision, previous);
+    else assert.equal(verified.stdout, '', volume);
+  }
   for (const status of ['RELEASE_PENDING', 'DEPLOYED', 'CURRENT']) {
     const result = spawnSync('/bin/bash', [script, 'apply', revision], {
       cwd: directory, encoding: 'utf8', env: { ...process.env, FIXTURE_HOST: directory,
@@ -74,6 +98,20 @@ esac
     assert.deepEqual(JSON.parse(result.stdout), { host: 'HEAVEN', status, source_sha: revision,
       installed_sha: status === 'RELEASE_PENDING' ? previous : revision });
   }
+  const invalidMode = spawnSync('/bin/bash', [script, 'verify', revision], {
+    cwd: directory, encoding: 'utf8', env: { ...process.env, FIXTURE_HOST: directory,
+      FIXTURE_ACCESS_SETTING: 'BOOKSITE_ACCESS_MODE=unexpected' }
+  });
+  assert.equal(invalidMode.status, 1);
+  assert.match(invalidMode.stderr, /invalid access mode/);
+  writeFileSync(join(directory, 'installed'), previous);
+  const privateRollout = spawnSync('/bin/bash', [script, 'apply', revision], {
+    cwd: directory, encoding: 'utf8', env: { ...process.env, FIXTURE_HOST: directory,
+      FIXTURE_ACCESS_SETTING: 'BOOKSITE_ACCESS_MODE=invite-only', FIXTURE_EXPECT_ACCESS_MODE: 'invite-only',
+      FIXTURE_PENDING: 'true', FIXTURE_READBACK_FAIL: 'false' }
+  });
+  assert.equal(privateRollout.status, 0, privateRollout.stderr);
+  assert.equal(JSON.parse(privateRollout.stdout).status, 'RELEASE_PENDING');
   writeFileSync(join(directory, 'installed'), previous);
   const unhealthy = spawnSync('/bin/bash', [script, 'apply', revision], {
     cwd: directory, encoding: 'utf8', env: { ...process.env, FIXTURE_HOST: directory,

@@ -27,23 +27,40 @@ fi
 configured_origin=${origin_setting#BOOKSITE_ORIGIN=}
 node --input-type=module -e 'import { httpsOrigin } from "./scripts/check-deployed-revision.mjs"; httpsOrigin(process.argv[1]);' -- "$configured_origin"
 export BOOKSITE_ORIGIN="$configured_origin"
+access_setting=$(docker inspect --type container --format '{{range .Config.Env}}{{if eq (index (split . "=") 0) "BOOKSITE_ACCESS_MODE"}}{{println .}}{{end}}{{end}}' "$container")
+case "$access_setting" in
+  ''|BOOKSITE_ACCESS_MODE=public) export BOOKSITE_ACCESS_MODE=public ;;
+  BOOKSITE_ACCESS_MODE=invite-only|BOOKSITE_ACCESS_MODE=guest)
+    export BOOKSITE_ACCESS_MODE="${access_setting#BOOKSITE_ACCESS_MODE=}" ;;
+  *) printf 'The installed Booksite has an invalid access mode.\n' >&2; exit 1 ;;
+esac
+
+fingerprint() {
+  local identity
+  identity=$(docker inspect --type container --format '{{.State.Running}} {{.Image}} {{.Id}} {{range .Mounts}}{{if eq .Destination "/data"}}{{if .RW}}{{.Type}}:{{.Name}}{{else}}readonly{{end}}{{end}}{{end}}' \
+    "$container") || return 1
+  [[ "$identity" =~ ^true\ sha256:[a-f0-9]{64}\ [a-f0-9]{64}\ volume:heaven-booksite-local-chapters$ ]] || return 1
+  printf '%s %s %s\n' "$revision" "$configured_origin" "$identity"
+}
 
 readback() {
-  node scripts/check-deployed-revision.mjs "$local_origin" "$1" --check-hosted
+  local before proof after
+  if ! before=$(fingerprint); then
+    printf 'Booksite does not have its expected writable chapter volume attached.\n' >&2
+    return 1
+  fi
+  proof=$(node scripts/check-deployed-revision.mjs "$local_origin" "$1" --check-hosted) || return 1
+  if ! after=$(fingerprint) || [[ "$before" != "$after" ]]; then
+    printf 'Booksite container or chapter volume changed during verification.\n' >&2
+    return 1
+  fi
+  printf '%s\n' "$proof"
 }
 
 if [[ "$1" == verify ]]; then
   readback "$revision"
   exit
 fi
-
-fingerprint() {
-  local identity
-  identity=$(docker inspect --type container --format '{{.State.Running}} {{.Image}} {{.Id}} {{range .Mounts}}{{if eq .Destination "/data"}}{{.Type}}:{{.Name}}{{end}}{{end}}' \
-    "$container") || return 1
-  [[ "$identity" =~ ^true\ sha256:[a-f0-9]{64}\ [a-f0-9]{64}\ volume:heaven-booksite-local-chapters$ ]] || return 1
-  printf '%s %s %s\n' "$revision" "$configured_origin" "$identity"
-}
 
 apply_receipt() {
   printf '{"host":"HEAVEN","status":"%s","source_sha":"%s","installed_sha":"%s"}\n' "$1" "$revision" "$2"

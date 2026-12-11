@@ -242,6 +242,26 @@ h2{font-size:2rem;margin:.3em 0}
 .studio h2{overflow-wrap:anywhere}
 .studio input:not([type=hidden],[type=checkbox]),.studio select,.studio textarea{display:block;width:100%;color:var(--ink);background:var(--paper);border:1px solid var(--line);padding:.5rem}
 .studio textarea{resize:vertical;font-family:var(--serif)}
+.chapter-alternatives{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:1.5rem;margin-block-start:1.25rem}
+.chapter-alternatives>section{border-block-start:1px solid var(--line);padding-block-start:.8rem}
+.chapter-alternatives fieldset{min-inline-size:0;overflow-wrap:anywhere}
+.chapter-alternatives code{overflow-wrap:anywhere}
+.comparison-reader{inline-size:min(75ch,calc(100% - 2rem));max-block-size:calc(100dvh - 2rem);padding:0;background:var(--page);color:var(--ink);border:1px solid var(--line);overflow:hidden}
+.comparison-reader[open]{display:grid;grid-template-rows:auto minmax(0,1fr)}
+.comparison-reader::backdrop{background:rgb(12 17 13 / 72%)}
+.comparison-reader header{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:.6rem;padding:.8rem clamp(1rem,4vw,2rem);border-block-end:1px solid var(--line)}
+.comparison-reader h2{margin:0;min-inline-size:0;overflow-wrap:anywhere}
+.comparison-reader article{overflow:auto;padding:clamp(1rem,4vw,2rem);white-space:pre-wrap;overflow-wrap:anywhere;font:1.2rem/1.65 var(--serif)}
+.comparison-difference-preview article{white-space:normal}
+.chapter-differences{margin-block-start:1.5rem}
+.chapter-difference{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:1rem;margin-block:1rem}
+.chapter-difference>div{padding:.65rem .8rem;background:var(--paper);border-inline-start:3px solid var(--accent)}
+.chapter-difference p{white-space:pre-wrap;overflow-wrap:anywhere}
+.chapter-difference h3{font-size:1rem}
+.chapter-difference .difference-right{grid-column:2}
+.chapter-difference .difference-left{border-inline-start-style:dashed}
+@media(max-width:700px){.chapter-difference{grid-template-columns:minmax(0,1fr)}.chapter-difference .difference-right{grid-column:1}}
+@media(max-width:700px){.chapter-alternatives{grid-template-columns:minmax(0,1fr)}}
 .opening-comparison{margin-block:.75rem 1.25rem;container-type:inline-size}
 .studio .illustration-option{display:flex;align-items:center;gap:.55rem;margin-block:1rem}
 .illustration-option input{inline-size:auto;accent-color:var(--accent);flex:none}

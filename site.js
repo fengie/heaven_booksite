@@ -1,9 +1,235 @@
+const alternativeForms = Array.from(document.querySelectorAll('[data-alternative-editor]'));
+const compositionForm = document.querySelector('[data-compose-alternative]');
+const writingForms = compositionForm ? [...alternativeForms, compositionForm] : alternativeForms;
+const pendingRecovery = new Set(document.querySelectorAll('[data-comparison-recovery]'));
+if (writingForms.length || pendingRecovery.size) {
+  const changed = form => form.hasAttribute('data-unsaved-composition') || ['name', 'body'].some(key => {
+    const field = form.elements[key];
+    return field.value !== field.defaultValue;
+  });
+  const hasUnsavedWork = (saving = []) =>
+    pendingRecovery.size > 0 || writingForms.some(form => !saving.includes(form) && changed(form));
+  const guard = event => { event.preventDefault(); event.returnValue = true; };
+  const sync = () => {
+    if (hasUnsavedWork()) window.addEventListener('beforeunload', guard);
+    else window.removeEventListener('beforeunload', guard);
+  };
+  for (const form of writingForms) {
+    form.addEventListener('input', sync);
+    form.addEventListener('submit', () => {
+      if (!hasUnsavedWork([form]))
+        window.removeEventListener('beforeunload', guard);
+    });
+  }
+  for (const button of document.querySelectorAll('[data-load-recovery]')) {
+    const form = alternativeForms.find(candidate => candidate.elements.id.value === button.dataset.loadRecovery);
+    if (!form) continue;
+    const recovery = button.closest('[data-comparison-recovery]');
+    const status = recovery.querySelector('[role="status"]');
+    button.hidden = false;
+    button.addEventListener('click', () => {
+      if (changed(form)) {
+        status.textContent = 'This pane already has unsaved changes. Copy any remaining text manually.';
+        return;
+      }
+      form.elements.name.value = recovery.querySelector('input').value;
+      form.elements.body.value = recovery.querySelector('textarea').value;
+      pendingRecovery.delete(recovery);
+      form.elements.body.focus();
+      status.textContent = 'Unsaved edit loaded. Save when you are ready.';
+      sync();
+    });
+  }
+  const saveBoth = document.querySelector('[data-save-both-alternatives]');
+  if (saveBoth && alternativeForms.length === 2) {
+    saveBoth.hidden = false;
+    saveBoth.addEventListener('submit', event => {
+      if (!alternativeForms.every(form => form.reportValidity())) {
+        event.preventDefault();
+        return;
+      }
+      if (!hasUnsavedWork(alternativeForms)) window.removeEventListener('beforeunload', guard);
+    });
+    saveBoth.addEventListener('formdata', event => {
+      for (const [index, form] of alternativeForms.entries()) {
+        const side = index === 0 ? 'left' : 'right';
+        for (const name of ['id', 'revision', 'name', 'body'])
+          event.formData.set(side + '-' + name, form.elements[name].value);
+      }
+    });
+  }
+  window.addEventListener('pageshow', sync);
+  sync();
+}
+
+if (compositionForm) {
+  const editor = compositionForm.elements.body;
+  const status = compositionForm.querySelector('[data-compose-status]');
+  for (const button of document.querySelectorAll('[data-compose-selection]')) {
+    const source = button.closest('section').querySelector('[data-comparison-text]');
+    button.hidden = false;
+    button.addEventListener('click', () => {
+      const text = source.value.slice(source.selectionStart, source.selectionEnd);
+      compositionForm.closest('details').open = true;
+      if (!text.trim()) {
+        status.textContent = 'Select text in the comparison pane first.';
+        source.focus();
+        return;
+      }
+      const separator = editor.value ? '\n\n' : '';
+      if (editor.value.length + separator.length + text.length > editor.maxLength) {
+        status.textContent = 'The selection would exceed the chapter length limit.';
+        return;
+      }
+      editor.setRangeText(separator + text, editor.value.length, editor.value.length, 'end');
+      editor.dispatchEvent(new Event('input', { bubbles: true }));
+      status.textContent = 'Selection added.';
+    });
+  }
+}
+
+const comparison = document.querySelector('[data-comparison-chapter]');
+if (comparison) {
+  const editors = [...comparison.querySelectorAll('[data-comparison-text]')];
+  const reader = document.querySelector('.comparison-reader');
+  if (typeof reader?.showModal === 'function') {
+    const title = reader.querySelector('h2');
+    const text = reader.querySelector('[data-comparison-reading-text]');
+    for (const button of comparison.querySelectorAll('[data-read-comparison]')) {
+      const editor = button.closest('section').querySelector('[data-comparison-text]');
+      const name = editor.form.elements.name;
+      button.hidden = false;
+      button.addEventListener('click', () => {
+        title.textContent = name.value.trim() || name.defaultValue;
+        text.textContent = editor.value || 'This version is empty.';
+        reader.showModal();
+        text.scrollTop = 0;
+      });
+    }
+  }
+  const together = document.querySelector('[data-sync-comparison]');
+  const preview = document.querySelector('.comparison-difference-preview');
+  if (editors.length === 2 && typeof preview?.showModal === 'function') {
+    const button = document.querySelector('[data-preview-differences]');
+    const status = document.querySelector('[data-preview-differences-status]');
+    const result = preview.querySelector('[data-preview-differences-result]');
+    const element = (tag, text, className = '') => {
+      const node = document.createElement(tag);
+      node.className = className;
+      node.textContent = text;
+      return node;
+    };
+    button.hidden = false;
+    let loading = false;
+    button.addEventListener('click', async () => {
+      if (loading) return;
+      loading = true;
+      status.textContent = '';
+      try {
+        const { compareChapterParagraphs } = await import('/chapter-differences.mjs');
+        const { changes, coarse } = compareChapterParagraphs(editors[0].value, editors[1].value);
+        result.replaceChildren();
+        if (coarse) result.append(element('p', 'The unmatched middle is shown as one block.'));
+        if (!changes.length) result.append(element('p', 'The current paragraphs match.'));
+        for (const change of changes) {
+          const section = element('section', '', 'chapter-difference');
+          for (const side of ['left', 'right']) {
+            if (!change[side].length) continue;
+            const column = element('div', '', 'difference-' + side);
+            column.append(element('h3', 'Only on the ' + side), element('p', change[side].join('\n\n')));
+            section.append(column);
+          }
+          result.append(section);
+        }
+        preview.showModal();
+        result.scrollTop = 0;
+      } catch {
+        status.textContent = 'The paragraph comparison could not open. Try again.';
+      } finally {
+        loading = false;
+      }
+    });
+  }
+  const chapter = location.pathname + '?chapter=' + comparison.dataset.comparisonChapter;
+  const storageKey = 'booksite-comparison-position';
+  const expectedScroll = new WeakMap();
+  const setScroll = (editor, top) => {
+    editor.scrollTop = top;
+    expectedScroll.set(editor, editor.scrollTop);
+  };
+  let positions = {};
+  try {
+    const stored = JSON.parse(sessionStorage.getItem(storageKey));
+    if (stored?.chapter === chapter && stored.positions && typeof stored.positions === 'object') {
+      positions = stored.positions;
+      if (together) together.checked = stored.together === true;
+    }
+  } catch {}
+  for (const editor of editors) {
+    const position = positions[editor.dataset.comparisonText];
+    if (!position || ![position.top, position.start, position.end].every(Number.isFinite)) continue;
+    editor.setSelectionRange(position.start, position.end);
+    setScroll(editor, position.top);
+  }
+  window.addEventListener('pagehide', () => {
+    for (const editor of editors) {
+      positions[editor.dataset.comparisonText] = {
+        top: editor.scrollTop, start: editor.selectionStart, end: editor.selectionEnd
+      };
+    }
+    try {
+      sessionStorage.setItem(storageKey, JSON.stringify({ chapter, positions, together: together?.checked ?? false }));
+    } catch {}
+  });
+  const scrollRange = editor => editor.scrollHeight - editor.clientHeight;
+  const copyStatus = document.querySelector('[data-copy-status]');
+  for (const button of comparison.querySelectorAll('[data-copy-selection]')) {
+    const source = button.closest('section').querySelector('[data-comparison-text]');
+    const destination = editors.find(editor => editor !== source);
+    button.hidden = false;
+    button.addEventListener('click', () => {
+      const text = source.value.slice(source.selectionStart, source.selectionEnd);
+      if (!text) {
+        copyStatus.textContent = 'Select text to copy first.';
+        source.focus();
+        return;
+      }
+      if (destination.value.length + text.length > destination.maxLength) {
+        copyStatus.textContent = 'The selection would exceed the other version’s length limit.';
+        return;
+      }
+      const position = destination.selectionEnd;
+      destination.setRangeText(text, position, position, 'end');
+      destination.dispatchEvent(new Event('input', { bubbles: true }));
+      destination.focus();
+      copyStatus.textContent = 'Selection copied. Save to keep the edit.';
+    });
+  }
+  for (const editor of editors) {
+    const other = editors.find(candidate => candidate !== editor);
+    if (!together || !other) continue;
+    editor.addEventListener('scroll', () => {
+      const expected = expectedScroll.get(editor);
+      expectedScroll.delete(editor);
+      if (editor.scrollTop === expected) return;
+      if (!together.checked || !scrollRange(editor)) return;
+      const top = editor.scrollTop * scrollRange(other) / scrollRange(editor);
+      if (Math.abs(other.scrollTop - top) <= 1) return;
+      setScroll(other, top);
+    });
+  }
+}
+
 const fileInput = document.querySelector('[data-import]');
 if (fileInput) {
   const form = fileInput.form;
-  const editor = form.elements.body;
-  const status = document.querySelector('[data-file-status]');
-  const fields = ['slug', 'number', 'title', 'opening', 'illustration', 'body'].map(name => form.elements[name]);
+  const editor = form.elements.namedItem(fileInput.dataset.import);
+  const status = form.querySelector('[data-file-status]');
+  const isUnsavedCopy = form.matches('[data-unsaved-draft-copy], [data-unsaved-manuscript]');
+  const fieldNames = editor.name === 'source'
+    ? ['slug', 'title', 'synopsis', 'source']
+    : ['slug', 'number', 'title', 'opening', 'illustration', 'body'];
+  const fields = fieldNames.map(name => form.elements[name]);
   const value = field => field.type === 'checkbox' ? field.checked : field.value;
   const initialValues = fields.map(value);
   const guard = event => {
@@ -11,7 +237,7 @@ if (fileInput) {
     event.returnValue = true;
   };
   const syncGuard = () => {
-    if (fields.some((field, index) => value(field) !== initialValues[index])) {
+    if (isUnsavedCopy || fields.some((field, index) => value(field) !== initialValues[index])) {
       window.addEventListener('beforeunload', guard);
     } else {
       window.removeEventListener('beforeunload', guard);
@@ -20,37 +246,78 @@ if (fileInput) {
   form.addEventListener('input', syncGuard);
   form.addEventListener('change', syncGuard);
   form.addEventListener('submit', event => {
-    if (event.submitter?.value !== 'preview') window.removeEventListener('beforeunload', guard);
+    if (event.submitter?.formTarget !== '_blank') window.removeEventListener('beforeunload', guard);
+  });
+  document.querySelector('[data-discard-draft-copy]')?.addEventListener('submit', () => {
+    window.removeEventListener('beforeunload', guard);
   });
   window.addEventListener('pageshow', syncGuard);
   syncGuard();
   fileInput.addEventListener('change', async () => {
-    const file = fileInput.files[0];
-    if (!file) return;
+    const files = Array.from(fileInput.files);
+    if (!files.length) return;
+    const current = () => fileInput.files.length === files.length &&
+      files.every((file, index) => fileInput.files[index] === file);
     const rejectFile = message => {
-      if (fileInput.files[0] !== file) return;
+      if (!current()) return;
       fileInput.value = '';
       status.textContent = message;
     };
     const initialText = editor.value;
-    if (file.size > 720000) {
-      rejectFile('Choose a smaller text file.');
+    if (files.reduce((bytes, file) => bytes + file.size, 0) > Number(fileInput.dataset.maxFileBytes ?? 720000)) {
+      rejectFile(files.length === 1 ? 'Choose a smaller text file.' : 'Choose fewer or smaller text files.');
       return;
     }
     try {
-      const text = await file.text();
-      if (fileInput.files[0] !== file) return;
+      let combine;
+      if (files.length > 1) {
+        const { combineManuscriptFiles, maxManuscriptChapters } = await import('/manuscript-import.mjs');
+        if (!current()) return;
+        if (files.length > maxManuscriptChapters) {
+          rejectFile('Choose up to ' + maxManuscriptChapters + ' text files.');
+          return;
+        }
+        combine = combineManuscriptFiles;
+      }
+      const buffers = await Promise.all(files.map(file => file.arrayBuffer()));
+      if (!current()) return;
+      let inputs;
+      try {
+        const decoder = new TextDecoder('utf-8', { fatal: true });
+        inputs = buffers.map(buffer => decoder.decode(buffer));
+      } catch {
+        rejectFile('Choose a UTF-8 text or Markdown file.');
+        return;
+      }
+      let text = inputs[0];
+      if (combine) {
+        const plan = combine(inputs);
+        if (plan.problem) {
+          const file = files[plan.fileIndex];
+          rejectFile(file ? file.name + ': ' + plan.problem : plan.problem);
+          return;
+        }
+        text = plan.source;
+      }
       if (editor.value !== initialText) {
         rejectFile('The editor changed while the file was loading. Choose the file again to import it.');
         return;
       }
-      if (text.length > 180000 || text.includes('\0')) {
-        rejectFile('Choose a plain text or Markdown chapter up to 180,000 characters.');
+      if (text.length > editor.maxLength || text.includes('\0')) {
+        rejectFile('Choose a plain text or Markdown file up to ' + editor.maxLength.toLocaleString('en-US') + ' characters.');
+        return;
+      }
+      if (initialText && text.replace(/\r\n?/g, '\n') !== initialText &&
+          (isUnsavedCopy || initialText !== editor.defaultValue) &&
+          !window.confirm('Replace the unsaved text with the selected file contents?')) {
+        rejectFile('Kept your unsaved text.');
         return;
       }
       editor.value = text;
       syncGuard();
-      status.textContent = 'File loaded into the editor. Review it before saving or publishing.';
+      status.textContent = files.length === 1
+        ? 'File loaded into the editor. Review it before saving or publishing.'
+        : files.length + ' files loaded in chapter order. Review the text, then preview the chapters.';
     } catch {
       rejectFile('The file could not be opened.');
     }
@@ -90,15 +357,12 @@ if (openingComparison) {
 }
 
 const chapterIndex = document.querySelector('[data-chapter-index]');
-if (chapterIndex) {
-  const search = document.querySelector('#chapter-search');
-  const status = document.querySelector('[data-index-status]');
+function enableChapterSearch(list, controls, status, describe) {
+  if (!list) return;
+  const search = controls.querySelector('input');
   const normalize = value => value.normalize('NFKC').toLowerCase().trim().replace(/\s+/g, ' ');
-  const entries = Array.from(chapterIndex.children, row => ({
-    row,
-    label: normalize(Array.from(row.querySelector('.index-entry').children, part => part.textContent).join(' '))
-  }));
-  search.addEventListener('input', () => {
+  const entries = Array.from(list.children, row => ({ row, label: normalize(describe(row)) }));
+  const filter = () => {
     const query = normalize(search.value);
     const chapterNumber = /^\d+$/.test(query) ? String(Number(query)) : null;
     let matches = 0;
@@ -106,11 +370,17 @@ if (chapterIndex) {
       row.hidden = chapterNumber === null ? !label.includes(query) : row.dataset.chapterNumber !== chapterNumber;
       if (!row.hidden) matches++;
     }
-    chapterIndex.hidden = matches === 0;
+    list.hidden = matches === 0;
     status.textContent = query ? (matches === 0 ? 'No matching chapters.' : `${matches} of ${entries.length} chapters shown.`) : '';
-  });
-  document.querySelector('[data-index-search]').hidden = false;
+  };
+  search.addEventListener('input', filter);
+  filter();
+  controls.hidden = false;
 }
+enableChapterSearch(chapterIndex, document.querySelector('[data-index-search]'), document.querySelector('[data-index-status]'),
+  row => Array.from(row.querySelector('.index-entry').children, part => part.textContent).join(' '));
+enableChapterSearch(document.querySelector('[data-studio-chapter-list]'), document.querySelector('[data-studio-chapter-search]'),
+  document.querySelector('[data-studio-chapter-status]'), row => row.firstElementChild.textContent);
 
 const prefs = {
     get(key) { try { return localStorage.getItem(key); } catch { return null; } },

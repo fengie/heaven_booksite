@@ -23,6 +23,7 @@ internal static class PolicyChecks
             savedOrigin + "/", "explicit override takes precedence");
         Require(OriginPolicy.SelectStartupOrigin(savedOrigin, null)?.Origin.AbsoluteUri ==
             savedOrigin + "/", "existing saved origin remains supported");
+        VerifySavedOriginReplacement(OriginPolicy.Parse(savedOrigin), OriginPolicy.Parse(releaseOrigin));
         foreach (var badOrigin in new[] { "", "http://release.example.test", "https://release.example.test/studio",
             "https://user:secret@release.example.test/", "https://release.example.test/?secret=x" })
         {
@@ -33,6 +34,10 @@ internal static class PolicyChecks
         }
         var origin = OriginPolicy.Parse("https://books.example.test:14443");
         Require(origin.Allows("https://books.example.test:14443/studio?view=preview"), "same origin");
+        Require(BrowserSession.IsUsableHome(origin, origin.Origin.AbsoluteUri, true, 200), "usable browser home");
+        Require(!BrowserSession.IsUsableHome(origin, origin.Origin.AbsoluteUri, false, 200), "aborted browser home");
+        Require(!BrowserSession.IsUsableHome(origin, origin.Origin.AbsoluteUri, true, 503), "unavailable browser home");
+        Require(!BrowserSession.IsUsableHome(origin, "https://other.example.test/", true, 200), "foreign browser home");
         foreach (var denied in new[] {
             "http://books.example.test:14443/", "https://books.example.test/",
             "https://books.example.test.evil.test:14443/", "https://books.example.test:14443@evil.test/",
@@ -51,9 +56,119 @@ internal static class PolicyChecks
         Require(OriginPolicy.IsExternalHttps("https://other.example.test/read"), "external HTTPS");
         Require(!OriginPolicy.IsExternalHttps("https://user:pass@other.example.test/"), "credentialed link");
         Require(!OriginPolicy.IsExternalHttps("ms-settings:"), "custom scheme");
+        const string book = "https://books.example.test:14443";
+        const string reviewQuery = "?chapter=opening&view=alternatives&left=draft&right=aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa&alternative=review-download";
+        const string reviewAttachment = "attachment; filename=\"booksite-chapter-review.json\"";
+        const string sourceAttachment = "attachment; filename=\"booksite-import-source.txt\"";
+        const string source = book + "/studio/novels/one?view=import-source";
+        Require(origin.AllowsStudioExport(book + "/studio" + reviewQuery, "application/json", reviewAttachment, 512),
+            "owner review attachment");
+        Require(origin.AllowsStudioExport(book + "/account/novels/one" + reviewQuery, "application/json; charset=utf-8",
+            reviewAttachment, 512), "member review attachment");
+        const string draftReviewQuery = "?chapter=opening&view=review-draft&alternative=review-download";
+        const string draftReviewAttachment = "attachment; filename=\"booksite-saved-draft-review.json\"";
+        Require(origin.AllowsStudioExport(book + "/studio" + draftReviewQuery, "application/json", draftReviewAttachment, 512),
+            "owner saved draft review attachment");
+        Require(origin.AllowsStudioExport(book + "/account/novels/one" + draftReviewQuery, "application/json", draftReviewAttachment, 512),
+            "member saved draft review attachment");
+        Require(!origin.AllowsStudioExport(book + "/studio" + draftReviewQuery, "application/json", reviewAttachment, 512),
+            "saved draft review rejects the paired attachment filename");
+        Require(!origin.AllowsStudioExport(book + "/studio" + draftReviewQuery + "&left=draft", "application/json", draftReviewAttachment, 512),
+            "saved draft review rejects unexpected selections");
+        const string editionReviewQuery = "?view=editions&left=.original&right=one&export=review";
+        const string editionReviewAttachment = "attachment; filename=\"booksite-edition-review.json\"";
+        Require(origin.AllowsStudioExport(book + "/studio/novels" + editionReviewQuery, "application/json", editionReviewAttachment, 8 * 1024 * 1024),
+            "owner edition review attachment");
+        Require(origin.AllowsStudioExport(book + "/account/novels" + editionReviewQuery.Replace(".original", "two"),
+            "application/json", editionReviewAttachment, 512), "member edition review attachment");
+        const string readableReviewAttachment = "attachment; filename=\"booksite-edition-review.txt\"";
+        Require(origin.AllowsStudioExport(book + "/studio/novels" + editionReviewQuery,
+            "text/plain; charset=utf-8", readableReviewAttachment, 512), "offline edition review attachment");
+        Require(!origin.AllowsStudioExport(book + "/studio/novels" + editionReviewQuery,
+            "text/html", readableReviewAttachment, 512), "offline edition review requires plain text");
+        Require(!origin.AllowsStudioExport(book + "/studio" + editionReviewQuery, "application/json", editionReviewAttachment, 512),
+            "edition review requires the novel studio");
+        Require(!origin.AllowsStudioExport(book + "/studio/novels" + editionReviewQuery, "application/json", editionReviewAttachment, 8 * 1024 * 1024 + 1),
+            "oversized edition review attachment");
+        Require(!origin.AllowsStudioExport(book + "/studio/novels" + editionReviewQuery + "&mapping=unrelated",
+            "application/json", editionReviewAttachment, 512), "edition review rejects extra query parameters");
+        Require(origin.AllowsStudioExport(source, "text/plain; charset=utf-8", sourceAttachment, 3 * 1024 * 1024),
+            "owner imported manuscript source");
+        const string archive = "/studio/novels/one?view=bulk-import-original&source=source-1";
+        const string archiveAttachment = "attachment; filename=\"booksite-source-1.zip\"";
+        Require(origin.AllowsStudioExport(book + archive, "application/octet-stream", archiveAttachment, 16 * 1024 * 1024),
+            "owner exact private original archive");
+        Require(origin.AllowsStudioExport(book + archive, "application/octet-stream", archiveAttachment, 0),
+            "empty retained original is recoverable");
+        Require(!origin.AllowsStudioExport(book + archive, "application/octet-stream", archiveAttachment, null),
+            "unknown original length refused");
+        Require(!origin.AllowsStudioExport(book + archive, "application/octet-stream", archiveAttachment, 16 * 1024 * 1024 + 1),
+            "oversized original refused");
+        Require(!origin.AllowsStudioExport(book + archive, "text/html", archiveAttachment, 32),
+            "wrong original media refused");
+        Require(!origin.AllowsStudioExport(book + archive.Replace("source-1", "source-2"), "application/octet-stream", archiveAttachment, 32),
+            "original route must match exact attachment identity");
+        Require(!origin.AllowsStudioExport(book + archive.Replace("/studio/", "/account/"), "application/octet-stream", archiveAttachment, 32),
+            "member original route refused");
+        Require(!origin.AllowsStudioExport(book + archive.Replace("/studio/", "/read/"), "application/octet-stream", archiveAttachment, 32),
+            "public original route refused");
+        Require(!origin.AllowsStudioExport(book + archive + "&extra=1", "application/octet-stream", archiveAttachment, 32),
+            "unexpected original query refused");
+        Require(!origin.AllowsStudioExport(book + archive, "application/octet-stream", archiveAttachment.Replace(".zip", ".exe"), 32),
+            "executable original name refused");
+        const string drafts = "/studio?view=draft-export";
+        const string draftAttachment = "attachment; filename=\"booksite-saved-drafts.txt\"";
+        Require(origin.AllowsStudioExport(book + drafts, "text/plain", draftAttachment, 8 * 1024 * 1024),
+            "saved drafts attachment");
+        const string currentDrafts = "?view=draft-export&draftSet=current";
+        const string currentAttachment = "attachment; filename=\"booksite-current-drafts.txt\"";
+        Require(origin.AllowsStudioExport(book + "/account/novels/one" + currentDrafts, "text/plain", currentAttachment, 512),
+            "current private manuscript attachment");
+        Require(!origin.AllowsStudioExport(book + "/studio" + currentDrafts, "text/plain", draftAttachment, 512),
+            "current draft route rejects the preferred export filename");
+        Require(!origin.AllowsStudioExport(book + drafts, "text/plain", currentAttachment, 512),
+            "preferred draft route rejects the current export filename");
+        Require(!origin.AllowsStudioExport(book + drafts, "text/plain", draftAttachment, 8 * 1024 * 1024 + 1),
+            "oversized draft download");
+        Require(!origin.AllowsStudioExport(book + "/read/one?view=draft-export", "text/plain", draftAttachment, 512),
+            "public reader cannot download private drafts");
+        foreach (var denied in new[] {
+            "https://other.example.test:14443/studio" + reviewQuery,
+            book + "/read/opening" + reviewQuery,
+            book + "/studio" + reviewQuery + "&left=draft",
+            book + "/studio" + reviewQuery + "#fragment",
+            book + "/studio" + reviewQuery.Replace("review-download", "save"),
+            book + "/studio/novels/one/settings" + reviewQuery
+        }) Require(!origin.AllowsStudioExport(denied, "application/json", reviewAttachment, 512), "invalid review destination");
+        Require(!origin.AllowsStudioExport(source, "text/plain", sourceAttachment, null), "unknown size");
+        Require(!origin.AllowsStudioExport(source, "text/plain", sourceAttachment, 3 * 1024 * 1024 + 1), "oversized source");
+        Require(!origin.AllowsStudioExport(source, "text/html", sourceAttachment, 512), "unexpected media type");
+        Require(!origin.AllowsStudioExport(source, "text/plain", "inline; filename=\"booksite-import-source.txt\"", 512),
+            "inline response");
+        Require(!origin.AllowsStudioExport(source, "text/plain", "attachment; filename=\"booksite-import-source.txt.exe\"", 512),
+            "unexpected filename");
+        Require(!origin.AllowsStudioExport(source, "text/plain", sourceAttachment + "; filename*=UTF-8''other.exe", 512),
+            "conflicting alternate filename");
+
         var sha = new string('a', 40);
         using var valid = new HttpClient(new Fixture("fengie/heaven_booksite", sha));
         Require(await BackendProbe.ReadAsync(valid, origin, "fengie/heaven_booksite", default) == sha, "revision");
+        Require(await BackendProbe.VerifyAsync(valid, origin, "fengie/heaven_booksite", sha, default) ==
+            new BackendVerification(0, "verified", sha), "trust, exact revision and anonymous studio denial");
+        Require(await BackendProbe.VerifyAsync(valid, origin, "fengie/heaven_booksite", "bad", default) ==
+            new BackendVerification(2, "invalid-expected-revision"), "invalid expected revision");
+        Require(await BackendProbe.VerifyAsync(valid, origin, "fengie/heaven_booksite", new string('b', 40), default) ==
+            new BackendVerification(4, "revision-mismatch", sha), "different installed revision");
+        using var publicStudio = new HttpClient(new Fixture("fengie/heaven_booksite", sha, studioPublic: true));
+        Require(await BackendProbe.VerifyAsync(publicStudio, origin, "fengie/heaven_booksite", sha, default) ==
+            new BackendVerification(5, "studio-denial-unverified", sha), "anonymous studio exposure");
+        using var cachedStudio = new HttpClient(new Fixture("fengie/heaven_booksite", sha, studioCached: true));
+        Require(await BackendProbe.VerifyAsync(cachedStudio, origin, "fengie/heaven_booksite", sha, default) ==
+            new BackendVerification(5, "studio-denial-unverified", sha), "cached studio denial");
+        using var untrusted = new HttpClient(new Fixture("fengie/heaven_booksite", sha, tlsError: true));
+        Require(await BackendProbe.VerifyAsync(untrusted, origin, "fengie/heaven_booksite", sha, default) ==
+            new BackendVerification(6, "https-trust-unverified"), "trusted HTTPS required");
+
         foreach (var fixture in new[] {
             new Fixture("wrong/product", sha), new Fixture("fengie/heaven_booksite", "unknown"),
             new Fixture("fengie/heaven_booksite", sha, cached: true),
@@ -69,6 +184,32 @@ internal static class PolicyChecks
 
     // The packaged self-test uses only synthetic HTTP. No GitHub credentials,
     // real downloads, installed update, or production endpoint is contacted.
+    private static void VerifySavedOriginReplacement(OriginPolicy original, OriginPolicy updated)
+    {
+        var directory = Directory.CreateTempSubdirectory("booksite-origin-test-");
+        var target = Path.Combine(directory.FullName, "origin.txt");
+        try
+        {
+            Require(original.TrySaveOverride(directory.FullName), "first origin save");
+            using (File.Open(target, FileMode.Open, FileAccess.Read, FileShare.Read))
+            {
+                Require(!updated.TrySaveOverride(directory.FullName), "locked origin save is refused");
+                Require(File.ReadAllText(target) == original.Origin.AbsoluteUri, "failed save keeps previous origin");
+            }
+            Require(Directory.GetFileSystemEntries(directory.FullName).SequenceEqual(new[] { target }),
+                "failed save cleans its temporary file");
+            Require(updated.TrySaveOverride(directory.FullName), "confirmed origin can be replaced");
+            Require(File.ReadAllText(target) == updated.Origin.AbsoluteUri, "replacement stores the complete address");
+            Require(Directory.GetFileSystemEntries(directory.FullName).SequenceEqual(new[] { target }),
+                "successful save leaves one origin file");
+        }
+        finally
+        {
+            File.Delete(target);
+            directory.Delete();
+        }
+    }
+
     private static async Task VerifyReleaseDiscoveryAsync()
     {
         const string source = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
@@ -206,10 +347,19 @@ internal static class PolicyChecks
     }
 
     private sealed class Fixture(string repository, string sha, bool cached = false,
-        bool redirect = false, bool oversized = false) : HttpMessageHandler
+        bool redirect = false, bool oversized = false, bool studioPublic = false, bool studioCached = false,
+        bool tlsError = false) : HttpMessageHandler
     {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
         {
+            if (tlsError) throw new HttpRequestException(HttpRequestError.SecureConnectionError, "Synthetic private error.");
+            if (request.RequestUri!.AbsolutePath == "/studio")
+            {
+                var studio = new HttpResponseMessage(studioPublic ? HttpStatusCode.OK : HttpStatusCode.Unauthorized);
+                studio.Headers.CacheControl = new System.Net.Http.Headers.CacheControlHeaderValue { NoStore = !studioCached };
+                return Task.FromResult(studio);
+            }
+
             var body = request.RequestUri!.AbsolutePath == "/healthz" ? "ok\n"
                 : oversized ? new string('x', 1025)
                 : $$"""{"repository":"{{repository}}","sha":"{{sha}}"}""";
