@@ -1,18 +1,21 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
+import { managedImageArchive } from '../scripts/managed-image-cache.mjs';
 
 const oldSha = 'a'.repeat(40);
 const newSha = 'b'.repeat(40);
+const retiredSha = 'c'.repeat(40);
 const localOrigin = 'https://localhost:14443';
 const candidateOrigin = 'https://rollout.example.test';
 const command = fileURLToPath(new URL('../scripts/rollout-compose.sh', import.meta.url));
 
-function fixture(t, { initial = false, stopped = false, verifyHttps = false, changeOrigin = false, verifyCurrent = false, backup = false,
+function fixture(t, { initial = false, stopped = false, verifyHttps = false, changeOrigin = false, verifyCurrent = false, backup = false, managedCache = false,
+  managedScope = 'fixture:fixture-chapters',
   installedOrigin = changeOrigin || verifyCurrent || backup ? localOrigin : candidateOrigin } = {}) {
   const directory = mkdtempSync(join(tmpdir(), 'booksite-compose-rollout-'));
   t.after(() => rmSync(directory, { force: true, recursive: true }));
@@ -25,6 +28,19 @@ function fixture(t, { initial = false, stopped = false, verifyHttps = false, cha
   const backupDirectory = join(directory, 'backups');
   const backupPath = join(backupDirectory, 'chapters.tar.gz');
   const restartState = join(directory, 'stopped');
+  const cache = join(directory, 'managed-images');
+  const retiredArchive = join(directory, 'booksite-image-' + retiredSha + '.tar.gz');
+  if (managedCache) {
+    mkdirSync(cache, { mode: 0o700 });
+    writeFileSync(retiredArchive, 'retired synthetic image');
+    const enrollment = managedImageArchive(cache, retiredSha);
+    mkdirSync(dirname(enrollment), { mode: 0o700 });
+    linkSync(retiredArchive, enrollment);
+    const stat = statSync(retiredArchive, { bigint: true });
+    const identity = ['v3', stat.dev, stat.ino, stat.birthtimeNs, stat.size, stat.mtimeNs, stat.ctimeNs].join(':');
+    writeFileSync(join(cache, '.deployment'), managedScope, { mode: 0o600 });
+    writeFileSync(join(cache, retiredSha + '.served'), identity, { mode: 0o600 });
+  }
   mkdirSync(lockDir);
   mkdirSync(backupDirectory, {mode: 0o700});
   writeFileSync(join(directory, 'synthetic-record'), 'fixture');
@@ -37,6 +53,11 @@ function fixture(t, { initial = false, stopped = false, verifyHttps = false, cha
   stub('node', `
 case "$1" in
   */import-verified-image.mjs) printf 'heaven-booksite:sha-%s\\n' "$3";;
+  */managed-image-cache.mjs)
+    for lock in fixture.lock volume.fixture-chapters.lock; do
+      if flock -n "$XDG_STATE_HOME/heaven-booksite/$lock" true; then exit 2; fi
+    done
+    exec "$FIXTURE_NODE" "$@";;
   */check-deployed-revision.mjs)
     test "$(cat "$FIXTURE_STATE")" = "heaven-booksite:sha-$3"
     if [[ "$2" == https://* ]]; then
@@ -99,9 +120,11 @@ esac
   return {
     run(overrides = {}, heldLock = null, previousOrigin = localOrigin) {
       const args = ['bash', command, ...(verifyHttps ? ['--verify-https'] : []),
+        ...(managedCache ? ['--managed-cache', cache] : []),
         ...(backup ? ['--backup', 'previous.tar.gz', oldSha, backupPath] :
         verifyCurrent ? ['--verify-current', 'previous.tar.gz', oldSha] :
         changeOrigin ? ['--change-origin', 'previous.tar.gz', oldSha, previousOrigin] : initial ? ['--initial', 'next.tar.gz', newSha] :
+        managedCache ? [join(directory, 'next.tar.gz'), newSha, join(directory, 'previous.tar.gz'), oldSha] :
         ['next.tar.gz', newSha, 'previous.tar.gz', oldSha])];
       const invocation = heldLock ? ['flock', join(lockDir, heldLock), ...args] : args;
       return spawnSync(invocation[0], invocation.slice(1), {
@@ -110,7 +133,7 @@ esac
           ...process.env, PATH: directory + ':' + process.env.PATH,
           BOOKSITE_ORIGIN: candidateOrigin, BOOKSITE_OWNER_TOKEN: 'x'.repeat(32),
           BOOKSITE_CHAPTER_VOLUME: 'fixture-chapters', BOOKSITE_COMPOSE_PROJECT: 'fixture',
-          XDG_STATE_HOME: directory,
+          XDG_STATE_HOME: directory, FIXTURE_NODE: process.execPath,
           BOOKSITE_PORT: '4173', FIXTURE_STATE: state, FIXTURE_OPERATIONS: operations,
           FIXTURE_ORIGIN: configuredOrigin, FIXTURE_APPLIED_ORIGINS: appliedOrigins,
           FIXTURE_BAD_APPLIED_ORIGIN: '', FIXTURE_UNREACHABLE_ORIGIN: '', FIXTURE_BAD_CANONICAL_ORIGIN: '',
@@ -124,9 +147,28 @@ esac
     operations: () => readFileSync(operations, 'utf8').trim().split('\n').filter(Boolean),
     appliedOrigins: () => readFileSync(appliedOrigins, 'utf8').trim().split('\n').filter(Boolean),
     httpsChecks: () => readFileSync(httpsChecks, 'utf8').trim().split('\n').filter(Boolean),
-    backupPath
+    backupPath, retiredArchive
   };
 }
+
+test('managed retirement runs under both locks only after the candidate is healthy', { skip: process.platform !== 'linux' }, t => {
+  const rollout = fixture(t, { verifyHttps: true, managedCache: true });
+  const failed = rollout.run({ FIXTURE_UNHEALTHY_HTTPS_SHA: newSha });
+  assert.equal(failed.status, 1);
+  assert.equal(existsSync(rollout.retiredArchive), true);
+  const verified = rollout.run();
+  assert.equal(verified.status, 0, verified.stderr);
+  assert.equal(existsSync(rollout.retiredArchive), false);
+});
+
+test('direct Compose rollout refuses another deployment’s archive directory', { skip: process.platform !== 'linux' }, t => {
+  const rollout = fixture(t, { verifyHttps: true, managedCache: true, managedScope: 'foreign:fixture-chapters' });
+  const result = rollout.run();
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /managed archive verification or retirement did not complete/);
+  assert.deepEqual(rollout.operations(), []);
+  assert.equal(existsSync(rollout.retiredArchive), true);
+});
 
 test('origin changes keep the verified release and refuse mismatched or unavailable routes before replacing it', { skip: process.platform !== 'linux' }, t => {
   const rollout = fixture(t, { changeOrigin: true });

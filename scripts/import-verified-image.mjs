@@ -8,6 +8,12 @@ import { promisify } from 'node:util';
 const repository = 'fengie/heaven_booksite';
 const exec = promisify(execFile);
 
+export function verifyImageArchive(archive, revision, run) {
+  return run('gh', ['attestation', 'verify', archive, '--repo', repository,
+    '--signer-workflow', repository + '/.github/workflows/booksite.yml',
+    '--source-ref', 'refs/heads/main', '--source-digest', revision, '--deny-self-hosted-runners']);
+}
+
 export async function importVerifiedImage(archive, revision, run = exec) {
   if (!archive || !/^[a-f0-9]{40}$/.test(revision ?? '')) {
     throw new Error('Usage: node scripts/import-verified-image.mjs ARCHIVE SOURCE_SHA');
@@ -17,9 +23,7 @@ export async function importVerifiedImage(archive, revision, run = exec) {
   const image = 'heaven-booksite:sha-' + revision;
   try {
     await copyFile(archive, snapshot);
-    await run('gh', ['attestation', 'verify', snapshot, '--repo', repository,
-      '--signer-workflow', repository + '/.github/workflows/booksite.yml',
-      '--source-ref', 'refs/heads/main', '--source-digest', revision, '--deny-self-hosted-runners']);
+    await verifyImageArchive(snapshot, revision, run);
     await run('docker', ['image', 'load', '--input', snapshot]);
     const { stdout } = await run('docker', ['image', 'inspect', '--format', '{{json .Config.Labels}}', image]);
     const labels = JSON.parse(stdout);

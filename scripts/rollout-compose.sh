@@ -12,6 +12,13 @@ if [[ "${1:-}" == --verify-https ]]; then
   shift
 fi
 
+managed_cache=
+if [[ "${1:-}" == --managed-cache ]]; then
+  [[ "$verify_https" == true && $# == 6 && -n "$2" ]] || usage
+  managed_cache=$2
+  shift 2
+fi
+
 initial=false
 change_origin=false
 verify_current=false
@@ -83,6 +90,15 @@ if ! flock -n 8; then
   exit 1
 fi
 
+archives=("$1")
+if ! "$initial" && ! "$change_origin" && ! "$verify_current" && ! "$backup"; then
+  archives+=("$3")
+fi
+if [[ -n "$managed_cache" ]]; then
+  node "$root/scripts/managed-image-cache.mjs" --assert-managed "$project:$BOOKSITE_CHAPTER_VOLUME" "$managed_cache" "${archives[@]}"
+else
+  node "$root/scripts/managed-image-cache.mjs" --assert-scope "$project:$BOOKSITE_CHAPTER_VOLUME" "${archives[@]}"
+fi
 candidate=$(node "$root/scripts/import-verified-image.mjs" "$1" "$candidate_sha")
 
 compose() {
@@ -216,11 +232,15 @@ if "$initial"; then
   exit 1
 fi
 
+previous_identity=
 if "$change_origin"; then
   previous_sha=$candidate_sha
   previous=$candidate
 else
   previous_sha=$4
+  if [[ -n "$managed_cache" ]]; then
+    previous_identity=$(node "$root/scripts/managed-image-cache.mjs" --identity "$managed_cache" "$3" "$previous_sha") || previous_identity=
+  fi
   previous=$(node "$root/scripts/import-verified-image.mjs" "$3" "$previous_sha")
   previous_origin=$candidate_origin
 fi
@@ -247,6 +267,11 @@ trap 'restore_previous; exit 130' INT
 trap 'restore_previous; exit 143' TERM
 if replace_release "$candidate" "$candidate_sha" "${origin_check[@]}"; then
   trap - INT TERM
+  if [[ -n "$managed_cache" ]]; then
+    # A cache problem cannot undo a verified deployment. Later replacements retry retirement.
+    node "$root/scripts/managed-image-cache.mjs" "$managed_cache" "$candidate_sha" "$previous_sha" \
+      "$project:$BOOKSITE_CHAPTER_VOLUME" "$previous_identity" || :
+  fi
   printf 'Verified Booksite release %s on the existing chapter volume.\n' "$candidate_sha"
 else
   trap - INT TERM

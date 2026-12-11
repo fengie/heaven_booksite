@@ -58,6 +58,7 @@ case "$1" in
   --input-type=module)
     if [[ "$3" == *observeBackendRevision* ]]; then cat installed; fi;;
   scripts/rollout-main.mjs)
+    test "$6" = --managed-cache
     if [[ "$FIXTURE_PENDING" == true ]]; then exit 75; fi
     if [[ "$3" == --expected-main ]]; then
       printf '%s' "$4" > installed

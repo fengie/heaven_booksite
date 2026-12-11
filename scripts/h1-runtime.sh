@@ -73,7 +73,7 @@ if ! [[ -f "$token" && ! -L "$token" && -O "$token" && "$(stat -c %a -- "$token"
 fi
 previous=$(node --input-type=module -e 'import { observeBackendRevision } from "./scripts/check-deployed-revision.mjs"; process.stdout.write(await observeBackendRevision(process.env.BOOKSITE_PORT));')
 rollout_status=0
-BOOKSITE_OWNER_TOKEN="$(cat -- "$token")" node scripts/rollout-main.mjs "$host/releases" "$previous" --expected-main "$revision" >/dev/null || rollout_status=$?
+BOOKSITE_OWNER_TOKEN="$(cat -- "$token")" node scripts/rollout-main.mjs "$host/releases" "$previous" --expected-main "$revision" --managed-cache >/dev/null || rollout_status=$?
 if [[ "$rollout_status" == 75 && "$previous" != "$revision" ]]; then
   readback "$previous" >/dev/null
   apply_receipt RELEASE_PENDING "$previous"

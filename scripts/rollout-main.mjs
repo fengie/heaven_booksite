@@ -1,9 +1,11 @@
 import { execFile } from 'node:child_process';
-import { link, lstat, mkdir, mkdtemp, rm } from 'node:fs/promises';
-import { join, resolve } from 'node:path';
+import { link, lstat, mkdir, mkdtemp, readdir, rename, rm } from 'node:fs/promises';
+import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseArgs, promisify } from 'node:util';
 import { observeBackendRevision } from './check-deployed-revision.mjs';
+import { verifyImageArchive } from './import-verified-image.mjs';
+import { imageArchive, managedImageArchive, openManagedImageCache, pendingManagedImage, syncArchivePath } from './managed-image-cache.mjs';
 
 const exec = promisify(execFile);
 const repository = 'fengie/heaven_booksite';
@@ -22,9 +24,18 @@ async function archiveExists(path) {
   }
 }
 
-const usage = 'Usage: node scripts/rollout-main.mjs ARCHIVE_DIRECTORY [--initial | PREVIOUS_SHA] [--expected-main SHA]';
+async function publishArchive(file, destination) {
+  try {
+    await link(file, destination);
+  } catch (error) {
+    if (error.code !== 'EEXIST' || !await archiveExists(destination)) throw error;
+  }
+}
 
-export async function rolloutMain(archiveDirectory, previous, run = exec, fetchResponse = fetch, { expectedMain } = {}) {
+const usage = 'Usage: node scripts/rollout-main.mjs ARCHIVE_DIRECTORY [--initial | PREVIOUS_SHA] [--expected-main SHA] [--managed-cache]';
+
+export async function rolloutMain(archiveDirectory, previous, run = exec, fetchResponse = fetch,
+  { expectedMain, managedCache = false, env = process.env } = {}) {
   if (!archiveDirectory || (previous !== undefined && previous !== '--initial' && !sha.test(previous)))
     throw new Error(usage);
   if (typeof process.getuid !== 'function') throw new Error('Run this entry point on the Linux Compose host.');
@@ -32,6 +43,7 @@ export async function rolloutMain(archiveDirectory, previous, run = exec, fetchR
     throw new Error('Supply a full main revision selected by the host.');
 
   const initial = previous === '--initial';
+  if (managedCache && (initial || expectedMain === undefined)) throw new Error(usage);
   if (previous === undefined)
     previous = await observeBackendRevision(process.env.BOOKSITE_PORT || '4173', fetchResponse);
 
@@ -53,11 +65,60 @@ export async function rolloutMain(archiveDirectory, previous, run = exec, fetchR
   const archiveRoot = await lstat(directory);
   if (!archiveRoot.isDirectory() || archiveRoot.uid !== process.getuid() || (archiveRoot.mode & 0o077))
     throw new Error('Use a private archive directory owned by the deployment account.');
-  const candidatePath = join(directory, `booksite-image-${candidate}.tar.gz`);
-  const previousPath = join(directory, `booksite-image-${previous}.tar.gz`);
-  if (!initial && !await archiveExists(previousPath))
-    throw new Error('The previous verified archive is missing. No replacement was attempted.');
-  if (!await archiveExists(candidatePath)) {
+  const scope = (env.BOOKSITE_COMPOSE_PROJECT || 'heaven-booksite') + ':' + (env.BOOKSITE_CHAPTER_VOLUME ?? '');
+  const cache = await openManagedImageCache(directory, { scope, create: managedCache });
+  const candidatePath = imageArchive(directory, candidate);
+  const previousPath = imageArchive(directory, previous);
+  const verifyDownload = async (file, revision = candidate) => {
+    try {
+      await verifyImageArchive(file, revision, (command, args) => run(command, args, { timeout: 180000 }));
+    } catch {
+      throw new Error('Downloaded Booksite archive attestation verification failed.');
+    }
+  };
+  const findAttestedArchive = async revision => {
+    let rejection, recoveryExists = false;
+    for (const recovery of [true, false]) {
+      const file = await pendingManagedImage(cache, revision, recovery);
+      if (!file) continue;
+      if (recovery) recoveryExists = true;
+      try {
+        await verifyDownload(file, revision);
+        return { file };
+      } catch (error) {
+        rejection ??= error;
+      }
+    }
+    return { rejection, recoveryExists };
+  };
+  const publishManagedArchive = async (pending, destination) => {
+    // The data and private recovery pathname must survive before the root link.
+    await syncArchivePath(pending);
+    await syncArchivePath(dirname(pending));
+    await syncArchivePath(cache);
+    await publishArchive(pending, destination);
+  };
+  if (!initial && !await archiveExists(previousPath)) {
+    const retained = cache ? await findAttestedArchive(previous) : {};
+    if (retained.rejection) throw retained.rejection;
+    if (!retained.file)
+      throw new Error('The previous verified archive is missing. No replacement was attempted.');
+    await publishManagedArchive(retained.file, previousPath);
+  }
+  const candidateExists = await archiveExists(candidatePath);
+  let pending = null;
+  let recovering = false;
+  let rejectedPending;
+  if (!candidateExists && managedCache) {
+    const retained = await findAttestedArchive(candidate);
+    pending = retained.file ?? null;
+    if (retained.recoveryExists) throw retained.rejection;
+    // Preserve rejected bytes and use one separately verified download only
+    // when the recovery slot is free.
+    rejectedPending = retained.rejection;
+    recovering = Boolean(rejectedPending);
+  }
+  if (!candidateExists && !pending) {
     const listBuilds = async filter => {
       const { stdout } = await run('gh', ['run', 'list', '--repo', repository, '--workflow', workflow,
         '--branch', 'main', '--commit', candidate, '--event', 'push', ...filter,
@@ -75,7 +136,7 @@ export async function rolloutMain(archiveDirectory, previous, run = exec, fetchR
           throw Object.assign(new Error('The exact signed Booksite release is still building.'), { code: 'BOOKSITE_RELEASE_PENDING' });
         }
       }
-      throw new Error('The exact Booksite main revision has no successful release build yet.');
+      throw rejectedPending ?? new Error('The exact Booksite main revision has no successful release build yet.');
     }
     const stage = await mkdtemp(join(directory, '.download-'));
     try {
@@ -83,31 +144,53 @@ export async function rolloutMain(archiveDirectory, previous, run = exec, fetchR
         '--name', `booksite-image-${candidate}`, '--dir', stage], { timeout: 180000 });
       const file = join(stage, 'booksite-image.tar.gz');
       if (!await archiveExists(file)) throw new Error('The build did not supply its Booksite archive.');
-      try {
-        await link(file, candidatePath);
-      } catch (error) {
-        if (error.code !== 'EEXIST' || !await archiveExists(candidatePath)) throw error;
+      await verifyDownload(file);
+      if (managedCache) {
+        if ((await readdir(stage)).length !== 1) throw new Error('Unexpected files in the Booksite download.');
+        await syncArchivePath(file);
+        await syncArchivePath(stage);
+        const managed = managedImageArchive(cache, candidate, recovering);
+        // Moving the nonempty directory enrolls one verified file atomically.
+        // A competing nonempty slot is preserved and independently verified.
+        try {
+          await rename(stage, dirname(managed));
+          pending = managed;
+        } catch (error) {
+          if (error.code !== 'EEXIST' && error.code !== 'ENOTEMPTY') throw error;
+          pending = await pendingManagedImage(cache, candidate, recovering);
+          if (pending) await verifyDownload(pending);
+          else if (!await archiveExists(candidatePath)) throw error;
+        }
+      } else {
+        await publishArchive(file, candidatePath);
       }
     } finally {
       await rm(stage, { force: true, recursive: true });
     }
   }
+  if (pending) await publishManagedArchive(pending, candidatePath);
+  if (cache) {
+    // Another attempt may have created a visible link and stopped before sync.
+    await syncArchivePath(candidatePath);
+    if (!initial && !alreadyCurrent) await syncArchivePath(previousPath);
+    await syncArchivePath(directory);
+  }
 
   if (await currentMain() !== candidate) throw new Error('Booksite main changed while preparing the archive.');
   if (alreadyCurrent) return run('bash', [rollout, '--verify-current', candidatePath, candidate]);
   const args = initial ? ['--initial', candidatePath, candidate] : [candidatePath, candidate, previousPath, previous];
-  return run('bash', [rollout, '--verify-https', ...args]);
+  return run('bash', [rollout, '--verify-https', ...(managedCache ? ['--managed-cache', cache] : []), ...args]);
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   try {
     const { values, positionals } = parseArgs({ allowPositionals: true, options: {
-      initial: { type: 'boolean' }, 'expected-main': { type: 'string' }
+      initial: { type: 'boolean' }, 'expected-main': { type: 'string' }, 'managed-cache': { type: 'boolean' }
     } });
     const [directory, previous, ...extra] = positionals;
     if (extra.length || (values.initial && previous !== undefined)) throw new Error(usage);
     const result = await rolloutMain(directory, values.initial ? '--initial' : previous,
-      undefined, undefined, { expectedMain: values['expected-main'] });
+      undefined, undefined, { expectedMain: values['expected-main'], managedCache: values['managed-cache'] });
     process.stdout.write(result.stdout);
     process.stderr.write(result.stderr);
   } catch (error) {
