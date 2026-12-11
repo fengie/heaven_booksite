@@ -53,7 +53,7 @@ async function syncDirectory(directory) {
   try { await handle.sync(); } finally { await handle.close(); }
 }
 
-export function createNovelCatalog(directory) {
+export function createNovelCatalog(directory, { syncManuscriptDirectory = syncDirectory } = {}) {
   const root = join(directory, '.novels');
   const editionBases = join(root, '.edition-bases');
   const editionMappings = join(root, '.edition-correspondences');
@@ -134,11 +134,25 @@ export function createNovelCatalog(directory) {
       edition ? join(editionBases, edition.id) : undefined));
     return libraries.get(slug);
   }
-  async function importManuscript(novel, plan, sources = null) {
-    if (!validSlug(novel.slug) || (!plan.chapters.length && !sources?.length)) throw new Error('Invalid manuscript destination.');
-    if (await read(novel.slug)) return false;
+  async function confirmImportDurability() {
+    try {
+      await syncManuscriptDirectory(root);
+      await syncManuscriptDirectory(directory);
+    } catch (cause) {
+      throw Object.assign(new Error('Imported edition is visible but directory persistence could not be verified.', { cause }),
+        { code: 'IMPORT_DURABILITY_UNVERIFIED' });
+    }
+    return true;
+  }
+
+  async function importManuscript(novel, plan, sources = null, importProof = null) {
+    if (!validSlug(novel.slug) || (!plan.chapters.length && !sources?.length) ||
+        (importProof !== null && (!sources || !validEditionDigest(importProof)))) throw new Error('Invalid manuscript destination.');
+    const existing = await read(novel.slug);
+    if (existing) return importProof && existing.importProof === importProof ? confirmImportDurability() : false;
     await mkdir(root, { recursive: true, mode: 0o700 });
     const staging = await mkdtemp(join(root, '.manuscript-'));
+    let renamed = false;
     try {
       const library = createLibrary(join(staging, 'chapters'));
       for (const { chapter } of plan.chapters) {
@@ -186,24 +200,23 @@ export function createNovelCatalog(directory) {
       for (const [name, contents] of [
         ['manuscript.txt', plan.source],
         ['manuscript.json', JSON.stringify(manifest) + '\n'],
-        ['novel.json', JSON.stringify({ ...novel, importedManuscript: sourceDigest, ...(importedSources ? { importedSources } : {}) }) + '\n']
+        ['novel.json', JSON.stringify({ ...novel, importedManuscript: sourceDigest,
+          ...(importedSources ? { importedSources } : {}), ...(importProof ? { importProof } : {}) }) + '\n']
       ]) {
         await writeFile(join(staging, name), contents, { flag: 'wx', mode: 0o600, flush: true });
       }
       await syncDirectory(staging);
       try {
         await rename(staging, folder(novel.slug));
+        renamed = true;
       } catch (error) {
-        if (await read(novel.slug)) return false;
+        const winner = await read(novel.slug);
+        if (winner) return importProof && winner.importProof === importProof ? confirmImportDurability() : false;
         throw error;
       }
-      await syncDirectory(root);
-      await syncDirectory(directory);
-      return true;
+      return await confirmImportDurability();
     } finally {
-      // Only the unique staging directory can be removed here. The final
-      // directory, once renamed, is the authoritative result after a lost reply.
-      await rm(staging, { recursive: true, force: true });
+      if (!renamed) await rm(staging, { recursive: true, force: true });
     }
   }
 

@@ -4,6 +4,8 @@ import { mkdtemp, rm, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createBooksite } from '../server.mjs';
+import { createNovelCatalog, editionDigest } from '../store.mjs';
+import { createHash } from 'node:crypto';
 import { DRIVE_READONLY } from '../document-sources/google-authorization.mjs';
 
 const origin = 'https://bulk.example.test';
@@ -208,4 +210,27 @@ test('Google OAuth, folder picker, nested Docs extraction and import use the sam
   assert.equal((await f.get('/novels/drive-edition', {})).status, 404);
   assert.equal((await f.post('/studio/novels?view=drive-disconnect', {}, headers)).status, 303);
   assert.equal((await f.post(stageDrive, { roots: 'folder-id' }, headers)).status, 400);
+});
+
+test('a post-rename sync failure can only resume the same visible private import', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'booksite-import-recovery-'));
+  t.after(() => rm(directory, { recursive: true, force: true, maxRetries: 3 }));
+  const novel = { slug: 'recover-import', title: 'Recover import', synopsis: '' };
+  const plan = { source: 'Synthetic reference', chapters: [] };
+  const raw = Buffer.from(plan.source);
+  const sources = [{ id: 'source-1', raw, sourceDigest: createHash('sha256').update(raw).digest('hex'),
+    sections: [], warnings: [] }];
+  const proof = editionDigest(['synthetic import', novel, plan]);
+  const catalog = createNovelCatalog(directory, { syncManuscriptDirectory: async path => {
+    if (path === directory) throw new Error('Synthetic directory sync fault');
+  } });
+
+  await assert.rejects(catalog.importManuscript(novel, plan, sources, proof),
+    { code: 'IMPORT_DURABILITY_UNVERIFIED' });
+  const recovered = createNovelCatalog(directory);
+  assert.equal((await recovered.read(novel.slug)).title, novel.title);
+  assert.equal(await recovered.importManuscript(novel, plan, sources, editionDigest('different import')), false);
+  assert.equal(await recovered.importManuscript(novel, plan, sources, proof), true);
+  assert.equal(await recovered.importedManuscript(await recovered.read(novel.slug)), plan.source);
+  assert.equal((await recovered.list()).length, 1);
 });
