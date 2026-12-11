@@ -42,6 +42,7 @@ jobs:
       - name: Publish the exact Windows executable and run its packaged self-test
         shell: pwsh
         env:
+          BOOKSITE_WINDOWS_ORIGIN: ${{ github.event_name == 'push' && inputs.release_version != '' && vars.BOOKSITE_WINDOWS_ORIGIN || '' }}
           BOOKSITE_WINDOWS_BACKEND_SHA: ${{ vars.BOOKSITE_WINDOWS_BACKEND_SHA }}
           BOOKSITE_WINDOWS_RELEASE_VERSION: ${{ inputs.release_version }}
         run: |

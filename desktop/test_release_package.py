@@ -163,6 +163,27 @@ class ReleasePackageTests(unittest.TestCase):
         self.assertIn("A Windows release requires a configured Booksite default address", result.stderr)
         self.assertFalse(self.output.exists())
 
+    @unittest.skipUnless(os.name == "nt", "The release builder runs on Windows")
+    def test_deployment_address_is_validated_before_building(self):
+        builder = Path(__file__).with_name("Build-Windows.ps1")
+        for origin, reason in (
+            ("https://192.0.2.15", "requires the exact verified Booksite backend source revision"),
+            ("https://[2001:db8::1]", "requires the exact verified Booksite backend source revision"),
+            ("https://192.0.2.15/path", "Enter a plain HTTPS origin"),
+            ("https://owner@192.0.2.15", "Enter a plain HTTPS origin"),
+            ("https://192.0.2.15;Injected=true", "Enter a plain HTTPS origin"),
+        ):
+            with self.subTest(origin=origin):
+                result = subprocess.run(
+                    ["pwsh", "-NoProfile", "-NonInteractive", "-File", str(builder),
+                     "-OutputDirectory", str(self.output), "-RequireDefaultOrigin"],
+                    env={**os.environ, "BOOKSITE_WINDOWS_ORIGIN": origin, "BOOKSITE_WINDOWS_BACKEND_SHA": ""},
+                    capture_output=True, text=True, timeout=20,
+                )
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(reason, result.stderr)
+                self.assertFalse(self.output.exists())
+
 
 if __name__ == "__main__":
     unittest.main()
