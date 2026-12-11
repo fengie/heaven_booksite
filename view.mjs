@@ -607,7 +607,7 @@ export function studioAlternatives(record, links, left, right, { unsaved, compos
     ${id === first.id || id === second?.id ? `<button class="button" type="button" data-load-recovery="${id}" hidden>Load unsaved ${side}edit</button>` : ''}
     <p role="status"></p></div>`;
   }).join('')}</section>` : ''}
-  <form method="post" action="${editor}?chapter=${draft.slug}&amp;alternative=fork" class="actions">
+  <form method="post" action="${editor}?${safe(comparison)}&amp;alternative=fork" class="actions">
   <input type="hidden" name="revision" value="${safe(revision)}">
   <label>New alternative name<input name="name" maxlength="80" required></label>
   <label><span id="alternative-source-label">Start from</span><select name="from" aria-labelledby="alternative-source-label"><option value="saved">Current saved draft</option><option value="empty">Empty draft</option>

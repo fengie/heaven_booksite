@@ -76,6 +76,16 @@ test('chapter alternatives are private, editable independently and survive a res
   assert.notEqual(first, second);
   const compare = chapterPath + '&view=alternatives&left=' + first + '&right=' + second;
   const page = await openPrivate(compare);
+  const createFromComparison = page.match(/action="([^"]+&amp;alternative=fork)"/)[1].replaceAll('&amp;', '&');
+  assert.equal(new URL(createFromComparison, url).searchParams.get('left'), first);
+  const emptyFork = await post(createFromComparison, { revision, name: 'Blank beside reference', from: 'empty' });
+  assert.equal(emptyFork.status, 303);
+  const emptyForkLocation = new URL(emptyFork.headers.get('location'), url);
+  assert.equal(emptyForkLocation.searchParams.get('left'), first);
+  assert.notEqual(emptyForkLocation.searchParams.get('right'), second);
+  const reopenedFork = await openPrivate(emptyForkLocation.pathname + emptyForkLocation.search);
+  assert.match(reopenedFork, /Left text<textarea[^>]*>Published river checkpoint<\/textarea>/);
+  assert.match(reopenedFork, /Right text<textarea[^>]*><\/textarea>/);
   assert.match(page, /First &lt;private&gt;/);
   assert.match(page, /<textarea name="body"[^>]*>Published river checkpoint<\/textarea>/);
   assert.match(page, /<textarea name="body"[^>]*><\/textarea>/);
