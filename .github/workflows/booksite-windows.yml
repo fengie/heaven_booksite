@@ -4,6 +4,7 @@ on:
     branches: [main]
     paths:
       - 'desktop/**'
+      - '!desktop/README.md'
       - '.github/workflows/booksite-windows.yml'
       - '.github/workflows/booksite.yml'
   workflow_call:
