@@ -11,10 +11,16 @@ import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { observeBackendRevision } from './check-deployed-revision.mjs';
 
-const [revision, mode, ...rest] = process.argv.slice(2);
+const [revision, mode, selectedImage, ...rest] = process.argv.slice(2);
 assert.match(revision ?? '', /^[a-f0-9]{40}$/);
-assert.ok((mode === undefined || mode === '--image') && rest.length === 0,
-  'Usage: node scripts/smoke-https.mjs REVISION [--image]');
+assert.ok((mode === undefined || mode === '--image') && rest.length === 0 &&
+  (selectedImage === undefined || mode === '--image'),
+  'Usage: node scripts/smoke-https.mjs REVISION [--image [IMAGE]]');
+const releaseImage = `heaven-booksite:sha-${revision}`;
+const verificationImage = new RegExp(`^heaven-booksite:verify-${revision}-[A-Za-z0-9]{8}$`);
+assert.ok(selectedImage === undefined || selectedImage === releaseImage || verificationImage.test(selectedImage),
+  'Use the release or temporary verification image for this Booksite revision.');
+const image = selectedImage || releaseImage;
 const exec = promisify(execFile);
 const docker = async (args, env = process.env) =>
   (await exec('docker', args, { env, windowsHide: true, timeout: 30000 })).stdout.trim();
@@ -54,7 +60,7 @@ try {
     volume = await docker(['volume', 'create']);
     container = await docker(['run', '--detach', '--init', '--read-only', '--user', '0:0',
       '--volume', `${volume}:/data:nocopy`, '--publish', '127.0.0.1::4173',
-      '--env', 'BOOKSITE_ORIGIN', '--env', 'BOOKSITE_OWNER_TOKEN', `heaven-booksite:sha-${revision}`], {
+      '--env', 'BOOKSITE_ORIGIN', '--env', 'BOOKSITE_OWNER_TOKEN', image], {
       ...process.env, BOOKSITE_ORIGIN: origin, BOOKSITE_OWNER_TOKEN: ownerToken
     });
     const address = await docker(['port', container, '4173/tcp']);
