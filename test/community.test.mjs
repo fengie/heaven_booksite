@@ -5,6 +5,68 @@ import { join } from 'node:path';
 import test from 'node:test';
 import sharp from 'sharp';
 import { createBooksite } from '../server.mjs';
+import { checkDeployedRevision } from '../scripts/check-deployed-revision.mjs';
+
+test('an invite-only server starts with no anonymous library or media access', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'booksite-invite-only-'));
+  const ownerToken = 'synthetic-owner-token-for-invite-mode';
+  const origin = 'https://books.example.test';
+  const sourceSha = 'a'.repeat(40);
+  const authorization = 'Basic ' + Buffer.from('owner:' + ownerToken).toString('base64');
+  assert.throws(() => createBooksite({ directory, origin, accessMode: 'invite-only' }), /requires an owner credential/);
+  const server = createBooksite({ directory, ownerToken, origin, sourceSha, accessMode: 'invite-only' });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(async () => {
+    await new Promise(resolve => server.close(resolve));
+    await rm(directory, { recursive: true, force: true, maxRetries: 3 });
+  });
+  const url = 'http://127.0.0.1:' + server.address().port;
+  const get = (path, headers) => fetch(url + path, { headers, redirect: 'manual' });
+  const post = (path, fields, headers) => fetch(url + path, {
+    method: 'POST', redirect: 'manual', headers: { origin, ...headers }, body: new URLSearchParams(fields),
+  });
+  for (const path of ['/healthz', '/version.json', '/install', '/app.webmanifest', '/account']) {
+    const response = await get(path);
+    assert.equal(response.status, 200, path);
+    await response.body?.cancel();
+  }
+  const proxyFetch = (target, options) => fetch(url + target.pathname, options);
+  const verified = await checkDeployedRevision(origin, sourceSha, proxyFetch, undefined, undefined,
+    { inviteOnly: true, canonical: true });
+  assert.equal(verified.inviteOnly, 'verified');
+  assert.equal(verified.canonicalOrigin, 'verified');
+  await assert.rejects(checkDeployedRevision('https://wrong.example.test', sourceSha, proxyFetch, undefined, undefined,
+    { inviteOnly: true, canonical: true }), /Canonical Booksite sign-in/);
+  assert.equal((await get('/studio')).status, 401);
+  assert.equal((await get('/studio', { authorization })).status, 200);
+  assert.equal((await post('/studio', {
+    slug: 'fixture', title: 'Synthetic restricted chapter', number: '1', body: 'Restricted fixture text.', revision: '', intent: 'publish',
+  }, { authorization })).status, 303);
+  for (const path of ['/', '/read/fixture', '/profile/posts/example/image.webp', '/novels']) {
+    const denied = await get(path);
+    assert.equal(denied.status, 303, path);
+    assert.equal(denied.headers.get('location'), '/account');
+    assert.equal(denied.headers.get('cache-control'), 'no-store');
+    assert.doesNotMatch(await denied.text(), /Restricted fixture text/);
+  }
+  assert.equal((await get('/sitemap.xml')).status, 404);
+  assert.match(await (await get('/robots.txt')).text(), /Disallow: \//);
+
+  const invite = await post('/studio/accounts', { handle: 'invited-reader', name: 'Reader' }, { authorization });
+  assert.equal(invite.status, 201);
+  const key = (await invite.text()).match(/<code>([a-zA-Z0-9_-]{32})<\/code>/)?.[1];
+  assert.ok(key);
+  const login = await post('/account', { handle: 'invited-reader', key });
+  assert.equal(login.status, 303);
+  const cookie = login.headers.get('set-cookie').split(';')[0];
+  const chapter = await get('/read/fixture', { cookie });
+  assert.equal(chapter.status, 200);
+  assert.equal(chapter.headers.get('cache-control'), 'no-store');
+  assert.match(await chapter.text(), /Restricted fixture text/);
+  assert.equal((await get('/studio', { cookie })).status, 401);
+  assert.equal((await post('/studio/accounts', { handle: 'invited-reader', intent: 'suspend' }, { authorization })).status, 200);
+  assert.equal((await get('/read/fixture', { cookie })).status, 303);
+});
 
 test('invited accounts can discuss published chapters and posts within their own permissions', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'booksite-community-'));

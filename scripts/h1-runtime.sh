@@ -27,6 +27,12 @@ fi
 configured_origin=${origin_setting#BOOKSITE_ORIGIN=}
 node --input-type=module -e 'import { httpsOrigin } from "./scripts/check-deployed-revision.mjs"; httpsOrigin(process.argv[1]);' -- "$configured_origin"
 export BOOKSITE_ORIGIN="$configured_origin"
+access_setting=$(docker inspect --type container --format '{{range .Config.Env}}{{if eq (index (split . "=") 0) "BOOKSITE_ACCESS_MODE"}}{{println .}}{{end}}{{end}}' "$container")
+case "$access_setting" in
+  ''|BOOKSITE_ACCESS_MODE=public) export BOOKSITE_ACCESS_MODE=public ;;
+  BOOKSITE_ACCESS_MODE=invite-only) export BOOKSITE_ACCESS_MODE=invite-only ;;
+  *) printf 'The installed Booksite has an invalid access mode.\n' >&2; exit 1 ;;
+esac
 
 fingerprint() {
   local identity

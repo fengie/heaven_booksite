@@ -14,6 +14,7 @@ services:
     environment:
       BOOKSITE_ORIGIN: "${BOOKSITE_ORIGIN:?Set the exact HTTPS origin}"
       BOOKSITE_OWNER_TOKEN: "${BOOKSITE_OWNER_TOKEN:?Provide the studio credential from the host secret store}"
+      BOOKSITE_ACCESS_MODE: "${BOOKSITE_ACCESS_MODE:-public}"
       BOOKSITE_AUTHOR_URL: "${BOOKSITE_AUTHOR_URL:-}"
       BOOKSITE_PATREON_URL: "${BOOKSITE_PATREON_URL:-}"
       BOOKSITE_GOOGLE_CLIENT_ID: "${BOOKSITE_GOOGLE_CLIENT_ID:-}"

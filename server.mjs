@@ -154,7 +154,11 @@ function novelDetails(form) {
 
 const publishedChapters = async library => ordered((await library.list()).map(record => record.published).filter(Boolean));
 
-export function createBooksite({ directory, origin, ownerToken, allowLoopbackPreview = false, links = {}, sourceSha = null, googleDrive = {} }) {
+export function createBooksite({ directory, origin, ownerToken, allowLoopbackPreview = false, links = {}, sourceSha = null,
+  googleDrive = {}, accessMode = 'public' }) {
+  if (!['public', 'invite-only'].includes(accessMode)) throw Error('Invalid Booksite access mode.');
+  const inviteOnly = accessMode === 'invite-only';
+  if (inviteOnly && !ownerToken) throw Error('Invite-only Booksite requires an owner credential.');
   const library = createLibrary(directory);
   const novels = createNovelCatalog(directory);
   const profile = createProfile(directory);
@@ -185,6 +189,8 @@ export function createBooksite({ directory, origin, ownerToken, allowLoopbackPre
   }
   if (expected && !originUrl) throw Error('The studio requires an exact HTTPS origin outside a loopback preview.');
   const publicOrigin = originUrl?.protocol === 'https:' ? originUrl : null;
+  if (inviteOnly && !publicOrigin) throw Error('Invite-only Booksite requires an exact HTTPS origin.');
+  const accessHeaders = inviteOnly ? { ...noStore, 'X-Robots-Tag': 'noindex, nofollow' } : {};
   const bulkImport = createBulkWorkspace({ ...googleDrive, origin: publicOrigin?.origin });
   const community = createCommunity(directory, ownerToken, Boolean(publicOrigin));
   let activePostUploads = 0;
@@ -205,7 +211,7 @@ export function createBooksite({ directory, origin, ownerToken, allowLoopbackPre
 
   return createServer(async (request, response) => {
     const send = (status, body, headers = {}) => {
-      response.writeHead(status, { ...fixedHeaders, 'Content-Type': 'text/html; charset=utf-8', ...headers });
+      response.writeHead(status, { ...fixedHeaders, 'Content-Type': 'text/html; charset=utf-8', ...headers, ...accessHeaders });
       response.end(request.method === 'HEAD' ? undefined : body);
     };
     const failure = (status, title, message, headers = {}) => send(status, layout(title,
@@ -723,7 +729,7 @@ export function createBooksite({ directory, origin, ownerToken, allowLoopbackPre
         return send(200, JSON.stringify({ repository: 'fengie/heaven_booksite', sha: sourceSha }) + '\n',
           { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
       if (route === '/robots.txt' && reading) {
-        const rules = publicOrigin ? `Disallow: /studio\nSitemap: ${new URL('/sitemap.xml', publicOrigin).href}\n` : 'Disallow: /\n';
+        const rules = !inviteOnly && publicOrigin ? `Disallow: /studio\nSitemap: ${new URL('/sitemap.xml', publicOrigin).href}\n` : 'Disallow: /\n';
         return send(200, 'User-agent: *\n' + rules, { ...noStore, 'Content-Type': 'text/plain; charset=utf-8' });
       }
       if (assets.has(route) && reading) {
@@ -797,6 +803,13 @@ export function createBooksite({ directory, origin, ownerToken, allowLoopbackPre
         if (!cookie) return failure(401, 'Sign-in failed', 'Check the handle and access key.');
         return send(303, '', { ...noStore, 'Set-Cookie': cookie, Location: '/account' });
       }
+      if (inviteOnly && route === '/sitemap.xml')
+        return failure(404, 'Page not found', 'This Booksite is invite-only.');
+      if (inviteOnly && route !== '/install' && !await member()) {
+        if (reading) return send(303, '', { Location: '/account' });
+        return failure(401, 'Sign in to Booksite', 'Use your invited account to continue.');
+      }
+
       const profileRoute = /^\/(?:profile|people\/([^/]+))(?:\/posts\/([^/]+)(\/image\.webp)?)?$/.exec(route);
       if (profileRoute) {
         const [, handle, id, image] = profileRoute;
@@ -879,7 +892,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
   const directory = resolve(process.env.BOOKSITE_DATA_DIR || '.book-data');
   const site = createBooksite({
     directory,
-    origin, ownerToken: process.env.BOOKSITE_OWNER_TOKEN, sourceSha,
+    origin, ownerToken: process.env.BOOKSITE_OWNER_TOKEN, sourceSha, accessMode: process.env.BOOKSITE_ACCESS_MODE,
     googleDrive: { clientId: process.env.BOOKSITE_GOOGLE_CLIENT_ID, clientSecret: process.env.BOOKSITE_GOOGLE_CLIENT_SECRET },
     allowLoopbackPreview: sourceSha === null && host === '127.0.0.1',
     links: { author: process.env.BOOKSITE_AUTHOR_URL || 'https://linktr.ee/YouHuiWuGui',

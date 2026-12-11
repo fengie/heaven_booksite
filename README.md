@@ -234,9 +234,17 @@ On H1, pass the verified local Caddy executable and the observed H1 and receivin
 
 Install the LAN proxy's verified public root certificate on H1 and authorized clients for the private hostname. On H1, supply both proxy roots to the deployment verifier. Once the LAN HTTPS route serves the running revision, use the origin-change command above with the LAN HTTPS origin to make it Booksite's configured address. The app's form submissions require this exact origin. Open the LAN `/install` page on H2, install it from the browser, and verify reading, studio sign-in, and saving an unpublished test draft there. Origin changes continue using the same H1 chapter volume.
 
+### Use the app from outside the LAN without launching the public site
+
+Keep storage, the backend, and its loopback port on H1. Connect an owner-controlled, stable HTTPS address to the reverse proxy or a named outbound tunnel. Use an ordinary publicly trusted certificate so clients can connect without joining a private network or importing a local certificate. The app can save that address after first use. To remove the address-entry step for a fresh app download, publish a reviewed Windows build with the verified address configured as its default. Keep credentials out of the build.
+
+Set `BOOKSITE_ACCESS_MODE=invite-only` in the H1 deployment for this phase. The install page and app health probes remain available, while reading and media require a valid Booksite session. Owner studio retains its separate credential. The H1 updater preserves the installed access mode. Keep internet ingress closed during the first change to invite-only and if rolling back to an image that predates it.
+
+With the mode set, the existing deployment verifier checks that an anonymous request is sent to sign-in and the sitemap is unavailable. Verify the trusted HTTPS address from a separate network, then launch the released app, sign in, save an unpublished fixture, close the app, and reopen the same draft. Verify a signed-out session cannot see it. Public reader access can be enabled in a later deployment.
+
 ### Attach a public domain later
 
-Keep the LAN route private until you have the domain and its TLS ingress. Configure the chosen domain to reach the H1 reverse proxy, then use the same signed origin-change command to set the public HTTPS address. Verify both the installed revision and `/install` from a separate network before offering the install link. Treat the public HTTPS address as the canonical address after the switch.
+Configure the chosen domain to reach the H1 reverse proxy, then use the same signed origin-change command to set the public HTTPS address. Verify both the installed revision and `/install` from a separate network before offering the install link. Treat the public HTTPS address as the canonical address after the switch.
 
 ## Toolbox inheritance
 

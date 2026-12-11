@@ -39,6 +39,7 @@ test('H1 apply prints one Toolbox receipt for a pending release, replacement, or
   const stub = (name, content) => writeFileSync(join(directory, 'bin', name), '#!/bin/bash\nset -euo pipefail\n' + content, { mode: 0o700 });
   stub('docker', `
 case "$5" in
+  *BOOKSITE_ACCESS_MODE*) printf '%s\\n' "\${FIXTURE_ACCESS_SETTING:-}";;
   *Config.Env*) printf 'BOOKSITE_ORIGIN=https://localhost:14443\\n';;
   *)
     id='${'2'.repeat(64)}'
@@ -59,6 +60,7 @@ case "$1" in
     if [[ "$3" == *observeBackendRevision* ]]; then cat installed; fi;;
   scripts/rollout-main.mjs)
     test "$6" = --managed-cache
+    test "$BOOKSITE_ACCESS_MODE" = "\${FIXTURE_EXPECT_ACCESS_MODE:-public}"
     if [[ "$FIXTURE_PENDING" == true ]]; then exit 75; fi
     if [[ "$3" == --expected-main ]]; then
       printf '%s' "$4" > installed
@@ -95,6 +97,20 @@ esac
     assert.deepEqual(JSON.parse(result.stdout), { host: 'HEAVEN', status, source_sha: revision,
       installed_sha: status === 'RELEASE_PENDING' ? previous : revision });
   }
+  const invalidMode = spawnSync('/bin/bash', [script, 'verify', revision], {
+    cwd: directory, encoding: 'utf8', env: { ...process.env, FIXTURE_HOST: directory,
+      FIXTURE_ACCESS_SETTING: 'BOOKSITE_ACCESS_MODE=unexpected' }
+  });
+  assert.equal(invalidMode.status, 1);
+  assert.match(invalidMode.stderr, /invalid access mode/);
+  writeFileSync(join(directory, 'installed'), previous);
+  const privateRollout = spawnSync('/bin/bash', [script, 'apply', revision], {
+    cwd: directory, encoding: 'utf8', env: { ...process.env, FIXTURE_HOST: directory,
+      FIXTURE_ACCESS_SETTING: 'BOOKSITE_ACCESS_MODE=invite-only', FIXTURE_EXPECT_ACCESS_MODE: 'invite-only',
+      FIXTURE_PENDING: 'true', FIXTURE_READBACK_FAIL: 'false' }
+  });
+  assert.equal(privateRollout.status, 0, privateRollout.stderr);
+  assert.equal(JSON.parse(privateRollout.stdout).status, 'RELEASE_PENDING');
   writeFileSync(join(directory, 'installed'), previous);
   const unhealthy = spawnSync('/bin/bash', [script, 'apply', revision], {
     cwd: directory, encoding: 'utf8', env: { ...process.env, FIXTURE_HOST: directory,
