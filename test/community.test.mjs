@@ -14,13 +14,13 @@ test('an invite-only server starts with no anonymous library or media access', a
   const sourceSha = 'a'.repeat(40);
   const authorization = 'Basic ' + Buffer.from('owner:' + ownerToken).toString('base64');
   assert.throws(() => createBooksite({ directory, origin, accessMode: 'invite-only' }), /requires an owner credential/);
-  const server = createBooksite({ directory, ownerToken, origin, sourceSha, accessMode: 'invite-only' });
+  let server = createBooksite({ directory, ownerToken, origin, sourceSha, accessMode: 'invite-only' });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   t.after(async () => {
     await new Promise(resolve => server.close(resolve));
     await rm(directory, { recursive: true, force: true, maxRetries: 3 });
   });
-  const url = 'http://127.0.0.1:' + server.address().port;
+  let url = 'http://127.0.0.1:' + server.address().port;
   const get = (path, headers) => fetch(url + path, { headers, redirect: 'manual' });
   const post = (path, fields, headers) => fetch(url + path, {
     method: 'POST', redirect: 'manual', headers: { origin, ...headers }, body: new URLSearchParams(fields),
@@ -36,7 +36,7 @@ test('an invite-only server starts with no anonymous library or media access', a
   assert.equal(verified.inviteOnly, 'verified');
   assert.equal(verified.canonicalOrigin, 'verified');
   await assert.rejects(checkDeployedRevision('https://wrong.example.test', sourceSha, proxyFetch, undefined, undefined,
-    { inviteOnly: true, canonical: true }), /Canonical Booksite sign-in/);
+    { inviteOnly: true, canonical: true }), /Canonical Booksite session origin/);
   assert.equal((await get('/studio')).status, 401);
   assert.equal((await get('/studio', { authorization })).status, 200);
   assert.equal((await post('/studio', {
@@ -66,6 +66,29 @@ test('an invite-only server starts with no anonymous library or media access', a
   assert.equal((await get('/studio', { cookie })).status, 401);
   assert.equal((await post('/studio/accounts', { handle: 'invited-reader', intent: 'suspend' }, { authorization })).status, 200);
   assert.equal((await get('/read/fixture', { cookie })).status, 303);
+
+  await new Promise(resolve => server.close(resolve));
+  server = createBooksite({ directory, ownerToken, origin, sourceSha, accessMode: 'guest' });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  url = 'http://127.0.0.1:' + server.address().port;
+  const guest = await get('/read/fixture');
+  assert.equal(guest.status, 200);
+  assert.equal(guest.headers.get('set-cookie'), null);
+  assert.match(await guest.text(), /Restricted fixture text/);
+  assert.match(await (await get('/account')).text(), /Browse as guest/);
+  assert.equal((await get('/studio')).status, 401);
+  assert.equal((await get('/account/novels')).status, 401);
+  assert.equal((await post('/read/fixture', { intent: 'comment', body: 'Unauthorized fixture' })).status, 401);
+  assert.equal((await get('/read/fixture-draft')).status, 404);
+  const guestProof = await checkDeployedRevision(origin, sourceSha, proxyFetch, undefined, undefined,
+    { guestMode: true, canonical: true });
+  assert.equal(guestProof.guestBrowsing, 'verified');
+  for (let attempt = 0; attempt < 10; attempt++)
+    assert.equal((await post('/account', { handle: 'unknown-user', key: 'a'.repeat(32) })).status, 401);
+  const limited = await post('/account', { handle: 'unknown-user', key: 'a'.repeat(32) });
+  assert.equal(limited.status, 429);
+  assert.match(limited.headers.get('retry-after'), /^[1-9]\d*$/);
+  assert.equal((await get('/read/fixture')).status, 200);
 });
 
 test('invited accounts can discuss published chapters and posts within their own permissions', async t => {

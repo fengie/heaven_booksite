@@ -7,6 +7,7 @@ import { chapterOpenings } from './chapter-design.mjs';
 import { createBulkWorkspace, renderImportedSources } from './document-sources/bulk-workspace.mjs';
 import { commentId, createCommunity, memberHandle } from './community.mjs';
 import { maxManuscriptLength, planManuscript } from './manuscript-import.mjs';
+import { createSignInLimit } from './sign-in-limit.mjs';
 import { createProfile, imageForPost, maxImageBytes, postId } from './profile.mjs';
 import { chapterReviewSnapshot, createLibrary, createNovelCatalog, editionDigest, validAlternativeId, validEditionDigest, validSlug, worldbuildingKinds } from './store.mjs';
 import { draftPreview, editNovelDetails, editProfilePost, home, index, inviteStudio, layout, installApp, novelShelf, novelStudio, ordered, profilePage,
@@ -156,9 +157,10 @@ const publishedChapters = async library => ordered((await library.list()).map(re
 
 export function createBooksite({ directory, origin, ownerToken, allowLoopbackPreview = false, links = {}, sourceSha = null,
   googleDrive = {}, accessMode = 'public' }) {
-  if (!['public', 'invite-only'].includes(accessMode)) throw Error('Invalid Booksite access mode.');
+  if (!['public', 'guest', 'invite-only'].includes(accessMode)) throw Error('Invalid Booksite access mode.');
   const inviteOnly = accessMode === 'invite-only';
-  if (inviteOnly && !ownerToken) throw Error('Invite-only Booksite requires an owner credential.');
+  const appOnly = accessMode !== 'public';
+  if (appOnly && !ownerToken) throw Error('App-only Booksite requires an owner credential.');
   const library = createLibrary(directory);
   const novels = createNovelCatalog(directory);
   const profile = createProfile(directory);
@@ -176,7 +178,8 @@ export function createBooksite({ directory, origin, ownerToken, allowLoopbackPre
     }
     return items;
   }
-  const navigation = { author: urlLink(links.author), patreon: urlLink(links.patreon), accounts: Boolean(ownerToken) };
+  const navigation = { author: urlLink(links.author), patreon: urlLink(links.patreon), accounts: Boolean(ownerToken),
+    guestBrowsing: accessMode === 'guest' };
   if (ownerToken && !/^[a-zA-Z0-9_-]{32,128}$/.test(ownerToken))
     throw Error('The owner token must contain 32–128 URL-safe characters.');
   const expected = ownerToken ? digest('owner:' + ownerToken) : null;
@@ -189,10 +192,11 @@ export function createBooksite({ directory, origin, ownerToken, allowLoopbackPre
   }
   if (expected && !originUrl) throw Error('The studio requires an exact HTTPS origin outside a loopback preview.');
   const publicOrigin = originUrl?.protocol === 'https:' ? originUrl : null;
-  if (inviteOnly && !publicOrigin) throw Error('Invite-only Booksite requires an exact HTTPS origin.');
-  const accessHeaders = inviteOnly ? { ...noStore, 'X-Robots-Tag': 'noindex, nofollow' } : {};
+  if (appOnly && !publicOrigin) throw Error('App-only Booksite requires an exact HTTPS origin.');
+  const accessHeaders = appOnly ? { ...noStore, 'X-Robots-Tag': 'noindex, nofollow' } : {};
   const bulkImport = createBulkWorkspace({ ...googleDrive, origin: publicOrigin?.origin });
   const community = createCommunity(directory, ownerToken, Boolean(publicOrigin));
+  const signInLimit = createSignInLimit();
   let activePostUploads = 0;
   const novelVisible = async novel => !novel.owner || Boolean(await community.member(novel.owner));
   const publishedNovels = async owner => (await Promise.all((await novels.list())
@@ -223,7 +227,8 @@ export function createBooksite({ directory, origin, ownerToken, allowLoopbackPre
       const reading = request.method === 'GET' || request.method === 'HEAD';
       const writing = request.method === 'POST';
       const sameOrigin = originUrl && request.headers.origin === originUrl.origin;
-      const member = () => community.session(request.headers.cookie);
+      let memberSession;
+      const member = () => memberSession ??= community.session(request.headers.cookie);
       const allowRead = () => failure(405, 'Method unavailable', 'Open the page to read.', { Allow: 'GET, HEAD' });
       const discuss = async (links, render, targetOwner = 'owner') => {
         if (!community.enabled) return reading ? send(200, render(links), noStore) : allowRead();
@@ -729,7 +734,7 @@ export function createBooksite({ directory, origin, ownerToken, allowLoopbackPre
         return send(200, JSON.stringify({ repository: 'fengie/heaven_booksite', sha: sourceSha }) + '\n',
           { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
       if (route === '/robots.txt' && reading) {
-        const rules = !inviteOnly && publicOrigin ? `Disallow: /studio\nSitemap: ${new URL('/sitemap.xml', publicOrigin).href}\n` : 'Disallow: /\n';
+        const rules = !appOnly && publicOrigin ? `Disallow: /studio\nSitemap: ${new URL('/sitemap.xml', publicOrigin).href}\n` : 'Disallow: /\n';
         return send(200, 'User-agent: *\n' + rules, { ...noStore, 'Content-Type': 'text/plain; charset=utf-8' });
       }
       if (assets.has(route) && reading) {
@@ -799,12 +804,16 @@ export function createBooksite({ directory, origin, ownerToken, allowLoopbackPre
         const form = await readFields(request, 2048);
         const handle = form?.getAll('handle').length === 1 ? form.get('handle') : '';
         const key = form?.getAll('key').length === 1 ? form.get('key') : '';
-        const cookie = await community.authenticate(handle, key);
+        const retryAfter = signInLimit.attempt(memberHandle.test(handle) ? handle : '');
+        if (retryAfter) return failure(429, 'Try again later', 'Too many sign-in attempts. Wait before trying again.',
+          { 'Retry-After': String(retryAfter) });
+        const cookie = await community.authenticate(handle, key, request.headers.cookie);
         if (!cookie) return failure(401, 'Sign-in failed', 'Check the handle and access key.');
+        signInLimit.accepted(handle);
         return send(303, '', { ...noStore, 'Set-Cookie': cookie, Location: '/account' });
       }
-      if (inviteOnly && route === '/sitemap.xml')
-        return failure(404, 'Page not found', 'This Booksite is invite-only.');
+      if (appOnly && route === '/sitemap.xml')
+        return failure(404, 'Page not found', 'This Booksite is set up for the app.');
       if (inviteOnly && route !== '/install' && !await member()) {
         if (reading) return send(303, '', { Location: '/account' });
         return failure(401, 'Sign in to Booksite', 'Use your invited account to continue.');

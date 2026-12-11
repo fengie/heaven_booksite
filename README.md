@@ -238,9 +238,9 @@ Install the LAN proxy's verified public root certificate on H1 and authorized cl
 
 Keep storage, the backend, and its loopback port on H1. Connect an owner-controlled, stable HTTPS address to the reverse proxy or a named outbound tunnel. Use an ordinary publicly trusted certificate so clients can connect without joining a private network or importing a local certificate. The app can save that address after first use. To remove the address-entry step for a fresh app download, publish a reviewed Windows build with the verified address configured as its default. Keep credentials out of the build.
 
-Set `BOOKSITE_ACCESS_MODE=invite-only` in the H1 deployment for this phase. The install page and app health probes remain available, while reading and media require a valid Booksite session. Owner studio retains its separate credential. The H1 updater preserves the installed access mode. Keep internet ingress closed during the first change to invite-only and if rolling back to an image that predates it.
+Set `BOOKSITE_ACCESS_MODE=guest` for the app pilot with signed-out browsing of published content. Use `invite-only` if the library should require sign-in. Guests cannot save drafts or post. The H1 updater preserves the installed access mode. Follow [the secure app hosting procedure](docs/secure-app-hosting.md) for authentication, ingress, storage, backups, and release acceptance.
 
-With the mode set, the existing deployment verifier checks that an anonymous request is sent to sign-in and the sitemap is unavailable. Verify the trusted HTTPS address from a separate network, then launch the released app, sign in, save an unpublished fixture, close the app, and reopen the same draft. Verify a signed-out session cannot see it. Public reader access can be enabled in a later deployment.
+With an app mode set, the deployment verifier checks the expected signed-out behavior and that the sitemap is unavailable. Verify the trusted HTTPS address from a separate network, then launch the released app, sign in, save an unpublished fixture, close the app, and reopen the same draft. Verify a signed-out session cannot see it.
 
 ### Attach a public domain later
 

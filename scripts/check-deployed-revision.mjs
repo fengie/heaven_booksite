@@ -43,7 +43,7 @@ export function httpsOrigin(address) {
 }
 
 export async function checkDeployedRevision(address, revision, fetchResponse = fetch, privateDraft, publicChapter,
-  { backend = false, canonical = false, ownerStudio, inviteOnly = false } = {}) {
+  { backend = false, canonical = false, ownerStudio, inviteOnly = false, guestMode = false } = {}) {
   const origin = backend ? new URL(address) : httpsOrigin(address);
   if (backend) {
     if (!/^http:\/\/127\.0\.0\.1:[1-9]\d{0,4}\/?$/.test(address) || origin.href !== origin.origin + '/')
@@ -95,17 +95,18 @@ export async function checkDeployedRevision(address, revision, fetchResponse = f
     if (page.headers.get('location') !== '/account' || !/\bno-store\b/i.test(page.headers.get('cache-control') ?? ''))
       throw new Error('Booksite did not require sign-in without caching the response.');
   }
-  if (inviteOnly) {
-    await requireSignIn('/');
+  if (inviteOnly || guestMode) {
+    if (inviteOnly) await requireSignIn('/');
+    else await request('/', 200, 'HEAD');
     await request('/sitemap.xml', 404, 'HEAD');
-    report.inviteOnly = 'verified';
+    report[inviteOnly ? 'inviteOnly' : 'guestBrowsing'] = 'verified';
   }
-  if (canonical && inviteOnly) {
-    // Empty sign-in can only reach credential validation when this origin
-    // matches the configured origin. It cannot create a session.
-    const reply = await request('/account', 401, 'POST', {
-      headers: { Origin: origin.origin, 'Content-Type': 'application/x-www-form-urlencoded' },
-      label: 'Canonical Booksite sign-in',
+  if (canonical && (inviteOnly || guestMode)) {
+    // An unauthenticated sign-out verifies the exact origin without creating
+    // a session, mutating any existing session, or using a sign-in attempt.
+    const reply = await request('/account/sign-out', 303, 'POST', {
+      headers: { Origin: origin.origin },
+      label: 'Canonical Booksite session origin',
     });
     await reply.body?.cancel();
     report.canonicalOrigin = 'verified';
@@ -144,12 +145,13 @@ export async function checkDeployedRevision(address, revision, fetchResponse = f
 }
 
 export async function checkHostedRevision(backend, localAddress, configuredAddress, revision, fetchResponse = fetch,
-  { inviteOnly = false } = {}) {
+  { inviteOnly = false, guestMode = false } = {}) {
   const local = httpsOrigin(localAddress).origin;
   const configured = httpsOrigin(configuredAddress).origin;
-  await checkDeployedRevision(backend, revision, fetchResponse, undefined, undefined, { backend: true, inviteOnly });
-  if (configured !== local) await checkDeployedRevision(configured, revision, fetchResponse, undefined, undefined, { inviteOnly });
-  return checkDeployedRevision(local, revision, fetchResponse, undefined, undefined, { inviteOnly });
+  await checkDeployedRevision(backend, revision, fetchResponse, undefined, undefined, { backend: true, inviteOnly, guestMode });
+  if (configured !== local)
+    await checkDeployedRevision(configured, revision, fetchResponse, undefined, undefined, { inviteOnly, guestMode });
+  return checkDeployedRevision(local, revision, fetchResponse, undefined, undefined, { inviteOnly, guestMode });
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
@@ -171,11 +173,12 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       origin: process.env.BOOKSITE_ORIGIN, ownerToken: process.env.BOOKSITE_OWNER_TOKEN
     } : undefined;
     const inviteOnly = process.env.BOOKSITE_ACCESS_MODE === 'invite-only';
+    const guestMode = process.env.BOOKSITE_ACCESS_MODE === 'guest';
     const report = hosted
       ? await checkHostedRevision(`http://127.0.0.1:${process.env.BOOKSITE_PORT}`, address, process.env.BOOKSITE_ORIGIN,
-          revision, fetch, { inviteOnly })
+          revision, fetch, { inviteOnly, guestMode })
       : await checkDeployedRevision(address, revision, fetch, privateDraft, publicChapter,
-          { backend, canonical: options.includes('--check-canonical'), ownerStudio, inviteOnly });
+          { backend, canonical: options.includes('--check-canonical'), ownerStudio, inviteOnly, guestMode });
     process.stdout.write(JSON.stringify(report) + '\n');
   } catch (error) {
     process.stderr.write(`Booksite deployment check failed: ${error.message}\n`);

@@ -30,7 +30,8 @@ export BOOKSITE_ORIGIN="$configured_origin"
 access_setting=$(docker inspect --type container --format '{{range .Config.Env}}{{if eq (index (split . "=") 0) "BOOKSITE_ACCESS_MODE"}}{{println .}}{{end}}{{end}}' "$container")
 case "$access_setting" in
   ''|BOOKSITE_ACCESS_MODE=public) export BOOKSITE_ACCESS_MODE=public ;;
-  BOOKSITE_ACCESS_MODE=invite-only) export BOOKSITE_ACCESS_MODE=invite-only ;;
+  BOOKSITE_ACCESS_MODE=invite-only|BOOKSITE_ACCESS_MODE=guest)
+    export BOOKSITE_ACCESS_MODE="${access_setting#BOOKSITE_ACCESS_MODE=}" ;;
   *) printf 'The installed Booksite has an invalid access mode.\n' >&2; exit 1 ;;
 esac
 

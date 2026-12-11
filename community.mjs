@@ -6,6 +6,10 @@ export const memberHandle = /^[a-z][a-z0-9-]{2,31}$/;
 export const commentId = /^[0-9]{13}-[a-f0-9]{16}$/;
 const sha = value => createHash('sha256').update(value).digest('hex');
 const lifespan = 12 * 60 * 60;
+const idleMs = 30 * 60 * 1000;
+const touchIntervalMs = 60 * 1000;
+const sweepIntervalMs = 5 * 60 * 1000;
+const maxSessions = 4096;
 const matches = (left, right) => typeof right === 'string' && left.length === right.length &&
   timingSafeEqual(Buffer.from(left), Buffer.from(right));
 
@@ -34,21 +38,22 @@ async function persist(directory, name, value, replace = false) {
   }
 }
 
-export function createCommunity(directory, ownerToken, secure) {
+export function createCommunity(directory, ownerToken, secure, { now = Date.now } = {}) {
   const root = join(directory, '.community');
   const accounts = join(root, 'accounts');
-  const revocations = join(root, 'revocations');
+  const sessions = join(root, 'sessions');
   const cookieName = secure ? '__Host-booksite-member' : 'booksite-member';
-  const key = ownerToken && createHmac('sha256', ownerToken).update('booksite/session/v1').digest();
-  const sign = value => createHmac('sha256', key).update(value).digest('hex');
+  const key = ownerToken && createHmac('sha256', ownerToken).update('booksite/session/v2').digest();
   const owner = { handle: 'owner', name: 'YouHui WuGui', keyHash: ownerToken && sha(ownerToken) };
   const lookup = handle => handle === owner.handle ? owner :
     typeof handle === 'string' && memberHandle.test(handle) ? read(join(accounts, handle + '.json')) : null;
   const publicMember = account => account ? { handle: account.handle, name: account.name } : null;
-  const sessionInput = (value, account) => value + '.' + account.keyHash + (account.sessionEpoch ? '.' + account.sessionEpoch : '');
+  const binding = account => createHmac('sha256', key)
+    .update([account.handle, account.keyHash, account.sessionEpoch ?? ''].join('.')).digest('hex');
   const cookie = (value, age) => `${cookieName}=${value}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${age}${secure ? '; Secure' : ''}`;
   const thread = target => join(root, 'comments', sha(target));
   const writes = new Map();
+  let nextSweep = -Infinity, sessionCount = 0;
   const isClosed = async dir => (await read(join(dir, 'settings.json')))?.closed === true;
   function writeRecord(id, action) {
     const previous = writes.get(id) ?? Promise.resolve();
@@ -60,22 +65,45 @@ export function createCommunity(directory, ownerToken, secure) {
   }
   const writeThread = (target, action) => writeRecord('thread:' + target, () => action(thread(target)));
 
-  async function authenticatedSession(header) {
+  function sessionDigest(header) {
     if (!key || !header || header.length > 8192) return null;
     const values = header.split(';').map(part => part.trim()).filter(part => part.startsWith(cookieName + '='));
     if (values.length !== 1) return null;
     const ticket = values[0].slice(cookieName.length + 1);
-    const parts = ticket.split('.');
-    const signature = parts.pop();
-    const [handle, expiry, nonce] = parts;
-    if ((parts.length !== 2 && parts.length !== 3) || !memberHandle.test(handle) ||
-        !/^\d{10}$/.test(expiry) || Number(expiry) <= Date.now() / 1000 ||
-        (nonce !== undefined && !/^[a-f0-9]{32}$/.test(nonce)) || !/^[a-f0-9]{64}$/.test(signature)) return null;
-    const account = await lookup(handle);
-    if (!account || account.suspended || !matches(sign(sessionInput(parts.join('.'), account)), signature)) return null;
-    return { account, handle, digest: sha(ticket), expiry: Number(expiry) };
+    return /^[a-zA-Z0-9_-]{43}$/.test(ticket) ? sha(ticket) : null;
   }
-  const revokedFor = handle => read(join(revocations, handle + '.json'));
+  const sessionPath = id => join(sessions, id + '.json');
+  const expired = (session, time) => !session || !(session.expiresAt > time) || !(session.lastSeen > time - idleMs);
+  async function removeSession(id) {
+    try {
+      await unlink(sessionPath(id));
+      return true;
+    } catch (error) {
+      if (error.code !== 'ENOENT') throw error;
+      return false;
+    }
+  }
+  async function revokeSession(header) {
+    const id = sessionDigest(header);
+    if (id) await writeRecord('session:' + id, () => removeSession(id));
+  }
+  async function sweepSessions(time) {
+    const names = await readdir(sessions).catch(error => {
+      if (error.code !== 'ENOENT') throw error;
+      return [];
+    });
+    const ids = names.filter(name => /^[a-f0-9]{64}\.json$/.test(name)).map(name => name.slice(0, -5));
+    let remaining = 0;
+    for (const id of ids) {
+      await writeRecord('session:' + id, async () => {
+        const session = await read(sessionPath(id));
+        if (expired(session, time)) await removeSession(id);
+        else remaining++;
+      });
+    }
+    sessionCount = remaining;
+    nextSweep = time + sweepIntervalMs;
+  }
 
   return {
     enabled: Boolean(key),
@@ -108,35 +136,42 @@ export function createCommunity(directory, ownerToken, secure) {
         return persist(accounts, handle, { ...account, suspended, sessionEpoch: randomBytes(16).toString('hex') }, true);
       });
     },
-    async authenticate(handle, accessKey) {
+    async authenticate(handle, accessKey, previousCookie) {
       if (!key || typeof handle !== 'string' || !memberHandle.test(handle) ||
           typeof accessKey !== 'string' || !/^[a-zA-Z0-9_-]{32,128}$/.test(accessKey)) return null;
       const account = await lookup(handle);
       const expected = account?.keyHash ?? '0'.repeat(64);
       if (!matches(sha(accessKey), expected) || !account || account.suspended) return null;
-      const value = `${handle}.${Math.floor(Date.now() / 1000) + lifespan}.${randomBytes(16).toString('hex')}`;
-      return cookie(`${value}.${sign(sessionInput(value, account))}`, lifespan);
+      return writeRecord('session-capacity', async () => {
+        const time = now();
+        if (time >= nextSweep) await sweepSessions(time);
+        if (sessionCount >= maxSessions) return null;
+        const ticket = randomBytes(32).toString('base64url');
+        const id = sha(ticket);
+        if (!await persist(sessions, id, { handle, binding: binding(account), expiresAt: time + lifespan * 1000, lastSeen: time }))
+          return null;
+        sessionCount++;
+        await revokeSession(previousCookie);
+        return cookie(ticket, lifespan);
+      });
     },
     async endSession(header) {
-      const active = await authenticatedSession(header);
-      if (active) {
-        const { handle } = active;
-        await writeRecord('revocations:' + handle, async () => {
-          const now = Date.now() / 1000;
-          const previous = await revokedFor(handle);
-          const current = Object.fromEntries(Object.entries(previous ?? {}).filter(([, expiry]) => expiry > now));
-          if (Object.hasOwn(current, active.digest)) return;
-          current[active.digest] = active.expiry;
-          await persist(revocations, handle, current, true);
-        });
-      }
+      await revokeSession(header);
       return cookie('', 0);
     },
     async session(header) {
-      const active = await authenticatedSession(header);
-      if (!active) return null;
-      const revoked = await revokedFor(active.handle);
-      return revoked && Object.hasOwn(revoked, active.digest) ? null : publicMember(active.account);
+      const id = sessionDigest(header);
+      if (!id) return null;
+      return writeRecord('session:' + id, async () => {
+        const session = await read(sessionPath(id));
+        const time = now();
+        if (expired(session, time)) return null;
+        const account = await lookup(session.handle);
+        if (!account || account.suspended || !matches(binding(account), session.binding)) return null;
+        if (session.lastSeen <= time - touchIntervalMs)
+          await persist(sessions, id, { ...session, lastSeen: time }, true);
+        return publicMember(account);
+      });
     },
     async list(target, before) {
       const dir = thread(target);
