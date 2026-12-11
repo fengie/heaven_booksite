@@ -9,22 +9,30 @@ import { join } from 'node:path';
 import { chromium } from 'playwright';
 import { createBooksite } from '../server.mjs';
 
-test('real browser multi-file import creates private chapters and reference documents', { timeout: 45000 }, async t => {
+test('real browser multi-file import recovers the same private edition after restart', { timeout: 45000 }, async t => {
   const directory = await mkdtemp(join(tmpdir(), 'booksite-bulk-browser-'));
   const ownerToken = randomBytes(24).toString('base64url');
   const listener = createServer();
+  async function stop() {
+    if (listener.listening) await new Promise((resolve, reject) =>
+      listener.close(error => error ? reject(error) : resolve()));
+  }
   let browser;
   t.after(async () => {
     try { await browser?.close(); }
     finally {
-      if (listener.listening) await new Promise(resolve => listener.close(resolve));
+      await stop();
       await rm(directory, { recursive: true, force: true, maxRetries: 3 });
     }
   });
   await once(listener.listen(0, '127.0.0.1'), 'listening');
   const origin = 'http://127.0.0.1:' + listener.address().port;
-  const site = createBooksite({ directory, origin, ownerToken, allowLoopbackPreview: true });
-  listener.on('request', site.listeners('request')[0]);
+  function attachFreshSite() {
+    const site = createBooksite({ directory, origin, ownerToken, allowLoopbackPreview: true });
+    listener.removeAllListeners('request');
+    listener.on('request', site.listeners('request')[0]);
+  }
+  attachFreshSite();
   browser = await chromium.launch();
   const context = await browser.newContext({ baseURL: origin,
     httpCredentials: { username: 'owner', password: ownerToken, origin },
@@ -55,7 +63,24 @@ test('real browser multi-file import creates private chapters and reference docu
   }
   await page.getByRole('button', { name: 'Preview private import' }).click();
   await page.getByRole('heading', { name: 'Proposed chapters (2)' }).waitFor();
-  await page.getByRole('button', { name: 'Create private edition and retain sources' }).click();
+  const confirm = page.getByRole('button', { name: 'Create private edition and retain sources' });
+  // Commit the exact open form without navigating, as if its redirect was lost.
+  const submission = await confirm.evaluate(button => ({
+    url: new URL(button.form.getAttribute('action'), document.baseURI).href,
+    body: new URLSearchParams(new FormData(button.form, button)).toString(),
+  }));
+  const committed = await context.request.post(submission.url, {
+    data: submission.body,
+    headers: { origin, 'content-type': 'application/x-www-form-urlencoded' },
+    maxRedirects: 0, timeout: 7000,
+  });
+  assert.equal(committed.status(), 303);
+  assert.equal(committed.headers().location, '/studio/novels/browser-import');
+  await committed.dispose();
+  await stop();
+  attachFreshSite();
+  await once(listener.listen(Number(new URL(origin).port), '127.0.0.1'), 'listening');
+  await confirm.click();
   await page.waitForURL(origin + '/studio/novels/browser-import');
   await page.getByRole('link', { name: 'Imported documents and references' }).click();
   await page.getByRole('heading', { name: 'Imported sources' }).waitFor();
