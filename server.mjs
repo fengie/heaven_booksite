@@ -230,7 +230,7 @@ export function createBooksite({ directory, origin, ownerToken, allowLoopbackPre
   if (directIngress && (!privateStudio || !publicOrigin || !appOnly))
     throw Error('Direct ingress requires an HTTPS app mode and a private studio origin.');
   const accessHeaders = appOnly ? { ...noStore, 'X-Robots-Tag': 'noindex, nofollow' } : {};
-  const bulkImport = createBulkWorkspace({ ...googleDrive, origin: publicOrigin?.origin });
+  const bulkImport = createBulkWorkspace({ ...googleDrive, origin: (privateStudio ?? publicOrigin)?.origin });
   const community = createCommunity(directory, ownerToken, Boolean(publicOrigin));
   const signInLimit = createSignInLimit();
   let activePostUploads = 0;

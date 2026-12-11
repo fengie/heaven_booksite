@@ -14,7 +14,8 @@ test('direct hosting keeps owner access on the private HTTPS origin', async t =>
   const origin = 'https://192.0.2.15';
   const ownerOrigin = 'https://localhost:14443';
   const authorization = 'Basic ' + Buffer.from('owner:' + ownerToken).toString('base64');
-  const options = { directory, ownerToken, origin, accessMode: 'guest' };
+  const options = { directory, ownerToken, origin, accessMode: 'guest',
+    googleDrive: { clientId: '123-fixture.apps.googleusercontent.com', clientSecret: 'synthetic-secret-not-a-real-credential' } };
   assert.throws(() => createBooksite({ ...options, ownerOrigin: origin }), /distinct loopback/);
   assert.throws(() => createBooksite({ ...options, directIngress: true }), /requires an HTTPS app mode/);
   assert.equal(createBooksite({ ...options, ownerOrigin }).directListener, undefined);
@@ -53,6 +54,14 @@ test('direct hosting keeps owner access on the private HTTPS origin', async t =>
   assert.equal((await get('/studio', { ...remote, authorization })).status, 401);
   assert.equal((await get('/studio', { ...local, authorization })).status, 200);
   assert.equal((await send('/studio', { ...local, authorization }, undefined, direct)).status, 401);
+  const connectPath = '/studio/novels?view=drive-connect';
+  const connect = await post(connectPath, {}, { ...local, authorization });
+  assert.equal(connect.status, 200);
+  const consentPage = await connect.text();
+  const callback = '/studio/novels?view=drive-callback';
+  assert.ok(consentPage.includes('redirect_uri=' + encodeURIComponent(ownerOrigin + callback)));
+  assert.ok(!consentPage.includes('redirect_uri=' + encodeURIComponent(origin + callback)));
+  assert.equal((await send(connectPath, { ...local, authorization }, {}, direct)).status, 401);
   const chapter = { slug: 'direct-fixture', number: '1', title: 'Direct hosting fixture',
     body: 'Synthetic chapter.', revision: '', intent: 'publish' };
   assert.equal((await post('/studio', chapter, { ...local, authorization, origin })).status, 403);
