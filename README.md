@@ -180,6 +180,8 @@ On Railway, attach a private volume at `/data`, set `RAILWAY_RUN_UID=0` for volu
 
 The repository contains no manuscript data. The edition and chapter release schedule belong to the author. Illustration frames are reserved for the author’s art.
 
+Before serving a restored backup, rotate the owner token and recreate Booksite so it invalidates sessions restored from the snapshot. Reconcile any member key resets and suspensions made after the backup before reopening sign-in. [Secure hosting and recovery](docs/secure-app-hosting.md#set-up-the-https-ingress-and-storage)
+
 ### Self-hosting on an existing Linux machine
 
 Booksite can run on an owned Linux machine with Docker Compose and a private volume. The same setup works with Docker Engine in a running WSL2 distribution. The [local Caddy configuration](deploy/Caddyfile.local) serves the reader and studio at `https://localhost:14443`. Caddy and Booksite listen on loopback, and Caddy stores its local certificate authority in its own volume. Booksite needs no hosted application service. Docker restarts the application when the engine starts unless the application was deliberately stopped. On WSL2, verify that the distribution and Docker start after a Windows reboot if you need unattended availability. See [WSL networking](https://learn.microsoft.com/en-us/windows/wsl/networking) and [Caddy automatic HTTPS](https://caddyserver.com/docs/automatic-https).
@@ -227,6 +229,10 @@ links to chapters, novels and the author profile on the same Booksite server.
 Keep the H1 application and database in the existing Compose project. When ready to enable private access, assign a stable H1 LAN address and configure a private hostname that both Windows machines can resolve to it. Run a separate Caddy listener on Windows H1 using [the LAN configuration](deploy/Caddyfile.lan) and set `BOOKSITE_LAN_HOSTNAME` and `BOOKSITE_LAN_ADDRESS` to those values. The listener binds only to that interface. Limit inbound TCP 443 in the Windows firewall to H2 and any other intended clients. The proxy reaches the existing backend at `127.0.0.1:14173`. Keep the WSL localhost listener and proxy available to the inherited updater. Confirm the Windows proxy can reach the backend before continuing.
 
 Install the LAN proxy's verified public root certificate on H1 and authorized clients for the private hostname. On H1, supply both proxy roots to the deployment verifier. Once the LAN HTTPS route serves the running revision, use the origin-change command above with the LAN HTTPS origin to make it Booksite's configured address. The app's form submissions require this exact origin. Open the LAN `/install` page on H2, install it from the browser, and verify reading, studio sign-in, and saving an unpublished test draft there. Origin changes continue using the same H1 chapter volume.
+
+### Connect the app directly to H1 over the internet
+
+For a domain-free pilot, use the [direct IPv4 hosting procedure](docs/secure-app-hosting.md#direct-ipv4-hosting-on-h1). Guests and invited members use the trusted HTTPS endpoint. Owner Studio stays on the local H1 listener, and both Booksite backend ports remain on loopback. A Windows release can include the verified address at build time.
 
 ### Attach a public domain later
 

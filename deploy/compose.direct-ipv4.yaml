@@ -1,0 +1,7 @@
+services:
+  booksite:
+    environment:
+      BOOKSITE_DIRECT_INGRESS: 'true'
+      BOOKSITE_OWNER_ORIGIN: "${BOOKSITE_OWNER_ORIGIN:?Set the private loopback HTTPS origin}"
+    ports:
+      - "127.0.0.1:14174:4174"

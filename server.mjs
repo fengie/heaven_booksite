@@ -1,12 +1,13 @@
 import { createHash, timingSafeEqual } from 'node:crypto';
-import { chmod, chown, readFile, realpath, stat } from 'node:fs/promises';
+import { chmod, chown, open, readFile, realpath, stat } from 'node:fs/promises';
 import { createServer } from 'node:http';
-import { resolve } from 'node:path';
+import { isAbsolute, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { chapterOpenings } from './chapter-design.mjs';
 import { createBulkWorkspace, renderImportedSources } from './document-sources/bulk-workspace.mjs';
 import { commentId, createCommunity, memberHandle } from './community.mjs';
 import { maxManuscriptLength, planManuscript } from './manuscript-import.mjs';
+import { createSignInLimit } from './sign-in-limit.mjs';
 import { createProfile, imageForPost, maxImageBytes, postId } from './profile.mjs';
 import { chapterReviewSnapshot, createLibrary, createNovelCatalog, editionDigest, validAlternativeId, validEditionDigest, validSlug, worldbuildingKinds } from './store.mjs';
 import { draftPreview, editNovelDetails, editProfilePost, home, index, inviteStudio, layout, installApp, novelShelf, novelStudio, ordered, profilePage,
@@ -154,7 +155,41 @@ function novelDetails(form) {
 
 const publishedChapters = async library => ordered((await library.list()).map(record => record.published).filter(Boolean));
 
-export function createBooksite({ directory, origin, ownerToken, allowLoopbackPreview = false, links = {}, sourceSha = null, googleDrive = {} }) {
+export async function readOwnerToken(environment = process.env) {
+  const direct = environment.BOOKSITE_OWNER_TOKEN;
+  const file = environment.BOOKSITE_OWNER_TOKEN_FILE;
+  if (!file) {
+    if (!direct && environment.BOOKSITE_REQUIRE_OWNER_TOKEN === 'true') throw Error('A Booksite owner credential is required.');
+    return direct;
+  }
+  if (direct) throw Error('Set only one Booksite owner credential source.');
+  if (!isAbsolute(file)) throw Error('The Booksite owner credential file requires an absolute path.');
+  try {
+    const handle = await open(file, 'r');
+    try {
+      const info = await handle.stat();
+      if (!info.isFile() || info.size < 32 || info.size > 130) throw Error();
+      if (process.platform !== 'win32' && (info.mode & 0o077)) throw Error();
+      const buffer = Buffer.alloc(131);
+      const { bytesRead } = await handle.read(buffer);
+      if (bytesRead !== info.size) throw Error();
+      const token = buffer.subarray(0, bytesRead).toString('utf8').replace(/\r?\n$/, '');
+      if (token.match(/^[a-zA-Z0-9_-]{32,128}$/)?.[0] !== token) throw Error();
+      return token;
+    } finally {
+      await handle.close();
+    }
+  } catch {
+    throw Error('The Booksite owner credential file is unreadable or invalid.');
+  }
+}
+
+export function createBooksite({ directory, origin, ownerToken, allowLoopbackPreview = false, links = {}, sourceSha = null,
+  googleDrive = {}, accessMode = 'public', ownerOrigin, directIngress = false }) {
+  if (!['public', 'guest', 'invite-only'].includes(accessMode)) throw Error('Invalid Booksite access mode.');
+  const inviteOnly = accessMode === 'invite-only';
+  const appOnly = accessMode !== 'public';
+  if (appOnly && !ownerToken) throw Error('App-only Booksite requires an owner credential.');
   const library = createLibrary(directory);
   const novels = createNovelCatalog(directory);
   const profile = createProfile(directory);
@@ -172,7 +207,8 @@ export function createBooksite({ directory, origin, ownerToken, allowLoopbackPre
     }
     return items;
   }
-  const navigation = { author: urlLink(links.author), patreon: urlLink(links.patreon), accounts: Boolean(ownerToken) };
+  const navigation = { author: urlLink(links.author), patreon: urlLink(links.patreon), accounts: Boolean(ownerToken),
+    guestBrowsing: accessMode === 'guest' };
   if (ownerToken && !/^[a-zA-Z0-9_-]{32,128}$/.test(ownerToken))
     throw Error('The owner token must contain 32–128 URL-safe characters.');
   const expected = ownerToken ? digest('owner:' + ownerToken) : null;
@@ -185,8 +221,18 @@ export function createBooksite({ directory, origin, ownerToken, allowLoopbackPre
   }
   if (expected && !originUrl) throw Error('The studio requires an exact HTTPS origin outside a loopback preview.');
   const publicOrigin = originUrl?.protocol === 'https:' ? originUrl : null;
-  const bulkImport = createBulkWorkspace({ ...googleDrive, origin: publicOrigin?.origin });
+  if (appOnly && !publicOrigin) throw Error('App-only Booksite requires an exact HTTPS origin.');
+  const privateStudio = ownerOrigin === undefined ? null : URL.parse(ownerOrigin);
+  if (ownerOrigin !== undefined && (!privateStudio || privateStudio.protocol !== 'https:' ||
+      privateStudio.href !== privateStudio.origin + '/' || privateStudio.origin === publicOrigin?.origin ||
+      !['127.0.0.1', 'localhost', '[::1]'].includes(privateStudio.hostname)))
+    throw Error('The private studio requires a distinct loopback HTTPS origin.');
+  if (directIngress && (!privateStudio || !publicOrigin || !appOnly))
+    throw Error('Direct ingress requires an HTTPS app mode and a private studio origin.');
+  const accessHeaders = appOnly ? { ...noStore, 'X-Robots-Tag': 'noindex, nofollow' } : {};
+  const bulkImport = createBulkWorkspace({ ...googleDrive, origin: (privateStudio ?? publicOrigin)?.origin });
   const community = createCommunity(directory, ownerToken, Boolean(publicOrigin));
+  const signInLimit = createSignInLimit();
   let activePostUploads = 0;
   const novelVisible = async novel => !novel.owner || Boolean(await community.member(novel.owner));
   const publishedNovels = async owner => (await Promise.all((await novels.list())
@@ -203,9 +249,9 @@ export function createBooksite({ directory, origin, ownerToken, allowLoopbackPre
     return works;
   }
 
-  return createServer(async (request, response) => {
+  async function serve(request, response, direct = false) {
     const send = (status, body, headers = {}) => {
-      response.writeHead(status, { ...fixedHeaders, 'Content-Type': 'text/html; charset=utf-8', ...headers });
+      response.writeHead(status, { ...fixedHeaders, 'Content-Type': 'text/html; charset=utf-8', ...headers, ...accessHeaders });
       response.end(request.method === 'HEAD' ? undefined : body);
     };
     const failure = (status, title, message, headers = {}) => send(status, layout(title,
@@ -217,7 +263,11 @@ export function createBooksite({ directory, origin, ownerToken, allowLoopbackPre
       const reading = request.method === 'GET' || request.method === 'HEAD';
       const writing = request.method === 'POST';
       const sameOrigin = originUrl && request.headers.origin === originUrl.origin;
-      const member = () => community.session(request.headers.cookie);
+      const ownerHost = !direct && (!privateStudio || request.headers.host?.toLowerCase() === privateStudio.host);
+      const ownerWrite = privateStudio ? ownerHost && request.headers.origin === privateStudio.origin : sameOrigin;
+      let memberSession;
+      const member = () => memberSession ??= community.session(request.headers.cookie)
+        .then(person => !ownerHost && person?.handle === 'owner' ? null : person);
       const allowRead = () => failure(405, 'Method unavailable', 'Open the page to read.', { Allow: 'GET, HEAD' });
       const discuss = async (links, render, targetOwner = 'owner') => {
         if (!community.enabled) return reading ? send(200, render(links), noStore) : allowRead();
@@ -723,7 +773,7 @@ export function createBooksite({ directory, origin, ownerToken, allowLoopbackPre
         return send(200, JSON.stringify({ repository: 'fengie/heaven_booksite', sha: sourceSha }) + '\n',
           { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
       if (route === '/robots.txt' && reading) {
-        const rules = publicOrigin ? `Disallow: /studio\nSitemap: ${new URL('/sitemap.xml', publicOrigin).href}\n` : 'Disallow: /\n';
+        const rules = !appOnly && publicOrigin ? `Disallow: /studio\nSitemap: ${new URL('/sitemap.xml', publicOrigin).href}\n` : 'Disallow: /\n';
         return send(200, 'User-agent: *\n' + rules, { ...noStore, 'Content-Type': 'text/plain; charset=utf-8' });
       }
       if (assets.has(route) && reading) {
@@ -738,12 +788,12 @@ export function createBooksite({ directory, origin, ownerToken, allowLoopbackPre
         const authorization = request.headers.authorization;
         const credential = authorization?.startsWith('Basic ') && authorization.length < 512
           ? Buffer.from(authorization.slice(6), 'base64').toString('utf8') : '';
-        if (!timingSafeEqual(digest(credential), expected))
+        if (!ownerHost || !timingSafeEqual(digest(credential), expected))
           return failure(401, 'Author studio', 'Sign in with the owner credentials.',
             { 'WWW-Authenticate': 'Basic realm="Shattered Dao Heart studio", charset="UTF-8"' });
         if (!reading && request.method !== 'POST')
           return failure(405, 'Method unavailable', 'Use the author studio to submit changes.', { Allow: 'GET, HEAD, POST' });
-        if (writing && !sameOrigin)
+        if (writing && !ownerWrite)
           return failure(403, 'Request refused', 'Open the author studio from the main site before submitting.');
         if (route === '/studio/accounts') {
           if (reading) return send(200, inviteStudio(navigation), noStore);
@@ -787,16 +837,29 @@ export function createBooksite({ directory, origin, ownerToken, allowLoopbackPre
         if (!community.enabled) return failure(404, 'Page not found', 'This site is serving the reader.');
         if (reading && route === '/account') return send(200, signInPage(await member(), navigation), noStore);
         if (!writing || !['/account', '/account/sign-out'].includes(route)) return allowRead();
-        if (!sameOrigin) return failure(403, 'Request refused', 'Sign in from this site.');
+        if (!sameOrigin && !(privateStudio && ownerWrite))
+          return failure(403, 'Request refused', 'Sign in from this site.');
         if (route === '/account/sign-out')
           return send(303, '', { ...noStore, 'Set-Cookie': await community.endSession(request.headers.cookie), Location: '/account' });
         const form = await readFields(request, 2048);
         const handle = form?.getAll('handle').length === 1 ? form.get('handle') : '';
         const key = form?.getAll('key').length === 1 ? form.get('key') : '';
-        const cookie = await community.authenticate(handle, key);
+        const retryAfter = signInLimit.attempt(memberHandle.test(handle) ? handle : '');
+        if (retryAfter) return failure(429, 'Try again later', 'Too many sign-in attempts. Wait before trying again.',
+          { 'Retry-After': String(retryAfter) });
+        const cookie = handle === 'owner' && !ownerHost ? null :
+          await community.authenticate(handle, key, request.headers.cookie);
         if (!cookie) return failure(401, 'Sign-in failed', 'Check the handle and access key.');
+        signInLimit.accepted(handle);
         return send(303, '', { ...noStore, 'Set-Cookie': cookie, Location: '/account' });
       }
+      if (appOnly && route === '/sitemap.xml')
+        return failure(404, 'Page not found', 'This Booksite is set up for the app.');
+      if (inviteOnly && route !== '/install' && !await member()) {
+        if (reading) return send(303, '', { Location: '/account' });
+        return failure(401, 'Sign in to Booksite', 'Use your invited account to continue.');
+      }
+
       const profileRoute = /^\/(?:profile|people\/([^/]+))(?:\/posts\/([^/]+)(\/image\.webp)?)?$/.exec(route);
       if (profileRoute) {
         const [, handle, id, image] = profileRoute;
@@ -862,7 +925,11 @@ export function createBooksite({ directory, origin, ownerToken, allowLoopbackPre
       if (!response.headersSent && !response.destroyed)
         failure(500, 'The page could not be loaded', 'Try again in a moment.');
     }
-  });
+  }
+  const site = createServer(serve);
+  // Keep a single app state while making the public socket unavailable to older images.
+  if (directIngress) site.directListener = createServer((request, response) => serve(request, response, true));
+  return site;
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
@@ -879,7 +946,9 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
   const directory = resolve(process.env.BOOKSITE_DATA_DIR || '.book-data');
   const site = createBooksite({
     directory,
-    origin, ownerToken: process.env.BOOKSITE_OWNER_TOKEN, sourceSha,
+    origin, ownerToken: await readOwnerToken(), sourceSha, accessMode: process.env.BOOKSITE_ACCESS_MODE,
+    ownerOrigin: process.env.BOOKSITE_OWNER_ORIGIN || undefined,
+    directIngress: process.env.BOOKSITE_DIRECT_INGRESS === 'true',
     googleDrive: { clientId: process.env.BOOKSITE_GOOGLE_CLIENT_ID, clientSecret: process.env.BOOKSITE_GOOGLE_CLIENT_SECRET },
     allowLoopbackPreview: sourceSha === null && host === '127.0.0.1',
     links: { author: process.env.BOOKSITE_AUTHOR_URL || 'https://linktr.ee/YouHuiWuGui',
@@ -906,4 +975,5 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
     });
   }
   site.listen(port, host, () => console.log(`Booksite listening on ${host}:${port}`));
+  site.directListener?.listen(4174, host, () => console.log('Booksite direct ingress backend listening on port 4174'));
 }

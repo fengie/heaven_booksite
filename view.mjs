@@ -330,7 +330,7 @@ export function signInPage(member, links) {
     `<form action="/account" method="post">
 <label>Account handle<input name="handle" autocomplete="username" required maxlength="32"></label>
 <label>Access key<input type="password" name="key" autocomplete="current-password" required maxlength="128"></label>
-<button class="button primary">Sign in</button></form>`}</section>`, links, true);
+<button class="button primary">Sign in</button></form>`}${!member && links.guestBrowsing ? '<p><a href="/novels">Browse as guest</a></p>' : ''}</section>`, links, true);
 }
 
 export function inviteStudio(links, invited, message) {
