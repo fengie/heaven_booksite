@@ -122,7 +122,7 @@ test('a prepared archive binds all original files and only preselects explicitly
   const sha = text => createHash('sha256').update(text).digest('hex');
   const manifest = { schema: 'heaven-booksite/folder-import/v1', files: [
     { path: 'reference.txt', sha256: sha(reference), originalPath: ['Master', 'Full copy: notes.txt'], role: 'reference' },
-    { path: 'chapter.txt', sha256: sha(chapter), originalPath: ['Arc A', '0001 Opening?.txt'], role: 'chapter', number: 1, title: 'Opening' },
+    { path: 'chapter.txt', sha256: sha(chapter), originalPath: ['Arc A', '0001 Opening?'], role: 'chapter', number: 1, title: 'Opening' },
     { path: 'refrain.txt', sha256: sha(chapter), originalPath: ['Arc B', '0002 Refrain.txt'], role: 'chapter', number: 2, title: 'Refrain' }
   ] };
   const pack = data => zip([[folderManifestName, JSON.stringify(data)], ...entries]);
@@ -167,7 +167,7 @@ test('a prepared archive binds all original files and only preselects explicitly
   assert.doesNotMatch(html, /name="use-source-4-0" value="yes" checked/);
   assert.match(html, /name="number-source-2-0" value="1"/);
   assert.match(html, /name="title-source-2-0" maxlength="160" value="Opening"/);
-  assert.match(html, /0001 Opening\?\.txt/);
+  assert.match(html, /<legend>0001 Opening\?<\/legend>/);
   const batch = html.match(/name="batch" value="([a-f0-9]{48})"/)[1];
   const fields = { batch, slug: 'prepared', title: 'Prepared', synopsis: '',
     'use-source-2-0': 'yes', 'number-source-2-0': '1', 'title-source-2-0': 'Opening',

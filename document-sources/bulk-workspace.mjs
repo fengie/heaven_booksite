@@ -166,7 +166,8 @@ function renderBatch(batch, navigation, input = {}, result = makePlan(batch, nul
     }).join('') + '</li>').join('');
   const plan = proof ? result.plan : null;
   return layout('Review imported documents', '<section class="studio"><p><a href="' + ROUTE + '">← Import documents</a></p>' +
-    '<h1>Review imported documents</h1><p>Nothing has been saved. Unselected sections stay as private references. Originals never overwrite an existing novel.</p>' +
+    '<h1>Review imported documents</h1>' + (batch.recoveryProof ? '' :
+      '<p>Nothing has been saved. Unselected sections stay as private references. Originals never overwrite an existing novel.</p>') +
     (problem ? '<p role="alert" class="notice">' + safe(problem) + '</p>' : '') +
     '<form method="post" action="' + ROUTE + '&amp;action=review"><input type="hidden" name="batch" value="' + batch.id + '">' +
     '<label>New novel or edition slug<input name="slug" required maxlength="96" pattern="[a-z0-9]+(-[a-z0-9]+)*" value="' + safe(input.slug) + '"></label>' +
@@ -178,7 +179,8 @@ function renderBatch(batch, navigation, input = {}, result = makePlan(batch, nul
       safe(chapter.body) + '</textarea></details></li>').join('') + '</ol>' +
       '<p>All retrieved originals and reference sections will be retained. No chapter will be published.</p>' +
       (batch.files.some(file => file.problem) ? '<label><input type="checkbox" name="acknowledge" value="yes"> I reviewed unavailable or failed extractions and accept this partial import.</label>' : '') +
-      '<input type="hidden" name="proof" value="' + proof + '"><button class="button primary" name="action" value="commit">Create private edition and retain sources</button>' : '') +
+      '<input type="hidden" name="proof" value="' + proof + '"><button class="button primary" name="action" value="commit">' +
+      (batch.recoveryProof ? 'Verify the saved edition' : 'Create private edition and retain sources') + '</button>' : '') +
     '</form><form method="post" action="' + ROUTE + '&amp;action=cancel"><input type="hidden" name="batch" value="' +
     batch.id + '"><button class="button" type="submit">Cancel import</button></form></section>', navigation, true);
 }
@@ -283,7 +285,9 @@ export function createBulkWorkspace({ origin, clientId, clientSecret, fetchImpl 
         } else {
           try {
             const projection = await extractDocumentSource(item.source, { binaryExtractors });
-            file.sections = projection.sections;
+            file.sections = metadata.origin === 'local-zip'
+              ? projection.sections.map(section => ({ ...section, path: [metadata.name] }))
+              : projection.sections;
             file.warnings = projection.warnings;
             file.format = projection.format;
           } catch (error) { file.problem = errorCode(error); }
@@ -336,7 +340,8 @@ export function createBulkWorkspace({ origin, clientId, clientSecret, fetchImpl 
         const child = { name: originalPath.at(-1), path: [metadata.name, ...originalPath],
           mimeType: 'application/octet-stream', origin: 'local-zip', archiveDigest,
           ...(mapping ? { archivePath: member.path, importMapping: mapping } : {}) };
-        yield { metadata: child, source: { kind: 'binary', metadata: child, bytes: member.bytes } };
+        const extractionMetadata = { ...child, name: member.path.at(-1) };
+        yield { metadata: child, source: { kind: 'binary', metadata: extractionMetadata, bytes: member.bytes } };
       }
     }
   }
@@ -454,6 +459,7 @@ export function createBulkWorkspace({ origin, clientId, clientSecret, fetchImpl 
       const batch = idPattern.test(id ?? '') ? batches.get(id) : null;
       if (!batch || batch.committing) return startPage(409, { problem: 'Preview expired or already committed. Start a fresh import.' });
       if (action === 'cancel') {
+        if (batch.recoveryProof) return startPage(409, { problem: 'Open the existing edition in the author studio or return to the import and verify it.' });
         batches.delete(id);
         return send(303, '', { ...noStore, Location: ROUTE });
       }
@@ -465,6 +471,8 @@ export function createBulkWorkspace({ origin, clientId, clientSecret, fetchImpl 
         return page(400, null, 'Enter a valid new edition slug and title.');
       if (result.problem) return page(400, null, result.problem);
       const proof = editionDigest([batch.id, novel, result.plan, result.values]);
+      if (batch.recoveryProof && (intent !== 'commit' || proof !== batch.recoveryProof))
+        return page(409, null, 'Return to the original import confirmation to verify the existing edition.');
       if (intent === 'preview') {
         if (await novels.read(novel.slug)) return page(409, null, 'This novel address already exists.');
         return page(200, proof, null);
@@ -474,10 +482,14 @@ export function createBulkWorkspace({ origin, clientId, clientSecret, fetchImpl 
         return page(400, proof, 'Review and acknowledge failed source extractions before committing.');
       batch.committing = true;
       try {
-        if (!await novels.importManuscript(novel, result.plan, batch.files))
+        if (!await novels.importManuscript(novel, result.plan, batch.files, proof))
           return page(409, null, 'This novel address already exists.');
         batches.delete(id);
         return send(303, '', { ...noStore, Location: '/studio/novels/' + novel.slug });
+      } catch (error) {
+        if (error?.code !== 'IMPORT_DURABILITY_UNVERIFIED') throw error;
+        batch.recoveryProof = proof;
+        return page(503, proof, 'The private edition is visible in the author studio. Storage did not confirm it. Verify this edition before starting another import.');
       } finally { batch.committing = false; }
     } catch (error) {
       return startPage(400, { problem: 'Import did not complete: ' + errorCode(error) + '. No existing novel was overwritten.' });
