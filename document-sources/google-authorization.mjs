@@ -125,7 +125,7 @@ export function createDriveAuthorization({ clientId, clientSecret, origin,
     if (!browser || !state || !tokenPattern.test(state)) fail('DRIVE_STATE_INVALID');
     const stateKey = key(state);
     const entry = pending.get(stateKey);
-    if (!entry || !timingSafeEqual(Buffer.from(entry.browser, 'hex'), hash(browser)))
+    if (!entry?.verifier || !timingSafeEqual(Buffer.from(entry.browser, 'hex'), hash(browser)))
       fail('DRIVE_STATE_INVALID');
     // Consume the state before any network request. Replays, including lost
     // replies and denied consent, must start a new explicit transaction.
@@ -138,7 +138,11 @@ export function createDriveAuthorization({ clientId, clientSecret, origin,
       code, client_id: clientId, client_secret: clientSecret, redirect_uri: redirectUri,
       grant_type: 'authorization_code', code_verifier: entry.verifier,
     });
+    // Keep a bounded, non-replayable entry so disconnect can revoke this exchange.
+    const exchange = { browser: entry.browser, expires: entry.expires };
+    pending.set(stateKey, exchange);
     let result;
+    let stillPending;
     try {
       const response = await fetchImpl(TOKEN, { method: 'POST', body, redirect: 'error',
         cache: 'no-store', signal: AbortSignal.timeout(15000) });
@@ -164,6 +168,11 @@ export function createDriveAuthorization({ clientId, clientSecret, origin,
       } finally { reader.releaseLock(); }
       result = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks)));
     } catch { fail('DRIVE_TOKEN_EXCHANGE_FAILED'); }
+    finally {
+      stillPending = pending.get(stateKey) === exchange;
+      if (stillPending) pending.delete(stateKey);
+    }
+    if (!stillPending || exchange.expires <= now()) fail('DRIVE_STATE_INVALID');
     if (typeof result?.access_token !== 'string' || !result.access_token ||
         result.access_token.length > 8192 || /[\s\u0000-\u001F\u007F]/.test(result.access_token) ||
         typeof result.token_type !== 'string' || result.token_type.toLowerCase() !== 'bearer' ||
