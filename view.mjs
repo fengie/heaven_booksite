@@ -121,7 +121,7 @@ export function novelStudio(novels, links, person) {
 ${person ? '' : `<li><a href="/studio">${title}</a></li>`}${novels.map(novel =>
     `<li><a href="${studioUrl(novel)}">${safe(novel.title)}</a></li>`).join('')}</ul>
 ${novels.length >= (person ? 2 : 1) ? `<p><a href="${prefix}?view=editions">Compare editions</a></p>` : ''}
-<p><a href="${prefix}?view=import-manuscript">Import manuscript</a></p>
+<p><a href="${prefix}?view=import-manuscript">Import manuscript</a>${person ? '' : ' · <a href="/studio/novels?view=bulk-sources">Import documents or Google Drive</a>'}</p>
 <form method="post" action="${prefix}"><h2>Create a novel</h2>
 <label>Novel URL slug<input name="slug" required maxlength="96" pattern="[a-z0-9]+(-[a-z0-9]+)*"></label>
 <label>Novel title<input name="title" required maxlength="160"></label>
@@ -702,7 +702,7 @@ ${novel ? `<h2>${safe(novel.title)}</h2>` : ''}<p class="actions">${novel?.owner
     '<a href="/studio/novels">Manage novels</a><a href="/studio/profile">Profile studio</a><a href="/studio/accounts">Invite a reader</a>'}
   ${novel ? `<a href="${editor}/settings">Novel settings</a>` : ''}<a href="${editor}?view=worldbuilding">Worldbuilding</a>${records.length ? `
   <a href="${editor}?view=draft-export&amp;draftSet=current">Download saved drafts</a>
-  <a href="${editor}?view=draft-export">Download preferred versions</a>` : ''}${novel?.importedManuscript ? ` <a href="${editor}?view=import-source">Download imported source</a>` : ''}</p>
+  <a href="${editor}?view=draft-export">Download preferred versions</a>` : ''}${novel?.importedManuscript ? ` <a href="${editor}?view=import-source">Download imported source</a>` : ''}${novel?.importedSources && !novel.owner ? ` <a href="${editor}?view=bulk-import-sources">Imported documents and references</a>` : ''}</p>
 ${message ? `<p role="status" class="notice">${safe(message)}</p>` : ''}
 ${recoveredDraft ? `<section class="notice"><h2>Chapter changed in another session</h2>
 <p>Your edits are in the editor below. Saving replaces the private draft. The published chapter stays as it is.</p>

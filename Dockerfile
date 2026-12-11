@@ -1,6 +1,9 @@
 FROM node:22-bookworm-slim@sha256:be979e5523c76fa4d5ca4ebd3099078f220aa47ec39c48ad5b5df9314debd6eb
 WORKDIR /app
+RUN apt-get update && apt-get install -y --no-install-recommends python3 poppler-utils fonts-dejavu-core \
+    && rm -rf /var/lib/apt/lists/*
 COPY --chown=node:node package.json package-lock.json server.mjs store.mjs profile.mjs community.mjs view.mjs cover-design.mjs chapter-design.mjs chapter-differences.mjs manuscript-import.mjs design-variants.mjs site.css site.js app.webmanifest app-icon-180.png app-icon-192.png app-icon-512.png newsreader-16pt-regular.woff2 Newsreader-OFL.txt ./
+COPY --chown=node:node document-sources ./document-sources
 RUN npm ci --omit=dev --ignore-scripts
 RUN install -d -m 0700 -o node -g node /data
 ARG RAILWAY_GIT_COMMIT_SHA

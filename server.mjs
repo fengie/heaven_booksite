@@ -4,6 +4,7 @@ import { createServer } from 'node:http';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { chapterOpenings } from './chapter-design.mjs';
+import { createBulkWorkspace, renderImportedSources } from './document-sources/bulk-workspace.mjs';
 import { commentId, createCommunity, memberHandle } from './community.mjs';
 import { maxManuscriptLength, planManuscript } from './manuscript-import.mjs';
 import { createProfile, imageForPost, maxImageBytes, postId } from './profile.mjs';
@@ -153,7 +154,7 @@ function novelDetails(form) {
 
 const publishedChapters = async library => ordered((await library.list()).map(record => record.published).filter(Boolean));
 
-export function createBooksite({ directory, origin, ownerToken, allowLoopbackPreview = false, links = {}, sourceSha = null }) {
+export function createBooksite({ directory, origin, ownerToken, allowLoopbackPreview = false, links = {}, sourceSha = null, googleDrive = {} }) {
   const library = createLibrary(directory);
   const novels = createNovelCatalog(directory);
   const profile = createProfile(directory);
@@ -184,6 +185,7 @@ export function createBooksite({ directory, origin, ownerToken, allowLoopbackPre
   }
   if (expected && !originUrl) throw Error('The studio requires an exact HTTPS origin outside a loopback preview.');
   const publicOrigin = originUrl?.protocol === 'https:' ? originUrl : null;
+  const bulkImport = createBulkWorkspace({ ...googleDrive, origin: publicOrigin?.origin });
   const community = createCommunity(directory, ownerToken, Boolean(publicOrigin));
   let activePostUploads = 0;
   const novelVisible = async novel => !novel.owner || Boolean(await community.member(novel.owner));
@@ -521,6 +523,8 @@ export function createBooksite({ directory, origin, ownerToken, allowLoopbackPre
       const novelEditor = async (prefix, person) => {
         const owner = person?.handle ?? 'owner';
         if (route === prefix) {
+          if (!person && ['bulk-sources', 'drive-connect', 'drive-callback', 'drive-disconnect', 'drive-setup', 'drive-clear-setup'].includes(url.searchParams.get('view')))
+            return await bulkImport.handle({ request, url, reading, writing, send, allowRead, readBytes, readFields, novelDetails, navigation, novels });
           if (url.searchParams.get('view') === 'import-manuscript') {
             if (reading) return send(200, studioManuscriptImport(navigation, prefix), noStore);
             if (!writing) return allowRead();
@@ -681,6 +685,18 @@ export function createBooksite({ directory, origin, ownerToken, allowLoopbackPre
           if (result === 'missing') return missing();
           if (result === 'conflict') return send(409, editNovelDetails(novel, links, { submitted: details, submittedCover }), noStore);
           return send(303, '', { ...noStore, Location: route + '?status=saved' });
+        }
+        if (!person && ['bulk-import-sources', 'bulk-import-original'].includes(url.searchParams.get('view'))) {
+          if (!reading) return allowRead();
+          const manifest = await novels.importedSources(novel);
+          if (!manifest) return failure(404, 'No source archive', 'Open an edition created using document import.');
+          if (url.searchParams.get('view') === 'bulk-import-sources')
+            return send(200, renderImportedSources(novel, manifest, { ...navigation, novel }), noStore);
+          const original = await novels.importedOriginal(novel, url.searchParams.get('source'));
+          if (!original) return failure(404, 'Source unavailable', 'Choose a retained original from the imported sources page.');
+          return send(200, original.bytes, { ...noStore, 'Content-Type': 'application/octet-stream',
+            'Content-Disposition': 'attachment; filename="booksite-' + original.id + '.' + original.extension + '"',
+            'Content-Length': original.bytes.length });
         }
         if (url.searchParams.get('view') === 'import-source') {
           if (!reading) return allowRead();
@@ -864,6 +880,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
   const site = createBooksite({
     directory,
     origin, ownerToken: process.env.BOOKSITE_OWNER_TOKEN, sourceSha,
+    googleDrive: { clientId: process.env.BOOKSITE_GOOGLE_CLIENT_ID, clientSecret: process.env.BOOKSITE_GOOGLE_CLIENT_SECRET },
     allowLoopbackPreview: sourceSha === null && host === '127.0.0.1',
     links: { author: process.env.BOOKSITE_AUTHOR_URL || 'https://linktr.ee/YouHuiWuGui',
       patreon: process.env.BOOKSITE_PATREON_URL }

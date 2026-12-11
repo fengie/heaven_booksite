@@ -63,11 +63,15 @@ internal static class WebViewExportChecks
             new Fixture(EditionReview, "application/json", "booksite-edition-review.json", "{\"editionReview\":true}", true),
             new Fixture(EditionReview, "text/plain", "booksite-edition-review.txt", "Synthetic readable review.", true),
             new Fixture(Source, "text/plain", "booksite-import-source.txt", "Synthetic source.", true),
+            new Fixture("/studio/novels/fixture?view=bulk-import-original&source=source-1",
+                "application/octet-stream", "booksite-source-1.zip", "Synthetic archive bytes.", true),
+            new Fixture("/studio/novels/fixture?view=bulk-import-original&source=source-2",
+                "application/octet-stream", "booksite-source-1.zip", "Wrong archive identity.", false),
             new Fixture("/studio?view=draft-export", "text/plain", "booksite-saved-drafts.txt", "Synthetic saved draft.", true),
             new Fixture("/studio?view=draft-export&draftSet=current", "text/plain", "booksite-current-drafts.txt", "Synthetic current draft.", true),
             new Fixture("/read/opening?view=import-source", "text/plain", "booksite-import-source.txt", "Outside export.", false)
         };
-        int exit = 1;
+        int exit = 10;
         Process? browserProcess = null;
         form.Shown += async (_, _) =>
         {
@@ -78,10 +82,12 @@ internal static class WebViewExportChecks
                 browserProcess = Process.GetProcessById(checked((int)core.BrowserProcessId));
                 core.AddWebResourceRequestedFilter(Base + "/*", CoreWebView2WebResourceContext.All,
                     CoreWebView2WebResourceRequestSourceKinds.All);
+                exit = 11;
                 await VerifyHomeNavigationAsync(browser, view);
                 view.Visible = true;
-                foreach (var fixture in tests)
+                for (int index = 0; index < tests.Length; index++)
                 {
+                    var fixture = tests[index];
                     var started = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
                     var finished = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
                     var bytes = Encoding.UTF8.GetBytes(fixture.Text);
@@ -105,19 +111,25 @@ internal static class WebViewExportChecks
                         e.ResultFilePath = destination;
                         e.Handled = true;
                         var download = e.DownloadOperation;
-                        download.StateChanged += (_, _) =>
+                        void ObserveCompletion()
                         {
-                            if (download.State != CoreWebView2DownloadState.InProgress)
-                                finished.TrySetResult(download.State == CoreWebView2DownloadState.Completed);
-                        };
+                            var state = download.State;
+                            if (state != CoreWebView2DownloadState.InProgress)
+                                finished.TrySetResult(state == CoreWebView2DownloadState.Completed);
+                        }
+                        download.StateChanged += (_, _) => ObserveCompletion();
+                        ObserveCompletion();
                     }
                     core.WebResourceRequested += Respond;
                     core.DownloadStarting += Starting;
                     try
                     {
+                        // Stable stage ranges identify the failing fixture without logging paths or URLs.
+                        exit = 20 + index;
                         core.Navigate(Base + fixture.Route);
                         if (await started.Task.WaitAsync(TimeSpan.FromSeconds(8)) != fixture.Allow)
                             throw new InvalidOperationException("Unexpected download decision.");
+                        exit = 40 + index;
                         if (fixture.Allow && (!await finished.Task.WaitAsync(TimeSpan.FromSeconds(8)) ||
                             !File.ReadAllBytes(destination).SequenceEqual(bytes)))
                             throw new InvalidOperationException("Unexpected download bytes.");
@@ -130,7 +142,10 @@ internal static class WebViewExportChecks
                 }
                 exit = 0;
             }
-            catch { exit = 1; }
+            catch
+            {
+                // Preserve the failing stage for the packaged process caller.
+            }
             finally { form.Close(); }
         };
         Application.Run(form);
@@ -139,11 +154,11 @@ internal static class WebViewExportChecks
         {
             // Wait for the browser belonging to this isolated profile to
             // release its files. Never terminate or touch another profile.
-            if (browserProcess is not null && !browserProcess.WaitForExit(8000)) return 1;
+            if (browserProcess is not null && !browserProcess.WaitForExit(8000)) return exit == 0 ? 60 : exit;
         }
         try { Directory.Delete(root, recursive: true); }
-        catch (IOException) { return 1; }
-        catch (UnauthorizedAccessException) { return 1; }
+        catch (IOException) { return exit == 0 ? 61 : exit; }
+        catch (UnauthorizedAccessException) { return exit == 0 ? 61 : exit; }
         return exit;
     }
 }

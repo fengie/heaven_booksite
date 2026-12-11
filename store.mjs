@@ -53,7 +53,7 @@ async function syncDirectory(directory) {
   try { await handle.sync(); } finally { await handle.close(); }
 }
 
-export function createNovelCatalog(directory) {
+export function createNovelCatalog(directory, { syncManuscriptDirectory = syncDirectory } = {}) {
   const root = join(directory, '.novels');
   const editionBases = join(root, '.edition-bases');
   const editionMappings = join(root, '.edition-correspondences');
@@ -134,44 +134,98 @@ export function createNovelCatalog(directory) {
       edition ? join(editionBases, edition.id) : undefined));
     return libraries.get(slug);
   }
-  async function importManuscript(novel, plan) {
-    if (!validSlug(novel.slug) || !plan.chapters.length) throw new Error('Invalid manuscript destination.');
-    if (await read(novel.slug)) return false;
+  async function confirmImportDurability() {
+    try {
+      await syncManuscriptDirectory(root);
+      await syncManuscriptDirectory(directory);
+    } catch (cause) {
+      throw Object.assign(new Error('Imported edition is visible but directory persistence could not be verified.', { cause }),
+        { code: 'IMPORT_DURABILITY_UNVERIFIED' });
+    }
+    return true;
+  }
+
+  function confirmMatchingImport(existing, importProof) {
+    return validEditionDigest(importProof) && existing?.importProof === importProof
+      ? confirmImportDurability() : false;
+  }
+
+  async function recoverManuscriptImport(slug, importProof) {
+    return confirmMatchingImport(await read(slug), importProof);
+  }
+
+  async function importManuscript(novel, plan, sources = null, importProof = null) {
+    if (!validSlug(novel.slug) || (!plan.chapters.length && !sources?.length) ||
+        (importProof !== null && (!sources || !validEditionDigest(importProof)))) throw new Error('Invalid manuscript destination.');
+    const existing = await read(novel.slug);
+    if (existing) return confirmMatchingImport(existing, importProof);
     await mkdir(root, { recursive: true, mode: 0o700 });
     const staging = await mkdtemp(join(root, '.manuscript-'));
+    let renamed = false;
     try {
       const library = createLibrary(join(staging, 'chapters'));
       for (const { chapter } of plan.chapters) {
         if (!await library.save(chapter.slug, chapter, 'draft', ''))
           throw new Error('Invalid manuscript chapter.');
       }
+      let importedSources;
+      if (sources) {
+        if (!Array.isArray(sources) || sources.length < 1 || sources.length > 128)
+          throw new Error('Invalid source archive.');
+        const archive = join(staging, 'sources');
+        await mkdir(archive, { mode: 0o700 });
+        const ids = new Set();
+        let bytes = 0;
+        const files = [];
+        for (const item of sources) {
+          const { raw, ...record } = item;
+          if (!/^source-[1-9][0-9]{0,2}$/.test(record.id) || ids.has(record.id) ||
+              !Array.isArray(record.sections) || !Array.isArray(record.warnings))
+            throw new Error('Invalid source archive.');
+          ids.add(record.id);
+          if (raw !== null) {
+            if (!Buffer.isBuffer(raw) || raw.length > 16 * 1024 * 1024 ||
+                (bytes += raw.length) > 64 * 1024 * 1024 ||
+                createHash('sha256').update(raw).digest('hex') !== record.sourceDigest)
+              throw new Error('Invalid source bytes.');
+            await writeFile(join(archive, record.id + '.bin'), raw,
+              { flag: 'wx', mode: 0o600, flush: true });
+          }
+          files.push({ ...record, hasOriginal: raw !== null, size: raw?.length ?? null });
+        }
+        const packet = { schema: 'heaven-booksite/document-import/v1', files };
+        const encoded = JSON.stringify(packet) + '\n';
+        if (Buffer.byteLength(encoded) > 16 * 1024 * 1024) throw new Error('Source manifest exceeds limit.');
+        importedSources = editionDigest(packet);
+        await writeFile(join(archive, 'manifest.json'), encoded, { flag: 'wx', mode: 0o600, flush: true });
+        await syncDirectory(archive);
+      }
       const sourceDigest = editionDigest(plan.source);
       const manifest = {
         schema: 'heaven-booksite/manuscript-import/v1',
         sourceDigest,
-        chapters: plan.chapters.map(({ chapter, range }) => ({ slug: chapter.slug, ...range, digest: editionDigest(chapter) }))
+        chapters: plan.chapters.map(({ chapter, range, source }) => ({ slug: chapter.slug, ...range, digest: editionDigest(chapter), ...(source ? { source } : {}) }))
       };
       for (const [name, contents] of [
         ['manuscript.txt', plan.source],
         ['manuscript.json', JSON.stringify(manifest) + '\n'],
-        ['novel.json', JSON.stringify({ ...novel, importedManuscript: sourceDigest }) + '\n']
+        ['novel.json', JSON.stringify({ ...novel, importedManuscript: sourceDigest,
+          ...(importedSources ? { importedSources } : {}), ...(importProof ? { importProof } : {}) }) + '\n']
       ]) {
         await writeFile(join(staging, name), contents, { flag: 'wx', mode: 0o600, flush: true });
       }
       await syncDirectory(staging);
       try {
         await rename(staging, folder(novel.slug));
+        renamed = true;
       } catch (error) {
-        if (await read(novel.slug)) return false;
+        const winner = await read(novel.slug);
+        if (winner) return confirmMatchingImport(winner, importProof);
         throw error;
       }
-      await syncDirectory(root);
-      await syncDirectory(directory);
-      return true;
+      return await confirmImportDurability();
     } finally {
-      // Only the unique staging directory can be removed here. The final
-      // directory, once renamed, is the authoritative result after a lost reply.
-      await rm(staging, { recursive: true, force: true });
+      if (!renamed) await rm(staging, { recursive: true, force: true });
     }
   }
 
@@ -180,6 +234,29 @@ export function createNovelCatalog(directory) {
     const source = await readFile(join(folder(novel.slug), 'manuscript.txt'), 'utf8');
     if (editionDigest(source) !== novel.importedManuscript) throw new Error('Invalid manuscript source.');
     return source;
+  }
+
+  async function importedSources(novel) {
+    if (!validEditionDigest(novel.importedSources)) return null;
+    const packet = JSON.parse(await readFile(join(folder(novel.slug), 'sources', 'manifest.json'), 'utf8'));
+    if (packet.schema !== 'heaven-booksite/document-import/v1' ||
+        !Array.isArray(packet.files) || editionDigest(packet) !== novel.importedSources)
+      throw new Error('Invalid source archive.');
+    return packet;
+  }
+
+  async function importedOriginal(novel, id) {
+    if (!/^source-[1-9][0-9]{0,2}$/.test(id ?? '')) return null;
+    const packet = await importedSources(novel);
+    const record = packet?.files.find(item => item.id === id && item.hasOriginal);
+    if (!record || !validEditionDigest(record.sourceDigest) || !Number.isSafeInteger(record.size) ||
+        record.size < 0 || record.size > 16 * 1024 * 1024) return null;
+    const bytes = await readFile(join(folder(novel.slug), 'sources', id + '.bin'));
+    if (bytes.length !== record.size || createHash('sha256').update(bytes).digest('hex') !== record.sourceDigest)
+      throw new Error('Invalid source bytes.');
+    const extension = record.originalKind === 'google-docs' ? 'json' :
+      ({ text: 'txt', markdown: 'md', pdf: 'pdf', docx: 'docx', epub: 'epub', zip: 'zip' }[record.format] ?? 'bin');
+    return { id, extension, bytes };
   }
 
   async function forkEdition(novel, source, sourceKey) {
@@ -285,7 +362,7 @@ export function createNovelCatalog(directory) {
       await rm(temp, { force: true });
     }
   }
-  return { read, list, create, edit, chapters, forkEdition, importManuscript, importedManuscript, readCorrespondences, saveCorrespondence };
+  return { read, list, create, edit, chapters, forkEdition, importManuscript, recoverManuscriptImport, importedManuscript, importedSources, importedOriginal, readCorrespondences, saveCorrespondence };
 }
 
 const validStoredChapter = (chapter, slug) => chapter?.slug === slug &&
