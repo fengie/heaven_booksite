@@ -58,7 +58,7 @@ jobs:
               $process.Kill($true)
               throw 'Packaged WebView2 export test timed out.'
             }
-            if ($process.ExitCode -ne 0) { throw 'Packaged WebView2 export test failed.' }
+            if ($process.ExitCode -ne 0) { throw "Packaged WebView2 export test failed at stage $($process.ExitCode)." }
           } finally { $process.Dispose() }
           Write-Host 'WebView2 saved the approved payloads, refused an unrelated route, and cleaned its profile.'
       - name: Prepare checksummed release package
