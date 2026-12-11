@@ -5,12 +5,17 @@ import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { chapterOpenings } from './chapter-design.mjs';
 import { commentId, createCommunity, memberHandle } from './community.mjs';
+import { maxManuscriptLength, planManuscript } from './manuscript-import.mjs';
 import { createProfile, imageForPost, maxImageBytes, postId } from './profile.mjs';
-import { createLibrary, createNovelCatalog, validSlug } from './store.mjs';
+import { chapterReviewSnapshot, createLibrary, createNovelCatalog, editionDigest, validAlternativeId, validEditionDigest, validSlug, worldbuildingKinds } from './store.mjs';
 import { draftPreview, editNovelDetails, editProfilePost, home, index, inviteStudio, layout, installApp, novelShelf, novelStudio, ordered, profilePage,
-  profilePost, profileStudio, reader, signInPage, sitemap, studio, studioConflict, title } from './view.mjs';
+  profilePost, profileStudio, reader, signInPage, sitemap, studio, studioAlternatives, studioAlternativeHistory, studioEditions, studioManuscriptImport,
+  studioConflict, studioWorldbuilding, title } from './view.mjs';
 
 const maxBodyBytes = 2 * 1024 * 1024;
+// URL-encoded UTF-8 can use nine wire bytes per UTF-16 code unit.
+const maxManuscriptFormBytes = 9 * maxManuscriptLength + 64 * 1024;
+const maxDraftExportBytes = 8 * 1024 * 1024;
 const maxConcurrentPostUploads = 2;
 const assets = new Map([
   ['/site.css', [new URL('./site.css', import.meta.url), 'text/css; charset=utf-8']],
@@ -19,6 +24,8 @@ const assets = new Map([
   ['/app-icon-192.png', [new URL('./app-icon-192.png', import.meta.url), 'image/png']],
   ['/app-icon-512.png', [new URL('./app-icon-512.png', import.meta.url), 'image/png']],
   ['/site.js', [new URL('./site.js', import.meta.url), 'text/javascript; charset=utf-8']],
+  ['/chapter-differences.mjs', [new URL('./chapter-differences.mjs', import.meta.url), 'text/javascript; charset=utf-8']],
+  ['/manuscript-import.mjs', [new URL('./manuscript-import.mjs', import.meta.url), 'text/javascript; charset=utf-8']],
   ['/newsreader-16pt-regular.woff2', [new URL('./newsreader-16pt-regular.woff2', import.meta.url), 'font/woff2']]
 ]);
 const digest = text => createHash('sha256').update(text).digest();
@@ -31,6 +38,18 @@ const fixedHeaders = {
 const noStore = { 'Cache-Control': 'no-store' };
 const studioMessages = new Map([['draft', 'Draft saved.'], ['publish', 'Chapter published.'],
   ['unpublish', 'Chapter unpublished. The draft is still available.']]);
+
+function editionReviewText(editions) {
+  const sections = editions.map(({ side, chapters }) => {
+    const heading = side === 'left' ? 'Left edition' : 'Right edition';
+    const passages = chapters.map(({ number, title, revision, body }) => {
+      const label = number === 0 ? 'Prologue' : 'Chapter ' + number;
+      return `${label} · ${title.replace(/[\r\n]+/g, ' ')}\nSaved revision ${revision}\n\n${body}`;
+    });
+    return [heading, ...(passages.length ? passages : ['No chapter selected.'])].join('\n\n');
+  });
+  return '\uFEFF' + ['Booksite edition review', ...sections].join('\n\n') + '\n';
+}
 
 async function requireChapterMount(directory) {
   const root = await realpath(directory).catch(() => null);
@@ -171,7 +190,7 @@ export function createBooksite({ directory, origin, ownerToken, allowLoopbackPre
   const publishedNovels = async owner => (await Promise.all((await novels.list())
     .filter(novel => owner === undefined || (novel.owner ?? 'owner') === owner)
     .map(async novel => await novelVisible(novel) ?
-      { novel, chapters: await publishedChapters(novels.chapters(novel.slug)) } : null)))
+      { novel, chapters: await publishedChapters(novels.chapters(novel)) } : null)))
     .filter(entry => entry?.chapters.length);
   async function postWorks(owner) {
     const works = (await publishedNovels(owner)).map(({ novel }) => ({
@@ -254,11 +273,13 @@ export function createBooksite({ directory, origin, ownerToken, allowLoopbackPre
               form.get('body').length > 2000 || form.get('alt').length > 300)
             return failure(400, 'Check your post', 'Keep the caption and image description within the form limits.');
           const novelPath = form.get('novelPath') ?? undefined;
-          if (novelPath && !(await works()).some(work => work.path === novelPath)) return linkUnavailable();
+          const submittedWork = novelPath ? (await works()).find(work => work.path === novelPath) : null;
+          if (novelPath && !submittedWork) return linkUnavailable();
           const changes = { body: form.get('body').trim(), alt: form.get('alt').trim(), revision: form.get('revision'), novelPath };
           const result = await active.edit(id, changes);
           if (result === 'missing') return missing();
-          if (result === 'conflict') return send(409, editProfilePost(post, navigation, person, await works(), changes), noStore);
+          if (result === 'conflict') return send(409, editProfilePost(post, navigation, person, [],
+            { ...changes, relatedWork: submittedWork }), noStore);
           if (result === 'invalid') return failure(400, 'Check your post', 'Enter a caption for a text post or describe the image.');
           return send(303, '', { ...noStore, Location: prefix + '?status=edited' });
         }
@@ -302,20 +323,197 @@ export function createBooksite({ directory, origin, ownerToken, allowLoopbackPre
         return failure(404, 'Page not found', 'Open the profile studio to manage posts.');
       };
       const chapterEditor = async (active, scopedNavigation) => {
+        if (url.searchParams.get('view') === 'draft-export') {
+          if (!reading) return allowRead();
+          const draftSets = url.searchParams.getAll('draftSet');
+          if (draftSets.length && (draftSets.length !== 1 || draftSets[0] !== 'current'))
+            return failure(400, 'Unknown draft selection', 'Choose one download option from the studio.');
+          const currentOnly = draftSets.length === 1;
+          const chapters = [];
+          let bytes = 0;
+          const complete = await active.snapshotEdition(({ draft, alternatives, preferredAlternative }) => {
+            const preferred = currentOnly ? null : alternatives?.find(choice => choice.id === preferredAlternative && !choice.archived);
+            const label = draft.number === 0 ? 'Prologue' : 'Chapter ' + draft.number;
+            const heading = draft.title.replace(/[\r\n]+/g, ' ').trim();
+            const text = '# ' + label + ': ' + heading + '\n\n' + (preferred?.body ?? draft.body) + '\n';
+            bytes += Buffer.byteLength(text) + (chapters.length ? 1 : 0);
+            if (bytes > maxDraftExportBytes) return false;
+            chapters.push({ slug: draft.slug, number: draft.number, text });
+          });
+          if (!complete) return failure(413, 'Draft export is too large', 'This download is limited to 8 MiB.');
+          if (!chapters.length) return failure(404, 'No saved drafts', 'Save a chapter before downloading your manuscript.');
+          const text = ordered(chapters).map(chapter => chapter.text).join('\n');
+          return send(200, text, { ...noStore, 'Content-Type': 'text/plain; charset=utf-8',
+            'Content-Disposition': `attachment; filename="booksite-${currentOnly ? 'current' : 'saved'}-drafts.txt"`,
+            'Content-Length': bytes });
+        }
+        if (url.searchParams.get('view') === 'worldbuilding') {
+          if (writing) {
+            const form = await readFields(request, 100 * 1024);
+            const field = key => form?.getAll(key).length === 1 ? form.get(key) : null;
+            const id = field('id');
+            const revision = field('revision');
+            const kind = field('kind');
+            const title = field('title')?.trim();
+            const body = field('body')?.replaceAll('\r\n', '\n').trim();
+            if ((id !== '' && !validAlternativeId(id)) || (revision !== '' && !validAlternativeId(revision)) ||
+                !kind || !Object.hasOwn(worldbuildingKinds, kind) || !title || title.length > 120 || !body || body.length > 8000)
+              return failure(400, 'Check the note', 'Choose a kind and enter a title and a statement.');
+            const note = { kind, title, body };
+            const saved = await active.saveWorldbuilding(id, revision, note);
+            if (!saved) return send(409, studioWorldbuilding(await active.readWorldbuilding(), id,
+              scopedNavigation, { submitted: note }), noStore);
+            return send(303, '', { ...noStore, Location: route + '?view=worldbuilding&note=' + saved + '&saved=yes' });
+          }
+          if (!reading) return allowRead();
+          const world = await active.readWorldbuilding();
+          const id = url.searchParams.get('note');
+          if (id && !world.notes.some(note => note.id === id))
+            return failure(404, 'Note not found', 'Choose a saved worldbuilding note.');
+          return send(200, studioWorldbuilding(world, id, scopedNavigation, { saved: url.searchParams.get('saved') === 'yes' }), noStore);
+        }
+        const slug = url.searchParams.get('chapter');
+        const alternativeAction = url.searchParams.get('alternative');
+        if (writing && alternativeAction !== null) {
+          const selected = validSlug(slug) ? await active.read(slug) : null;
+          if (!selected) return failure(404, 'Chapter not found', 'Choose a saved chapter in the studio.');
+          if (alternativeAction === 'review-download') {
+            const form = await readFields(request, 2048);
+            const savedDraftOnly = url.searchParams.get('view') === 'review-draft';
+            const sides = ['left', 'right'].map(side => url.searchParams.getAll(side));
+            const invalidSelection = savedDraftOnly ? url.searchParams.size !== 3 :
+              sides.some(ids => ids.length !== 1 || (ids[0] !== 'draft' && !validAlternativeId(ids[0])));
+            const proof = form?.get('proof');
+            if (form?.getAll('proof').length !== 1 || !validEditionDigest(proof) || invalidSelection)
+              return failure(400, 'Check the review selection', 'Open the saved draft or comparison before downloading.');
+            const snapshot = chapterReviewSnapshot(selected, scopedNavigation.novel?.slug ?? '.original',
+              savedDraftOnly ? 'draft' : sides[0][0], savedDraftOnly ? undefined : sides[1][0]);
+            if (!snapshot || editionDigest(snapshot) !== proof)
+              return failure(409, savedDraftOnly ? 'Saved draft changed' : 'Comparison changed',
+                'Open the current saved version before downloading a review copy.');
+            const download = JSON.stringify(snapshot, null, 2) + '\n';
+            const filename = savedDraftOnly ? 'booksite-saved-draft-review.json' : 'booksite-chapter-review.json';
+            return send(200, download, {
+              ...noStore, 'Content-Type': 'application/json; charset=utf-8',
+              'Content-Disposition': `attachment; filename="${filename}"`,
+              'Content-Length': Buffer.byteLength(download)
+            });
+          }
+
+          const form = await readFields(request, alternativeAction === 'save-both' ? 2 * maxBodyBytes : maxBodyBytes);
+          const field = key => form?.getAll(key).length === 1 ? form.get(key) : null;
+          const revision = alternativeAction === 'save-both' ? '' : field('revision');
+          const invalid = () => failure(400, 'Check the alternative', 'Use a name of up to 80 characters and text within the chapter limit.');
+          if (revision !== '' && !validAlternativeId(revision)) return invalid();
+          const comparison = new URLSearchParams({ chapter: slug, view: 'alternatives' });
+          const returnTo = () => send(303, '', { ...noStore, Location: route + '?' + comparison });
+          for (const side of ['left', 'right']) {
+            const choice = url.searchParams.get(side);
+            if (choice === 'draft' || validAlternativeId(choice)) comparison.set(side, choice);
+          }
+          if (alternativeAction === 'edit-draft') {
+            const id = field('id');
+            const draftRevision = field('draftRevision');
+            if (!validAlternativeId(id) || !validAlternativeId(revision) ||
+                (draftRevision !== '' && !validAlternativeId(draftRevision)))
+              return failure(400, 'Check the alternative', 'Open a saved version from the comparison.');
+            const alternative = selected.alternatives?.find(item => item.id === id && !item.archived);
+            if (alternative?.revision !== revision || (selected.revision ?? '') !== draftRevision)
+              return failure(409, 'Comparison changed', 'Open the current comparison before copying text into the editor.');
+            const records = (await active.list()).sort((a, b) => a.draft.number - b.draft.number);
+            return send(200, studio(records, selected, scopedNavigation, '', { loadedAlternative: alternative }), noStore);
+          }
+          if (alternativeAction === 'restore-checkpoint') {
+            const id = field('id');
+            const checkpoint = field('checkpoint');
+            if (![id, revision, checkpoint].every(validAlternativeId))
+              return failure(400, 'Check the revision', 'Open a saved revision before restoring it.');
+            if (!await active.restoreAlternativeCheckpoint(slug, id, revision, checkpoint))
+              return failure(409, 'Alternative changed', 'Open the current alternative and review its revisions before restoring.');
+            return returnTo();
+          }
+          if (['prefer', 'archive', 'restore'].includes(alternativeAction)) {
+            const id = field('id');
+            const preferred = field('preferred');
+            if ((!validAlternativeId(id) && !(id === 'draft' && alternativeAction === 'prefer')) ||
+                (preferred !== 'draft' && !validAlternativeId(preferred)))
+              return failure(400, 'Check the alternative', 'Choose a chapter version from the comparison.');
+            if (!await active.manageAlternative(slug, id, revision, preferred, alternativeAction))
+              return failure(409, 'Alternative changed', 'Reload the comparison before changing the preferred or archived version.');
+            if (alternativeAction === 'restore') comparison.set('right', id);
+            return returnTo();
+          }
+          if (alternativeAction === 'fork' || alternativeAction === 'compose') {
+            const name = field('name')?.trim();
+            if (!name || name.length > 80) return invalid();
+            const composing = alternativeAction === 'compose';
+            const from = composing ? 'combined' : field('from');
+            const body = composing ? field('body')?.replaceAll('\r\n', '\n') : from === 'empty' ? '' : undefined;
+            const parts = !composing && from ? from.split(':') : [];
+            const source = parts.length === 2 && parts.every(validAlternativeId)
+              ? { id: parts[0], revision: parts[1] } : undefined;
+            if (composing ? (!body?.trim() || body.length > 180000) : (from !== 'saved' && from !== 'empty' && !source))
+              return invalid();
+            const id = await active.forkAlternative(slug, name, revision, { body, source });
+            if (!id && composing)
+              return send(409, studioAlternatives(await active.read(slug), scopedNavigation,
+                comparison.get('left'), comparison.get('right'), { composition: { name, body } }), noStore);
+            if (!id) return failure(409, 'Alternative not created', 'Reload the comparison to select a current saved version or check its alternative limit.');
+            if (source) comparison.set('left', source.id);
+            comparison.set('right', id);
+            return returnTo();
+          }
+          const readEdit = prefix => {
+            const id = field(prefix + 'id');
+            const body = field(prefix + 'body')?.replaceAll('\r\n', '\n');
+            return { id, revision: field(prefix + 'revision'),
+              name: id === 'draft' ? 'Current saved draft' : field(prefix + 'name')?.trim(),
+              body: id === 'draft' ? body?.trim() : body };
+          };
+          const both = alternativeAction === 'save-both';
+          if (!both && alternativeAction !== 'save') return invalid();
+          const edits = both ? ['left', 'right'].map(side => readEdit(side + '-')) : [readEdit('')];
+          if (edits.some(edit => (edit.id !== 'draft' && !validAlternativeId(edit.id)) ||
+            !validAlternativeId(edit.revision) || !edit.name || edit.name.length > 80 ||
+            edit.body === undefined || edit.body.length > 180000 || (edit.id === 'draft' && !edit.body))) return invalid();
+          if (both && (edits[0].id === edits[1].id || edits[0].id !== comparison.get('left') ||
+              edits[1].id !== comparison.get('right'))) return invalid();
+          if (await active.saveAlternatives(slug, edits)) return returnTo();
+          return send(409, studioAlternatives(await active.read(slug), scopedNavigation,
+            comparison.get('left'), comparison.get('right'), { unsaved: edits }), noStore);
+        }
         if (writing) {
           const input = await readForm(request);
           if (!input) return failure(400, 'Check the chapter fields', 'Use a unique chapter slug, a title, and a text file within the upload limit.');
           if (input.intent === 'preview') return send(200, draftPreview(input.chapter, scopedNavigation, { unsaved: true }), noStore);
           const saved = await active.save(input.slug, input.chapter, input.intent, input.revision);
-          if (!saved) return send(409, studioConflict(input.slug, input.chapter, scopedNavigation), noStore);
+          if (!saved) {
+            const current = input.chapter && input.revision ? await active.read(input.slug) : null;
+            if (!current) return send(409, studioConflict(input.slug, input.chapter, scopedNavigation), noStore);
+            const records = (await active.list()).sort((a, b) => a.draft.number - b.draft.number);
+            return send(409, studio(records, current, scopedNavigation, '', { recoveredDraft: input.chapter }), noStore);
+          }
           return send(303, '', { ...noStore, Location: route + '?chapter=' + input.slug + '&status=' + input.intent });
         }
         if (!reading) return allowRead();
-        const slug = url.searchParams.get('chapter');
         const selected = slug ? await active.read(slug) : null;
         if (slug && !selected) return failure(404, 'Chapter not found', 'Choose a saved chapter in the studio.');
+        if (selected && url.searchParams.get('view') === 'fork-base') {
+          const base = await active.readForkBase(slug);
+          return base ? send(200, draftPreview(base.draft, scopedNavigation, { forkBase: true }), noStore) :
+            failure(404, 'Fork base not found', 'Choose a chapter inherited from the source edition.');
+        }
         if (selected && url.searchParams.get('view') === 'preview')
           return send(200, draftPreview(selected.draft, scopedNavigation), noStore);
+        if (selected && url.searchParams.get('view') === 'alternative-history') {
+          const alternative = selected.alternatives?.find(item => item.id === url.searchParams.get('id'));
+          const checkpoint = await active.readAlternativeCheckpoint(slug, alternative, url.searchParams.get('checkpoint'));
+          if (!checkpoint) return failure(404, 'Revision not found', 'Open a saved revision from its chapter comparison.');
+          return send(200, studioAlternativeHistory(selected, alternative, checkpoint, scopedNavigation), noStore);
+        }
+        if (selected && url.searchParams.get('view') === 'alternatives')
+          return send(200, studioAlternatives(selected, scopedNavigation, url.searchParams.get('left'),
+            url.searchParams.get('right')), noStore);
         const message = studioMessages.get(url.searchParams.get('status'));
         const records = (await active.list()).sort((a, b) => a.draft.number - b.draft.number);
         return send(200, studio(records, selected, scopedNavigation, message), noStore);
@@ -323,6 +521,114 @@ export function createBooksite({ directory, origin, ownerToken, allowLoopbackPre
       const novelEditor = async (prefix, person) => {
         const owner = person?.handle ?? 'owner';
         if (route === prefix) {
+          if (url.searchParams.get('view') === 'import-manuscript') {
+            if (reading) return send(200, studioManuscriptImport(navigation, prefix), noStore);
+            if (!writing) return allowRead();
+            const form = await readFields(request, maxManuscriptFormBytes);
+            const field = key => form?.getAll(key).length === 1 ? form.get(key) : null;
+            const slug = field('slug');
+            const details = novelDetails(form);
+            const source = field('source');
+            const action = field('action');
+            const input = { slug, ...details, source };
+            const render = (status, feedback) =>
+              send(status, studioManuscriptImport(navigation, prefix, input, feedback), noStore);
+            if (!validSlug(slug) || !details || !['preview', 'commit'].includes(action))
+              return render(400, { problem: 'Enter a new novel slug, a title, and a manuscript.' });
+            const plan = planManuscript(source);
+            if (plan.problem) return render(400, plan);
+            const novel = { slug, ...details };
+            if (person) Object.assign(novel, { owner, authorName: person.name });
+            // Bind the exact normalized source, destinations and author to the
+            // preview. Editing any of them requires another preview.
+            const proof = editionDigest([owner, novel, plan]);
+            if (action === 'preview') return render(200, { plan, proof });
+            if (field('proof') !== proof)
+              return render(409, { problem: 'The manuscript or novel details changed. Preview the new selection first.' });
+            if (!await novels.importManuscript(novel, plan))
+              return render(409, { problem: 'That novel address already exists. Choose a new one and preview again.' });
+            return send(303, '', { ...noStore, Location: prefix + '/' + novel.slug });
+          }
+
+          if (url.searchParams.get('view') === 'editions') {
+            if (!reading && !writing) return allowRead();
+            const reviewExport = url.searchParams.has('export');
+            if (reviewExport && (!writing || url.searchParams.size !== 4 || url.searchParams.get('export') !== 'review'))
+              return failure(400, 'Check the review selection', 'Open an edition comparison to download selected chapters.');
+            const owned = (await novels.list()).filter(novel => (novel.owner ?? 'owner') === owner);
+            const editions = owned.map(novel => ({ key: novel.slug, title: novel.title, novel }));
+            if (!person) editions.unshift({ key: '.original', title, novel: null });
+            const keys = ['left', 'right'].map(side => url.searchParams.get(side));
+            const requested = keys.map(key => editions.find(edition => edition.key === key));
+            if (!writing && keys.every(key => key === null))
+              return send(200, studioEditions(editions, [], navigation, prefix), noStore);
+            if (!requested.every(Boolean) || keys[0] === keys[1])
+              return failure(400, 'Choose two editions', 'Select two different novels from your author studio.');
+            const form = writing ? await readFields(request, 8 * 1024) : url.searchParams;
+            if (!form) return failure(400, 'Check the chapter selection', 'Choose up to four distinct chapters on each side.');
+            const mappings = await novels.readCorrespondences(owner, keys);
+            const mappingId = !writing ? form.get('mapping') : null;
+            const mapping = mappingId ? mappings.find(item => item.id === mappingId) : null;
+            if (mappingId && !mapping)
+              return failure(404, 'Correspondence not found', 'Choose a saved chapter correspondence for these editions.');
+            const wanted = mapping ? mapping.chapters.map(side => side.map(([slug]) => slug)) :
+              ['leftChapter', 'rightChapter'].map(field => form.getAll(field));
+            if (wanted.some(slugs => slugs.length > 4 || new Set(slugs).size !== slugs.length || !slugs.every(validSlug)))
+              return failure(400, 'Check the chapter selection', 'Choose up to four distinct chapters on each side.');
+            const selected = [];
+            for (const [i, edition] of requested.entries()) {
+              const active = edition.novel ? novels.chapters(edition.novel) : library;
+              const outline = ordered((await active.list()).map(record => record.draft));
+              const chosen = new Set(wanted[i]);
+              const chapters = await Promise.all(outline.filter(chapter => chosen.has(chapter.slug))
+                .map(chapter => active.read(chapter.slug)));
+              if (chapters.length !== chosen.size || chapters.some(record => !record))
+                return failure(404, 'Chapter not found', 'Choose chapters from the selected edition.');
+              const worldbuilding = !writing && form.get('worldbuilding') === 'yes'
+                ? (await active.readWorldbuilding()).notes : undefined;
+              selected.push({ ...edition, outline, chapters, worldbuilding });
+            }
+            const anchors = selected.map(edition => edition.chapters.map(record =>
+              [record.draft.slug, editionDigest([record.revision ?? null, record.draft])]));
+            const proof = editionDigest([owner, keys, anchors]);
+            if (writing) {
+              const expected = form.getAll('proof').length === 1 ? form.get('proof') : null;
+              if (reviewExport) {
+                const formats = form.getAll('format');
+                const format = formats[0] ?? 'json';
+                if (!validEditionDigest(expected) || !anchors.some(side => side.length) ||
+                    formats.length > 1 || !['json', 'text'].includes(format))
+                  return failure(400, 'Check the review selection', 'Select at least one saved chapter before downloading.');
+                if (expected !== proof)
+                  return failure(409, 'Comparison changed', 'Open the current comparison before downloading a review copy.');
+                const packet = { schema: 'heaven-booksite/edition-review/v1', editions: selected.map((edition, i) => ({
+                  side: i === 0 ? 'left' : 'right',
+                  chapters: edition.chapters.map(({ draft }, j) => ({
+                    number: draft.number, title: draft.title, revision: anchors[i][j][1], body: draft.body
+                  }))
+                })) };
+                const plain = format === 'text';
+                const download = plain ? editionReviewText(packet.editions) : JSON.stringify(packet, null, 2) + '\n';
+                const bytes = Buffer.byteLength(download);
+                if (bytes > maxDraftExportBytes)
+                  return failure(413, 'Review copy is too large', 'Select fewer chapters for the 8 MiB download limit.');
+                return send(200, download, { ...noStore,
+                  'Content-Type': plain ? 'text/plain; charset=utf-8' : 'application/json; charset=utf-8',
+                  'Content-Disposition': `attachment; filename="booksite-edition-review.${plain ? 'txt' : 'json'}"`,
+                  'Content-Length': bytes });
+              }
+              const name = form.getAll('name').length === 1 ? form.get('name').trim() : '';
+              if (!name || name.length > 80 || !validEditionDigest(expected) || !anchors.some(side => side.length))
+                return failure(400, 'Check the correspondence', 'Name a comparison with at least one selected chapter.');
+              if (expected !== proof)
+                return failure(409, 'Comparison changed', 'Open and review the current chapter revisions before saving.');
+              const id = await novels.saveCorrespondence(owner, keys, { name, chapters: anchors });
+              const address = new URLSearchParams({ view: 'editions', left: keys[0], right: keys[1], mapping: id });
+              return send(303, '', { ...noStore, Location: prefix + '?' + address });
+            }
+            const stale = mapping && editionDigest(mapping.chapters) !== editionDigest(anchors);
+            return send(200, studioEditions(editions, selected, navigation, prefix, { mappings, mapping, proof, stale }), noStore);
+          }
           if (reading) {
             const owned = (await novels.list()).filter(novel => (novel.owner ?? 'owner') === owner);
             return send(200, novelStudio(owned, navigation, person), noStore);
@@ -334,7 +640,19 @@ export function createBooksite({ directory, origin, ownerToken, allowLoopbackPre
           if (!validSlug(slug) || !details) return failure(400, 'Check the novel fields', 'Use a URL slug, a title, and a short synopsis.');
           const novel = { slug, ...details };
           if (person) Object.assign(novel, { owner, authorName: person.name });
-          if (!await novels.create(novel)) return failure(409, 'Novel address already used', 'Choose another novel URL slug.');
+          const sourceKey = form.getAll('forkFrom').length <= 1 ? form.get('forkFrom') ?? '' : null;
+          if (sourceKey === null) return failure(400, 'Check the source edition', 'Choose one source edition.');
+          if (sourceKey) {
+            const sourceNovel = await novels.read(sourceKey);
+            const source = sourceKey === '.original' && !person ? library :
+              sourceNovel && (sourceNovel.owner ?? 'owner') === owner ? novels.chapters(sourceNovel) : null;
+            if (!source) return failure(404, 'Source edition not found', 'Choose an edition you author.');
+            const result = await novels.forkEdition(novel, source, sourceKey);
+            if (result === 'empty') return failure(409, 'No saved chapters', 'Save a chapter in the source edition before forking it.');
+            if (result !== 'created') return failure(409, 'Novel address already used', 'Choose another novel URL slug.');
+          } else if (!await novels.create(novel)) {
+            return failure(409, 'Novel address already used', 'Choose another novel URL slug.');
+          }
           return send(303, '', { ...noStore, Location: prefix + '/' + novel.slug });
         }
         const selected = /^([^/]+)(\/settings)?$/.exec(route.slice(prefix.length + 1));
@@ -353,16 +671,26 @@ export function createBooksite({ directory, origin, ownerToken, allowLoopbackPre
           if (!details || revision === null || (revision && !/^[a-f0-9-]{36}$/.test(revision)))
             return failure(400, 'Check the novel fields', 'Enter a title and a short synopsis from the novel settings page.');
           const cover = form.get('coverPostId');
-          if (form.getAll('coverPostId').length > 1 ||
-              (cover && !await publishedPhoto(profileFor(novel.owner), cover)))
+          if (form.getAll('coverPostId').length > 1)
+            return failure(400, 'Check the cover', 'Select one of your published artwork posts.');
+          const submittedCover = cover ? await publishedPhoto(profileFor(novel.owner), cover) : null;
+          if (cover && !submittedCover)
             return failure(400, 'Check the cover', 'Select one of your published artwork posts.');
           if (cover !== null) details.coverPostId = cover || null;
           const result = await novels.edit(novel.slug, owner, details, revision);
           if (result === 'missing') return missing();
-          if (result === 'conflict') return send(409, editNovelDetails(novel, links, { submitted: details }), noStore);
+          if (result === 'conflict') return send(409, editNovelDetails(novel, links, { submitted: details, submittedCover }), noStore);
           return send(303, '', { ...noStore, Location: route + '?status=saved' });
         }
-        return await chapterEditor(novels.chapters(novel.slug), { ...navigation, novel });
+        if (url.searchParams.get('view') === 'import-source') {
+          if (!reading) return allowRead();
+          const source = await novels.importedManuscript(novel);
+          if (source === null) return failure(404, 'No imported manuscript', 'Open a novel created from a manuscript.');
+          return send(200, source, { ...noStore, 'Content-Type': 'text/plain; charset=utf-8',
+            'Content-Disposition': 'attachment; filename="booksite-import-source.txt"', 'Content-Length': Buffer.byteLength(source) });
+        }
+
+        return await chapterEditor(novels.chapters(novel), { ...navigation, novel });
       };
       if (route === '/healthz' && reading) {
         const headers = { ...noStore, 'Content-Type': 'text/plain; charset=utf-8' };
@@ -482,7 +810,7 @@ export function createBooksite({ directory, origin, ownerToken, allowLoopbackPre
       if (novelRoute) {
         const novel = await novels.read(novelRoute[1]);
         if (novel && await novelVisible(novel)) {
-          const active = novels.chapters(novel.slug);
+          const active = novels.chapters(novel);
           const chapters = await publishedChapters(active);
           const scopedNavigation = { ...navigation, novel };
           if (!novelRoute[2] && chapters.length) {

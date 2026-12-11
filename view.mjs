@@ -1,6 +1,9 @@
 import { createHash } from 'node:crypto';
 import { coverDesigns, publishedCover } from './cover-design.mjs';
 import { chapterOpenings, chapterSeal, selectChapterOpening } from './chapter-design.mjs';
+import { compareChapterParagraphs } from './chapter-differences.mjs';
+import { maxManuscriptBytes, maxManuscriptLength } from './manuscript-import.mjs';
+import { chapterReviewSnapshot, editionDigest, worldbuildingKinds } from './store.mjs';
 
 export const title = 'Shattered Dao Heart';
 const author = 'YouHui WuGui';
@@ -117,17 +120,153 @@ export function novelStudio(novels, links, person) {
   return layout('Manage novels', `<section class="studio">${person ? '<a href="/account">← Account</a>' : ''}<h1>Manage novels</h1><ul>
 ${person ? '' : `<li><a href="/studio">${title}</a></li>`}${novels.map(novel =>
     `<li><a href="${studioUrl(novel)}">${safe(novel.title)}</a></li>`).join('')}</ul>
+${novels.length >= (person ? 2 : 1) ? `<p><a href="${prefix}?view=editions">Compare editions</a></p>` : ''}
+<p><a href="${prefix}?view=import-manuscript">Import manuscript</a></p>
 <form method="post" action="${prefix}"><h2>Create a novel</h2>
 <label>Novel URL slug<input name="slug" required maxlength="96" pattern="[a-z0-9]+(-[a-z0-9]+)*"></label>
 <label>Novel title<input name="title" required maxlength="160"></label>
 <label>Synopsis<textarea name="synopsis" rows="5" maxlength="1500"></textarea></label>
+<label>Start from<select name="forkFrom"><option value="">Empty novel</option>
+${person ? '' : `<option value=".original">${title}</option>`}${novels.map(novel =>
+  `<option value="${novel.slug}">${safe(novel.title)}</option>`).join('')}</select></label>
 <button class="button primary" type="submit">Create novel</button></form></section>`, links, true);
 }
 
-export function editNovelDetails(novel, links, { saved, submitted, photos = [] } = {}) {
+export function studioManuscriptImport(links, prefix, input = {}, { plan, proof, problem } = {}) {
+  const field = key => safe(input[key] ?? '');
+  const hasPendingInput = ['slug', 'title', 'synopsis', 'source'].some(key => input[key]);
+  return layout('Import manuscript', `<section class="studio">
+  <p><a href="${prefix}">← Manage novels</a></p><h1>Import manuscript</h1>
+  <p>Create a new novel from plain text. Use <code>Prologue</code>, <code>Chapter 12: Title</code>, or <code>Chapter XII</code> with a blank line before and after each heading. Markdown chapter headings also work. Keep the chapter numbers in reading order.</p>
+  ${problem ? `<p class="notice" role="alert">${safe(problem)}</p>` : ''}
+  <form method="post" action="${prefix}?view=import-manuscript"${hasPendingInput ? ' data-unsaved-manuscript' : ''}>
+  <label>New novel slug<input name="slug" required maxlength="96" pattern="[a-z0-9]+(-[a-z0-9]+)*" value="${field('slug')}"></label>
+  <label>Novel title<input name="title" required maxlength="160" value="${field('title')}"></label>
+  <label>Synopsis<textarea name="synopsis" rows="4" maxlength="1500">${field('synopsis')}</textarea></label>
+  <label>Load manuscript files<input type="file" accept=".txt,.md,text/plain,text/markdown" data-import="source" data-max-file-bytes="${maxManuscriptBytes}" multiple></label>
+  <p data-file-status role="status"></p>
+  <label>Manuscript<textarea name="source" rows="18" maxlength="${maxManuscriptLength}" required>
+${field('source')}</textarea></label>
+  <button class="button" type="submit" name="action" value="preview">Preview manuscript</button>
+  ${plan ? `<section><h2>Unpublished draft preview</h2>
+  <ol>${plan.chapters.map(({ chapter, range }) => `<li><details>
+  <summary>${chapterName(chapter)} · ${safe(chapter.title)} · Lines ${range.headingLine}–${range.lastLine}</summary>
+  <label>Chapter text<textarea rows="10" readonly>
+${safe(chapter.body)}</textarea></label></details></li>`).join('')}</ol>
+  <input type="hidden" name="proof" value="${proof}">
+  <button class="button primary" type="submit" name="action" value="commit">Create private drafts</button></section>` : ''}
+  </form></section>`, links, true);
+}
+
+export function studioEditions(editions, selected, links, prefix, { mappings = [], mapping, proof, stale } = {}) {
+  const options = active => editions.map(edition =>
+    `<option value="${safe(edition.key)}"${edition.key === active?.key ? ' selected' : ''}>${safe(edition.title)}</option>`).join('');
+  const side = (edition, input, label) => {
+    const checked = new Set(edition.chapters.map(record => record.draft.slug));
+    return `<fieldset><legend>${label} · ${safe(edition.title)}</legend>
+    ${edition.outline.map(chapter => `<label class="illustration-option">
+      <input type="checkbox" name="${input}" value="${chapter.slug}"${checked.has(chapter.slug) ? ' checked' : ''}>
+      ${chapterName(chapter)} · ${safe(chapter.title)}</label>`).join('') || '<p>No saved chapters yet.</p>'}</fieldset>`;
+  };
+  const reading = edition => `<section><h2>${safe(edition.title)}</h2>
+    ${edition.chapters.map(({ draft, revision }) => `<section><h3>${chapterName(draft)} · ${safe(draft.title)}</h3>
+    <p><a href="${studioUrl(edition.novel)}?chapter=${draft.slug}">Open chapter editor</a></p>
+    ${revision ? `<p class="edition">Saved revision <code>${safe(revision)}</code></p>` : ''}
+    <label>Saved text<textarea rows="12" readonly>
+${safe(draft.body)}</textarea></label></section>`).join('') || '<p>No chapter selected on this side.</p>'}</section>`;
+  const hidden = (name, value) => `<input type="hidden" name="${name}" value="${safe(value)}">`;
+  const drafts = selected.map(edition => ({ body: edition.chapters.map(record => record.draft.body).join('\n\n') }));
+  const hasComparison = selected.some(edition => edition.chapters.length > 0);
+  const address = selected.length ? new URLSearchParams({
+    view: 'editions', left: selected[0].key, right: selected[1].key
+  }) : null;
+  const selectionFields = hidden('proof', proof) + selected.map((edition, index) => edition.chapters.map(record =>
+    hidden(index === 0 ? 'leftChapter' : 'rightChapter', record.draft.slug)).join('')).join('');
+  const worldbuilding = selected.length && selected.every(edition => edition.worldbuilding);
+  return layout('Compare editions', `<section class="studio"><p><a href="${prefix}">← Manage novels</a></p>
+    <h1>Compare editions</h1>
+    <form method="get" action="${prefix}" class="actions">
+    ${hidden('view', 'editions')}
+    <label>Left edition<select name="left" required><option value="">Choose edition</option>${options(selected[0])}</select></label>
+    <label>Right edition<select name="right" required><option value="">Choose edition</option>${options(selected[1])}</select></label>
+    <button class="button" type="submit">Open editions</button></form>
+    ${mappings.length ? `<details${mapping ? ' open' : ''}><summary>Saved correspondences</summary><ul>${mappings.map(item =>
+      `<li><a href="${prefix}?${safe(address)}&amp;mapping=${item.id}"${mapping?.id === item.id ? ' aria-current="page"' : ''}>
+      ${safe(item.name)}</a></li>`).join('')}</ul></details>` : ''}
+    ${mapping ? `<p class="notice">${stale ? 'The chapter revisions have changed since this correspondence was saved. The current text is shown below.' :
+      'This correspondence matches the saved chapter revisions.'}</p>` : ''}
+    ${selected.length ? `<form method="get" action="${prefix}">
+      ${hidden('view', 'editions')}${hidden('left', selected[0].key)}${hidden('right', selected[1].key)}
+      <p>Select up to four corresponding chapters per side. Leave one side empty to read unmatched material.</p>
+      <div class="chapter-alternatives">${side(selected[0], 'leftChapter', 'Left')}${side(selected[1], 'rightChapter', 'Right')}</div>
+      <label class="illustration-option"><input type="checkbox" name="worldbuilding" value="yes"${worldbuilding ? ' checked' : ''}>Compare worldbuilding</label>
+      <p><button class="button primary" type="submit">Compare selected chapters</button></p></form>` : ''}
+    ${hasComparison ? `<div class="chapter-alternatives">${selected.map(reading).join('')}</div>
+      ${chapterDifferences(drafts[0], drafts[1])}
+      <form method="post" action="${prefix}?${safe(address)}" class="actions">
+      ${selectionFields}
+      <label>Correspondence name<input name="name" maxlength="80" required></label>
+      <button class="button" type="submit">Save correspondence</button>
+      <button class="button" type="submit" name="format" value="json" formnovalidate
+        formaction="${prefix}?${safe(address)}&amp;export=review">Download selected chapters for review</button>
+      <button class="button" type="submit" name="format" value="text" formnovalidate
+        formaction="${prefix}?${safe(address)}&amp;export=review">Download readable review copy</button></form>` : ''}
+    ${worldbuilding ? editionWorldbuilding(selected) : ''}</section>`, links, true);
+}
+
+function editionWorldbuilding([left, right]) {
+  const leftNotes = new Map(left.worldbuilding.map(note => [note.id, note]));
+  const rightNotes = new Map(right.worldbuilding.map(note => [note.id, note]));
+  const keys = new Set([...leftNotes.keys(), ...rightNotes.keys()]);
+  const readNote = (note, edition) => `<div><h3>${safe(edition.title)}</h3>${note ?
+    `<p><a href="${studioUrl(edition.novel)}?view=worldbuilding&amp;note=${note.id}">${safe(note.title)}</a> · ${worldbuildingKinds[note.kind]}</p>
+    <p>${safe(note.body)}</p>` : '<p>No related note in this edition.</p>'}</div>`;
+  return `<section><h2>Worldbuilding comparison</h2>${[...keys].map(id => {
+    const a = leftNotes.get(id);
+    const b = rightNotes.get(id);
+    const heading = a && b ? (a.revision === b.revision ? 'Shared revision' : 'Diverged since the fork') : 'Edition-only note';
+    return `<h3>${heading}</h3><div class="chapter-difference">${readNote(a, left)}${readNote(b, right)}</div>`;
+  }).join('') || '<p>No worldbuilding notes in either edition.</p>'}</section>`;
+}
+
+export function studioWorldbuilding({ notes, base }, id, links, { saved, submitted } = {}) {
+  const editor = studioUrl(links.novel);
+  const address = editor + '?view=worldbuilding';
+  const selected = notes.find(note => note.id === id);
+  const inherited = base.find(note => note.id === id);
+  const title = selected ? 'Edit note' : 'New note';
+  return layout('Worldbuilding', `<section class="studio"><a href="${editor}">← Chapter studio</a><h1>Worldbuilding</h1>
+  ${links.novel ? `<h2>${safe(links.novel.title)}</h2>` : ''}
+  ${saved ? '<p role="status" class="notice">Worldbuilding note saved.</p>' : ''}
+  ${submitted ? `<p class="notice">This note changed in another session. Copy your unsaved text before editing again.</p>
+    <label>Unsaved title<input value="${safe(submitted.title)}" readonly></label>
+    <label>Unsaved statement<textarea rows="8" readonly>
+${safe(submitted.body)}</textarea></label><p><a href="${address}${selected ? '&amp;note=' + selected.id : ''}">Open latest note</a></p>` : ''}
+  <div class="studio-layout"><aside><h2>Notes</h2><p><a href="${address}">New note</a></p>
+  ${notes.length ? `<ul>${notes.map(note => `<li><a href="${address}&amp;note=${note.id}"${id === note.id ? ' aria-current="page"' : ''}>
+    ${safe(note.title)}</a><small class="publication-state">${worldbuildingKinds[note.kind]}</small></li>`).join('')}</ul>` : '<p>No notes yet.</p>'}</aside>
+  ${submitted ? '' : `<form method="post" action="${address}"><h2>${title}</h2>
+  <input type="hidden" name="id" value="${safe(selected?.id)}"><input type="hidden" name="revision" value="${safe(selected?.revision)}">
+  <label>Kind<select name="kind">${Object.entries(worldbuildingKinds).map(([kind, name]) =>
+    `<option value="${kind}"${selected?.kind === kind ? ' selected' : ''}>${name}</option>`).join('')}</select></label>
+  <label>Note title<input name="title" maxlength="120" value="${safe(selected?.title)}" required></label>
+  <label>Statement<textarea name="body" rows="10" maxlength="8000" required>
+${safe(selected?.body)}</textarea></label>
+  <button class="button primary" type="submit">Save note</button></form>`}
+  </div>
+  ${inherited ? selected?.revision === inherited.revision ? '<p>This note is inherited from the fork base.</p>' :
+    `<details><summary>Read the inherited note</summary><h2>${safe(inherited.title)}</h2><p>${safe(inherited.body)}</p></details>` : ''}
+  </section>`, links, true);
+}
+
+export function editNovelDetails(novel, links, { saved, submitted, submittedCover, photos = [] } = {}) {
   const editor = studioUrl(novel);
   const settings = editor + '/settings';
   const details = submitted ?? novel;
+  const coverBase = novel.owner ? memberUrl(novel.owner) : '/profile';
+  const coverNote = submittedCover
+    ? `<p>You selected <a href="${safe(postUrl(submittedCover, coverBase))}">${safe(submittedCover.alt)}</a> as the cover artwork.</p>`
+    : submitted?.coverPostId === null ? '<p>You selected no cover artwork.</p>' : '';
   return layout('Novel settings', `<section class="studio"><a href="${editor}">← Chapter studio</a>
 <h1>Novel settings</h1>
 ${saved ? '<p role="status">Novel details saved.</p>' : ''}
@@ -138,6 +277,7 @@ ${submitted ? '<p>This novel has a newer saved version. Copy your changes before
 <label>Novel title<input name="title" required maxlength="160" value="${safe(details.title)}"${submitted ? ' readonly' : ''}></label>
 <label>Synopsis<textarea name="synopsis" rows="5" maxlength="1500"${submitted ? ' readonly' : ''}>${safe(details.synopsis)}</textarea></label>
 ${!submitted && (photos.length || novel.coverPostId) ? coverSelect(photos, novel.coverPostId) : ''}
+${coverNote}
 ${submitted ? `<a href="${settings}">Open latest saved details</a>` : '<button class="button primary" type="submit">Save novel details</button>'}
 </form></section>`, links, true);
 }
@@ -269,6 +409,9 @@ export function editProfilePost(post, links, person, works = [], submitted) {
   const editor = person ? '/account/profile' : '/studio/profile';
   const path = editor + '/posts/' + post.id;
   const fields = submitted ?? post;
+  const relatedNote = submitted?.relatedWork
+    ? `<p>You linked <a href="${safe(submitted.relatedWork.path)}">${safe(submitted.relatedWork.title)}</a> as the related novel.</p>`
+    : submitted?.novelPath === '' ? '<p>You selected no related novel.</p>' : '';
   return layout(submitted ? 'Post changed' : 'Edit post', `<section class="studio profile">
 <a href="${editor}">← Profile studio</a><h1>${submitted ? 'Post changed' : 'Edit post'}</h1>
 ${submitted ? '<p>This post has a newer saved version. Copy your changes before opening it.</p>' : ''}
@@ -276,7 +419,7 @@ ${submitted ? '<p>This post has a newer saved version. Copy your changes before 
 <input type="hidden" name="revision" value="${safe(post.revision ?? '')}">
 <label>Caption<textarea name="body" rows="5" maxlength="2000"${submitted ? ' readonly' : ''}>${safe(fields.body)}</textarea></label>
 ${post.media ? `<label>Image description<input name="alt" maxlength="300" value="${safe(fields.alt)}" ${submitted ? 'readonly' : 'required'}></label>` : '<input type="hidden" name="alt" value="">'}
-${submitted ? '' : postWorkSelect(works, fields.novelPath)}
+${submitted ? relatedNote : postWorkSelect(works, fields.novelPath)}
 ${submitted ? `<a href="${path}">Open latest saved post</a>` : '<button class="button primary" type="submit">Save post</button>'}
 </form></section>`, links, true);
 }
@@ -349,10 +492,10 @@ ${chapterHeading(chapter, opening, 'h1', novel)}${readingControls}
 ${navigation}${chapterIllustration(chapter, opening)}${chapterProse(chapter, opening, true)}${chapterTurns}${discussionView(links.discussion)}</article>`, links);
 }
 
-export function draftPreview(chapter, links, { unsaved = false } = {}) {
+export function draftPreview(chapter, links, { unsaved = false, forkBase = false } = {}) {
   const opening = selectChapterOpening(chapter, links.novel);
   const notice = unsaved ? 'Unsaved preview. Your changes are still in the editor tab.' :
-    `Private draft preview · <a href="${studioUrl(links.novel)}?chapter=${chapter.slug}">Return to editor</a>`;
+    `${forkBase ? 'Private edition base' : 'Private draft preview'} · <a href="${studioUrl(links.novel)}?chapter=${chapter.slug}">Return to editor</a>`;
   return layout('Draft preview', `<article class="reader" data-reading-preview>
 <p class="notice">${notice}</p>
 ${chapterHeading(chapter, opening, 'h1', links.novel)}${readingControls}
@@ -370,52 +513,240 @@ ${submitted.illustration === true ? '<p>Illustration space selected.</p>' : ''}
 ${copy}<a href="${studioUrl(links.novel)}?chapter=${safe(slug)}">Open latest saved chapter</a></section>`, links, true);
 }
 
-export function studio(records, selected, links, message = '') {
+function chapterDifferences(left, right, { summary = 'Highlighted differences', leftLabel = 'Only on the left',
+  rightLabel = 'Only on the right', matchText = 'The saved paragraphs match.' } = {}) {
+  const { changes, coarse } = compareChapterParagraphs(left.body, right.body);
+  const side = (paragraphs, label, className) => paragraphs.length
+    ? `<div class="${className}"><h3>${label}</h3>${paragraphs.map(paragraph => `<p>${safe(paragraph)}</p>`).join('')}</div>` : '';
+  return `<details class="chapter-differences"><summary>${summary}</summary>
+  ${coarse ? '<p>The unmatched middle is shown as one block because this comparison exceeds the paragraph alignment limit.</p>' : ''}
+  ${changes.length ? changes.map(change => `<section class="chapter-difference">
+    ${side(change.left, leftLabel, 'difference-left')}
+    ${side(change.right, rightLabel, 'difference-right')}</section>`).join('') : `<p>${matchText}</p>`}</details>`;
+}
+
+export function studioAlternatives(record, links, left, right, { unsaved, composition } = {}) {
+  const editor = studioUrl(links.novel);
+  const { draft, alternatives = [], alternativeBases = [], revision, preferredAlternative } = record;
+  const preferred = preferredAlternative ?? 'draft';
+  const choices = [{ id: 'draft', name: 'Current saved draft', body: draft.body, revision },
+    ...alternatives.filter(choice => !choice.archived)];
+  const first = choices.find(choice => choice.id === left) ?? choices.find(choice => choice.id === preferred);
+  const otherChoices = choices.filter(choice => choice.id !== first.id);
+  const second = otherChoices.find(choice => choice.id === right) ?? otherChoices[0];
+  const comparison = new URLSearchParams({ chapter: draft.slug, view: 'alternatives',
+    left: first.id, ...(second ? { right: second.id } : {}) });
+  const snapshot = second && chapterReviewSnapshot(record, links.novel?.slug ?? '.original', first.id, second.id);
+  const reviewDownload = snapshot ? `<details><summary>Share for review</summary>
+  <p>Download just these two saved versions. Share the private file only with the reviewer you choose.</p>
+  <form method="post" action="${editor}?${safe(comparison)}&amp;alternative=review-download">
+  <input type="hidden" name="proof" value="${editionDigest(snapshot)}">
+  <button class="button" type="submit">Download review copy</button></form></details>` : '';
+
+  const management = (choice, action, label) =>
+    `<form method="post" action="${editor}?${safe(comparison)}&amp;alternative=${action}">
+    <input type="hidden" name="id" value="${choice.id}">
+    <input type="hidden" name="revision" value="${safe(choice.id === 'draft' ? revision : choice.revision)}">
+    <input type="hidden" name="preferred" value="${preferred}">
+    <button class="button" type="submit">${safe(label)}</button></form>`;
+  const archived = alternatives.filter(choice => choice.archived);
+  const history = choice => choice.history?.length ? `<details><summary>Saved revisions (${choice.history.length})</summary>
+    <ol reversed>${choice.history.slice().reverse().map(entry => {
+      const address = new URLSearchParams({ chapter: draft.slug, view: 'alternative-history',
+        id: choice.id, checkpoint: entry.revision });
+      const date = entry.recordedAt.slice(0, 19).replace('T', ' ') + ' UTC';
+      return `<li><a href="${editor}?${safe(address)}"><time datetime="${safe(entry.recordedAt)}">${safe(date)}</time></a></li>`;
+    }).join('')}</ol></details>` : '';
+  const options = current => choices.map(choice =>
+    `<option value="${choice.id}"${choice.id === current ? ' selected' : ''}>${safe(choice.name)}</option>`).join('');
+  // HTML discards the first newline immediately after a textarea start tag.
+  const editorText = body => (body.startsWith('\n') ? '\n' : '') + safe(body);
+  const pane = (choice, side) => {
+    if (!choice) return '<section><p>Create an alternative to start comparing.</p></section>';
+    const isDraft = choice.id === 'draft';
+    const text = `<label>${side} text<textarea name="body" rows="20" maxlength="180000" data-comparison-text="${choice.id}"${isDraft ? ' required' : ''}>${editorText(choice.body)}</textarea></label>`;
+    const base = choice.forkedFrom ?? alternativeBases.find(item => item.revision === choice.baseRevision)?.chapter;
+    return `<section><h2>${safe(choice.name)}</h2><p>${choice.body.match(/\S+/g)?.length ?? 0} words</p>
+    <form method="post" action="${editor}?${safe(comparison)}&amp;alternative=save" data-alternative-editor>
+    <input type="hidden" name="id" value="${choice.id}"><input type="hidden" name="revision" value="${choice.revision}">
+    ${isDraft ? `<input type="hidden" name="name" value="${safe(choice.name)}">`
+      : `<label>${side} name<input name="name" value="${safe(choice.name)}" maxlength="80" required></label>`}
+    ${text}<button class="button" type="submit">${isDraft ? 'Save draft' : 'Save ' + side.toLowerCase()}</button></form>
+    <div class="actions">
+    <button class="button" type="button" data-read-comparison hidden>Read ${side.toLowerCase()} version</button>
+    ${second ? `<button class="button" type="button" data-compose-selection hidden>Add ${side.toLowerCase()} selection</button>` : ''}
+    ${second ? `<button class="button" type="button" data-copy-selection hidden>Copy ${side.toLowerCase()} selection to ${side === 'Left' ? 'right' : 'left'}</button>` : ''}
+    ${!isDraft ? `<form method="post" action="${editor}?${safe(comparison)}&amp;alternative=edit-draft">
+    <input type="hidden" name="id" value="${choice.id}">
+    <input type="hidden" name="revision" value="${choice.revision}">
+    <input type="hidden" name="draftRevision" value="${safe(revision)}">
+    <button class="button" type="submit">Open ${safe(choice.name)} in editor</button></form>` : ''}
+    ${choice.id === preferred ? '<p>Preferred version</p>' : management(choice, 'prefer', 'Prefer ' + side.toLowerCase())}
+    ${!isDraft && choice.id !== preferred ? management(choice, 'archive', 'Archive ' + side.toLowerCase()) : ''}
+    </div>
+    ${base ? `<details><summary>Read fork base</summary>
+    ${choice.forkedFrom ? `<p>Saved alternative: ${safe(choice.forkedFrom.name)}</p>` : ''}
+    <label>Original text<textarea rows="12" readonly>${editorText(base.body)}</textarea></label></details>` : ''}
+    ${history(choice)}</section>`;
+  };
+  return layout('Chapter alternatives', `<section class="studio"><p><a href="${editor}?chapter=${draft.slug}">← Chapter editor</a></p>
+  <h1>Chapter alternatives</h1><p>${safe(draft.title)}</p>
+  ${unsaved ? `<section class="notice"><h2>${unsaved.length === 2 ? 'Comparison changed' : 'Alternative changed'}</h2>
+  <p>Review the latest saved versions below. You can load your unsaved edits or copy the passages you want to keep. Save or copy your edits before leaving this page.</p>
+  ${unsaved.map(({ id, name, body }, index) => {
+    const side = unsaved.length === 1 ? '' : index === 0 ? 'left ' : 'right ';
+    const saved = choices.find(choice => choice.id === id);
+    return `<div data-comparison-recovery>
+    <label>Unsaved ${side}name<input value="${safe(name)}" readonly></label>
+    <label>Unsaved ${side}text<textarea rows="10" readonly>${editorText(body)}</textarea></label>
+    ${saved && saved.name !== name ? `<p>Latest saved name: ${safe(saved.name)}</p>` : ''}
+    ${saved ? chapterDifferences(saved, { body }, {
+      summary: `Compare unsaved ${side}edit with the latest saved version`,
+      leftLabel: 'Latest saved text', rightLabel: 'Unsaved text', matchText: 'The paragraphs match.'
+    }) : ''}
+    ${id === first.id || id === second?.id ? `<button class="button" type="button" data-load-recovery="${id}" hidden>Load unsaved ${side}edit</button>` : ''}
+    <p role="status"></p></div>`;
+  }).join('')}</section>` : ''}
+  <form method="post" action="${editor}?chapter=${draft.slug}&amp;alternative=fork" class="actions">
+  <input type="hidden" name="revision" value="${safe(revision)}">
+  <label>New alternative name<input name="name" maxlength="80" required></label>
+  <label><span id="alternative-source-label">Start from</span><select name="from" aria-labelledby="alternative-source-label"><option value="saved">Current saved draft</option><option value="empty">Empty draft</option>
+  ${choices.filter(choice => choice.id !== 'draft').map(choice =>
+    `<option value="${choice.id}:${choice.revision}">Saved alternative: ${safe(choice.name)}</option>`).join('')}</select></label>
+  <button class="button" type="submit">Create alternative</button></form>
+  ${second ? `<form method="get" action="${editor}" class="actions">
+  <input type="hidden" name="chapter" value="${draft.slug}"><input type="hidden" name="view" value="alternatives">
+  <label>Left version<select name="left">${options(first.id)}</select></label>
+  <label>Right version<select name="right">${options(second.id)}</select></label>
+  <button class="button" type="submit">Compare versions</button></form>` : ''}
+  ${second ? '<label class="illustration-option"><input type="checkbox" data-sync-comparison> Scroll versions together</label>' : ''}
+  ${second ? `<form method="post" action="${editor}?${safe(comparison)}&amp;alternative=save-both"
+    data-save-both-alternatives hidden><button class="button" type="submit">${first.id === 'draft' || second.id === 'draft'
+      ? 'Save draft and alternative' : 'Save both alternatives'}</button></form>` : ''}
+  <div class="chapter-alternatives" data-comparison-chapter="${draft.slug}">${pane(first, 'Left')}${pane(second, 'Right')}</div>
+  <dialog class="comparison-reader" aria-labelledby="comparison-reader-title">
+    <header><h2 id="comparison-reader-title"></h2>
+    <form method="dialog"><button class="button" autofocus>Back to comparison</button></form></header>
+    <article data-comparison-reading-text tabindex="0" aria-label="Version text"></article>
+  </dialog>
+  ${second ? '<p role="status" data-copy-status></p>' : ''}
+  ${second || composition ? `<details data-composition${composition ? ' open' : ''}>
+  <summary>Combine into a new alternative</summary>
+  ${composition ? '<p class="notice">The chapter changed or reached its alternative limit. Your unsaved composition is below.</p>' : ''}
+  <form method="post" action="${editor}?${safe(comparison)}&amp;alternative=compose" data-compose-alternative${composition ? ' data-unsaved-composition' : ''}>
+  <input type="hidden" name="revision" value="${safe(revision)}">
+  <label>Combined alternative name<input name="name" maxlength="80" value="${safe(composition?.name ?? '')}" required></label>
+  <label>Combined text<textarea name="body" rows="12" maxlength="180000" required>
+${safe(composition?.body ?? '')}</textarea></label>
+  <p role="status" data-compose-status></p>
+  <button class="button" type="submit">Save combined alternative</button>
+  </form></details>` : ''}
+  ${second ? `<button class="button" type="button" data-preview-differences hidden>Compare current edits</button>
+  <p data-preview-differences-status role="status"></p>
+  <dialog class="comparison-reader comparison-difference-preview" aria-labelledby="comparison-difference-title">
+    <header><h2 id="comparison-difference-title">Current paragraph differences</h2>
+    <form method="dialog"><button class="button" autofocus>Back to comparison</button></form></header>
+    <article data-preview-differences-result tabindex="0" aria-label="Paragraph differences"></article>
+  </dialog>
+  ${chapterDifferences(first, second, { summary: 'Highlighted differences in saved versions' })}` : ''}
+  ${reviewDownload}
+  ${archived.length ? `<details><summary>Archived alternatives (${archived.length})</summary><ul>${archived.map(choice =>
+    `<li>${safe(choice.name)}${management(choice, 'restore', 'Restore ' + choice.name)}${history(choice)}</li>`).join('')}</ul></details>` : ''}
+  </section>`, links, true);
+}
+
+export function studioAlternativeHistory(record, alternative, checkpoint, links) {
+  const editor = studioUrl(links.novel);
+  const comparison = new URLSearchParams({ chapter: record.draft.slug, view: 'alternatives',
+    right: alternative.id });
+  return layout('Saved revision', `<section class="studio"><p><a href="${editor}?${safe(comparison)}">← Chapter alternatives</a></p>
+  <h1>Saved revision</h1><p>${safe(checkpoint.name)}</p>
+  <label>Saved text<textarea rows="20" readonly>
+${safe(checkpoint.body)}</textarea></label>
+  ${alternative.archived ? '<p>Restore the archived alternative before applying an earlier revision.</p>' :
+    `<form method="post" action="${editor}?${safe(comparison)}&amp;alternative=restore-checkpoint">
+    <input type="hidden" name="id" value="${alternative.id}">
+    <input type="hidden" name="revision" value="${alternative.revision}">
+    <input type="hidden" name="checkpoint" value="${checkpoint.revision}">
+    <p>This restores the saved text and name as a new revision. The current text remains in history.</p>
+    <button class="button" type="submit">Restore as new revision</button></form>`}
+  </section>`, links, true);
+}
+
+export function studio(records, selected, links, message = '', { loadedAlternative, recoveredDraft } = {}) {
   const novel = links.novel;
   const editor = studioUrl(novel);
   const chapter = selected?.draft;
-  const sample = chapter ?? { number: null, title: 'Chapter title' };
+  const fields = recoveredDraft ?? chapter;
+  const unsavedCopy = loadedAlternative || recoveredDraft;
+  const draftReview = selected && chapterReviewSnapshot(selected, novel?.slug ?? '.original', 'draft');
+  const editorText = loadedAlternative?.body ?? fields?.body ?? '';
+  const sample = fields ?? { number: null, title: 'Chapter title' };
   const openingLabel = opening => opening[0].toUpperCase() + opening.slice(1);
   const openingOptions = Object.keys(chapterOpenings).map(opening =>
-    `<option value="${opening}"${chapter?.opening === opening ? ' selected' : ''}>${openingLabel(opening)}</option>`).join('');
+    `<option value="${opening}"${fields?.opening === opening ? ' selected' : ''}>${openingLabel(opening)}</option>`).join('');
   const openingExamples = Object.keys(chapterOpenings).map(opening =>
     `<section class="opening-example"><div class="opening-example-label"><h2>${openingLabel(opening)}</h2>
-<button type="button" class="button" data-choose-opening="${opening}" aria-pressed="${chapter?.opening === opening}" hidden>Use ${openingLabel(opening)}</button></div>
+<button type="button" class="button" data-choose-opening="${opening}" aria-pressed="${fields?.opening === opening}" hidden>Use ${openingLabel(opening)}</button></div>
 ${chapterHeading(sample, opening, 'h3')}</section>`).join('');
   const chapterList = records.map(record => {
     const current = record.draft.slug === chapter?.slug ? ' aria-current="page"' : '';
     const state = record.hasUnpublishedChanges ? 'Published · unpublished changes' :
       record.published ? 'Published' : 'Private draft';
-    return `<li><a href="${editor}?chapter=${record.draft.slug}"${current}>${safe(record.draft.title)}</a>
+    return `<li data-chapter-number="${record.draft.number}"><a href="${editor}?chapter=${record.draft.slug}"${current}>${safe(record.draft.title)}</a>
 <small class="publication-state">${state}</small></li>`;
   }).join('');
   return layout('Author studio', `<section class="studio"><a href="${bookUrl(novel)}">← Chapter index</a><h1>Author studio</h1>
 ${novel ? `<h2>${safe(novel.title)}</h2>` : ''}<p class="actions">${novel?.owner ?
     '<a href="/account/novels">Manage novels</a><a href="/account/profile">Profile studio</a>' :
     '<a href="/studio/novels">Manage novels</a><a href="/studio/profile">Profile studio</a><a href="/studio/accounts">Invite a reader</a>'}
-${novel ? `<a href="${editor}/settings">Novel settings</a>` : ''}</p>
+  ${novel ? `<a href="${editor}/settings">Novel settings</a>` : ''}<a href="${editor}?view=worldbuilding">Worldbuilding</a>${records.length ? `
+  <a href="${editor}?view=draft-export&amp;draftSet=current">Download saved drafts</a>
+  <a href="${editor}?view=draft-export">Download preferred versions</a>` : ''}${novel?.importedManuscript ? ` <a href="${editor}?view=import-source">Download imported source</a>` : ''}</p>
 ${message ? `<p role="status" class="notice">${safe(message)}</p>` : ''}
+${recoveredDraft ? `<section class="notice"><h2>Chapter changed in another session</h2>
+<p>Your edits are in the editor below. Saving replaces the private draft. The published chapter stays as it is.</p>
+<p>Latest saved: ${chapterName(chapter)} · ${safe(chapter.title)} · ${safe(chapter.opening ?? 'automatic')} opening${chapter.illustration ? ' · illustration space reserved' : ''}</p>
+${chapterDifferences(chapter, recoveredDraft, { summary: 'Compare with the latest saved draft',
+  leftLabel: 'Latest saved text', rightLabel: 'Your recovered text', matchText: 'The paragraphs match.' })}
+<form method="get" action="${editor}" data-discard-draft-copy>
+<input type="hidden" name="chapter" value="${chapter.slug}">
+<button class="button" type="submit">Discard recovery and open saved draft</button></form></section>` : ''}
+${loadedAlternative ? `<div class="notice"><p role="status">Unsaved text from ${safe(loadedAlternative.name)}. Save draft to replace the current draft.</p>
+<form method="get" action="${editor}" data-discard-draft-copy>
+<input type="hidden" name="chapter" value="${chapter.slug}">
+<input type="hidden" name="view" value="alternatives">
+<button class="button" type="submit">Discard unsaved copy</button></form></div>` : ''}
 <div class="studio-layout"><aside><h2>Chapters</h2><p><a href="${editor}">New chapter</a></p>
-${records.length ? `<ul>${chapterList}</ul>` : '<p>No chapters yet.</p>'}</aside>
-<div><form method="post" action="${editor}" rel="noopener">
+${records.length ? `<div class="index-search" data-studio-chapter-search hidden>
+<label for="studio-chapter-search">Find a draft or chapter</label>
+<input type="search" id="studio-chapter-search" placeholder="Title or chapter number" autocomplete="off">
+</div><p class="index-status" role="status" data-studio-chapter-status></p>
+<ul data-studio-chapter-list>${chapterList}</ul>` : '<p>No chapters yet.</p>'}</aside>
+<div><form method="post" action="${editor}" rel="noopener"${unsavedCopy ? ' data-unsaved-draft-copy' : ''}>
 <input type="hidden" name="revision" value="${safe(selected?.revision)}">
-<div class="fields"><label>Chapter number<input name="number" type="number" min="0" max="10000" required value="${safe(chapter?.number)}"></label>
+<div class="fields"><label>Chapter number<input name="number" type="number" min="0" max="10000" required value="${safe(fields?.number)}"></label>
 <label>Chapter URL slug<input name="slug" required maxlength="96" pattern="[a-z0-9]+(-[a-z0-9]+)*" ${chapter ? 'readonly' : ''} value="${safe(chapter?.slug)}"></label></div>
-<label>Title<input name="title" required maxlength="160" value="${safe(chapter?.title)}"></label>
+<label>Title<input name="title" required maxlength="160" value="${safe(fields?.title)}"></label>
 <label>Chapter opening<select name="opening"><option value="">Automatic</option>${openingOptions}</select></label>
 <details class="opening-comparison" data-opening-comparison>
 <summary>Compare chapter openings</summary>${openingExamples}</details>
-<label class="illustration-option"><input type="checkbox" name="illustration" value="yes"${chapter?.illustration === true ? ' checked' : ''}> Reserve space for a chapter illustration</label>
-<label>Load manuscript file<input type="file" accept=".txt,.md,text/plain,text/markdown" data-import></label>
+<label class="illustration-option"><input type="checkbox" name="illustration" value="yes"${fields?.illustration === true ? ' checked' : ''}> Reserve space for a chapter illustration</label>
+<label>Load manuscript file<input type="file" accept=".txt,.md,text/plain,text/markdown" data-import="body"></label>
 <p data-file-status role="status"></p>
-<label>Chapter text<textarea name="body" rows="16" required maxlength="180000">${safe(chapter?.body)}</textarea></label>
+<label>Chapter text<textarea name="body" rows="16" required maxlength="180000">${editorText.startsWith('\n') ? '\n' : ''}${safe(editorText)}</textarea></label>
 <p>Use blank lines between paragraphs. A line of three asterisks makes a scene break.</p>
-<div class="actions"><button class="button" name="intent" value="draft">Save draft</button>
+<div class="actions"><button class="button" name="intent" value="draft">${recoveredDraft ? 'Save recovered draft' : 'Save draft'}</button>
 <button class="button" name="intent" value="preview" formtarget="_blank">Preview unsaved chapter</button>
-<button class="button primary" name="intent" value="publish">Publish chapter</button>
-${chapter ? `<a href="${editor}?chapter=${chapter.slug}&amp;view=preview">Preview saved draft</a>` : ''}
+${unsavedCopy ? '' : '<button class="button primary" name="intent" value="publish">Publish chapter</button>'}
+${chapter ? `<a href="${editor}?chapter=${chapter.slug}&amp;view=preview">Preview saved draft</a>
+<a href="${editor}?chapter=${chapter.slug}&amp;view=alternatives">Chapter alternatives</a>` : ''}
+${selected?.sourceDigest ? `<a href="${editor}?chapter=${chapter.slug}&amp;view=fork-base">Preview edition base</a>` : ''}
 ${selected?.published ? `<a href="${chapterUrl(selected.published, novel)}">View published chapter</a>` : ''}</div>
 </form>
+${draftReview ? `<form method="post" action="${editor}?chapter=${chapter.slug}&amp;view=review-draft&amp;alternative=review-download">
+<input type="hidden" name="proof" value="${editionDigest(draftReview)}">
+<button class="button" type="submit">Download saved draft for review</button></form>` : ''}
 ${selected?.published ? `<details class="unpublish"><summary>Take the chapter offline</summary>
 <form method="post" action="${editor}"><input type="hidden" name="slug" value="${chapter.slug}">
 <input type="hidden" name="revision" value="${safe(selected.revision)}">

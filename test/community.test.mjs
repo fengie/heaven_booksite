@@ -60,10 +60,44 @@ test('invited accounts can discuss published chapters and posts within their own
   assert.equal((await post(novelEditor, { ...chapter, intent: 'draft' }, { cookie })).status, 303);
   assert.equal((await fetch(url + novelPage)).status, 404);
   assert.equal((await fetch(url + novelEditor + '?chapter=sample', { headers: { cookie: secondCookie } })).status, 404);
+  const memberDraft = novelEditor + '?view=draft-export';
+  const memberExport = await fetch(url + memberDraft, { headers: { cookie } });
+  assert.equal(memberExport.status, 200);
+  assert.match(await memberExport.text(), /Synthetic chapter[\s\S]*Example\./);
+  const foreignDraft = await fetch(url + memberDraft, { headers: { cookie: secondCookie } });
+  assert.equal(foreignDraft.status, 404);
+  assert.equal(foreignDraft.headers.get('content-disposition'), null);
+  assert.doesNotMatch(await foreignDraft.text(), /Synthetic chapter|Example\./);
   assert.equal((await fetch(url + '/studio/novels/reader-story', { headers: { authorization } })).status, 404);
+  const foreignEdition = '/account/novels?view=editions&left=reader-story&right=.original&leftChapter=sample';
+  for (const session of [cookie, secondCookie]) {
+    const denied = await fetch(url + foreignEdition, { headers: { cookie: session } });
+    assert.equal(denied.status, 400);
+    assert.doesNotMatch(await denied.text(), /An invited novel|Synthetic chapter/);
+  }
+  assert.equal((await fetch(url + foreignEdition.replace('/account/', '/studio/'),
+    { headers: { authorization } })).status, 400);
+  assert.equal((await post('/account/novels', { ...novel, slug: 'foreign-fork', forkFrom: 'reader-story' },
+    { cookie: secondCookie })).status, 404);
   assert.equal((await post(novelEditor, { ...chapter, intent: 'publish' }, { cookie: secondCookie })).status, 404);
   const editor = await (await fetch(url + novelEditor + '?chapter=sample', { headers: { cookie } })).text();
   const revision = editor.match(/name="revision" value="([^"]+)"/)[1];
+  const memberFork = await post(novelEditor + '?chapter=sample&alternative=fork',
+    { revision, name: 'Member review alternative', from: 'saved' }, { cookie });
+  assert.equal(memberFork.status, 303);
+  const selection = new URL(memberFork.headers.get('location'), url);
+  selection.searchParams.set('left', 'draft');
+  const comparison = await (await fetch(selection, { headers: { cookie } })).text();
+  const proof = comparison.match(/name="proof" value="([a-f0-9]{64})"/)[1];
+  const download = selection.pathname + selection.search + '&alternative=review-download';
+  const ownCopy = await post(download, { proof }, { cookie });
+  assert.equal(ownCopy.status, 200);
+  assert.equal((await ownCopy.json()).versions[1].name, 'Member review alternative');
+  const foreignCopy = await post(download, { proof }, { cookie: secondCookie });
+  assert.equal(foreignCopy.status, 404);
+  assert.equal(foreignCopy.headers.get('content-disposition'), null);
+  assert.doesNotMatch(await foreignCopy.text(), /Member review alternative/);
+
   assert.equal((await post(novelEditor, { ...chapter, body: 'Independent member chapter.', intent: 'publish', revision }, { cookie })).status, 303);
   assert.match(await (await fetch(url + novelPage)).text(), /href="\/people\/reader-one">Reader &lt;one&gt;/);
   assert.match(await (await fetch(url + novelPage + '/read/sample')).text(), /Independent member chapter/);
@@ -122,6 +156,22 @@ test('invited accounts can discuss published chapters and posts within their own
   assert.equal((await post(postEditor, {
     body: 'A separate authored post.', alt: '', revision: '', novelPath: 'https://other.test'
   }, { cookie })).status, 400);
+  const loadedPost = await (await fetch(url + postEditor, { headers: { cookie } })).text();
+  const postRevision = loadedPost.match(/name="revision" value="([^"]*)"/)[1];
+  const update = { body: 'A newer saved caption.', alt: '', revision: postRevision, novelPath: novelPage };
+  assert.equal((await post(postEditor, update, { cookie })).status, 303);
+  const staleLink = await post(postEditor, { ...update, body: 'An unsaved caption.' }, { cookie });
+  assert.equal(staleLink.status, 409);
+  const postConflict = await staleLink.text();
+  assert.match(postConflict, /You linked <a href="\/novels\/reader-story">Revised member novel<\/a>/);
+  assert.match(postConflict, /readonly>An unsaved caption\./);
+  assert.doesNotMatch(postConflict, /Save post/);
+  const staleUnlink = await post(postEditor, { ...update, novelPath: '' }, { cookie });
+  assert.equal(staleUnlink.status, 409);
+  assert.match(await staleUnlink.text(), /You selected no related novel\./);
+  const unchangedPost = await (await fetch(url + memberPost)).text();
+  assert.match(unchangedPost, /A newer saved caption\./);
+  assert.match(unchangedPost, /Related novel <a href="\/novels\/reader-story">Revised member novel/);
   const artwork = new FormData();
   artwork.set('body', '');
   artwork.set('alt', 'Member artwork');
@@ -136,6 +186,15 @@ test('invited accounts can discuss published chapters and posts within their own
   const changes = { ...details, revision: coverRevision };
   assert.equal((await post(settings, { ...changes, coverPostId: postPath.split('/').at(-1) }, { cookie })).status, 400);
   assert.equal((await post(settings, { ...changes, coverPostId }, { cookie })).status, 303);
+  const staleCover = await post(settings, { ...changes, title: 'Unsaved title', coverPostId }, { cookie });
+  assert.equal(staleCover.status, 409);
+  const conflict = await staleCover.text();
+  assert.ok(conflict.includes(`href="${coverPath}">Member artwork</a>`));
+  assert.match(conflict, /value="Unsaved title" readonly/);
+  assert.doesNotMatch(conflict, /Save novel details/);
+  const staleClear = await post(settings, { ...changes, coverPostId: '' }, { cookie });
+  assert.equal(staleClear.status, 409);
+  assert.match(await staleClear.text(), /You selected no cover artwork\./);
   const covered = await (await fetch(url + novelPage)).text();
   assert.ok(covered.includes(`src="${coverPath}/image.webp" alt="Member artwork"`));
   assert.equal((await fetch(url + coverPath + '/image.webp')).headers.get('content-type'), 'image/webp');
