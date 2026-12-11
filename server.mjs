@@ -185,7 +185,7 @@ export async function readOwnerToken(environment = process.env) {
 }
 
 export function createBooksite({ directory, origin, ownerToken, allowLoopbackPreview = false, links = {}, sourceSha = null,
-  googleDrive = {}, accessMode = 'public' }) {
+  googleDrive = {}, accessMode = 'public', ownerOrigin }) {
   if (!['public', 'guest', 'invite-only'].includes(accessMode)) throw Error('Invalid Booksite access mode.');
   const inviteOnly = accessMode === 'invite-only';
   const appOnly = accessMode !== 'public';
@@ -222,6 +222,11 @@ export function createBooksite({ directory, origin, ownerToken, allowLoopbackPre
   if (expected && !originUrl) throw Error('The studio requires an exact HTTPS origin outside a loopback preview.');
   const publicOrigin = originUrl?.protocol === 'https:' ? originUrl : null;
   if (appOnly && !publicOrigin) throw Error('App-only Booksite requires an exact HTTPS origin.');
+  const privateStudio = ownerOrigin === undefined ? null : URL.parse(ownerOrigin);
+  if (ownerOrigin !== undefined && (!privateStudio || privateStudio.protocol !== 'https:' ||
+      privateStudio.href !== privateStudio.origin + '/' || privateStudio.origin === publicOrigin?.origin ||
+      !['127.0.0.1', 'localhost', '[::1]'].includes(privateStudio.hostname)))
+    throw Error('The private studio requires a distinct loopback HTTPS origin.');
   const accessHeaders = appOnly ? { ...noStore, 'X-Robots-Tag': 'noindex, nofollow' } : {};
   const bulkImport = createBulkWorkspace({ ...googleDrive, origin: publicOrigin?.origin });
   const community = createCommunity(directory, ownerToken, Boolean(publicOrigin));
@@ -256,8 +261,11 @@ export function createBooksite({ directory, origin, ownerToken, allowLoopbackPre
       const reading = request.method === 'GET' || request.method === 'HEAD';
       const writing = request.method === 'POST';
       const sameOrigin = originUrl && request.headers.origin === originUrl.origin;
+      const ownerHost = !privateStudio || request.headers.host?.toLowerCase() === privateStudio.host;
+      const ownerWrite = privateStudio ? ownerHost && request.headers.origin === privateStudio.origin : sameOrigin;
       let memberSession;
-      const member = () => memberSession ??= community.session(request.headers.cookie);
+      const member = () => memberSession ??= community.session(request.headers.cookie)
+        .then(person => !ownerHost && person?.handle === 'owner' ? null : person);
       const allowRead = () => failure(405, 'Method unavailable', 'Open the page to read.', { Allow: 'GET, HEAD' });
       const discuss = async (links, render, targetOwner = 'owner') => {
         if (!community.enabled) return reading ? send(200, render(links), noStore) : allowRead();
@@ -778,12 +786,12 @@ export function createBooksite({ directory, origin, ownerToken, allowLoopbackPre
         const authorization = request.headers.authorization;
         const credential = authorization?.startsWith('Basic ') && authorization.length < 512
           ? Buffer.from(authorization.slice(6), 'base64').toString('utf8') : '';
-        if (!timingSafeEqual(digest(credential), expected))
+        if (!ownerHost || !timingSafeEqual(digest(credential), expected))
           return failure(401, 'Author studio', 'Sign in with the owner credentials.',
             { 'WWW-Authenticate': 'Basic realm="Shattered Dao Heart studio", charset="UTF-8"' });
         if (!reading && request.method !== 'POST')
           return failure(405, 'Method unavailable', 'Use the author studio to submit changes.', { Allow: 'GET, HEAD, POST' });
-        if (writing && !sameOrigin)
+        if (writing && !ownerWrite)
           return failure(403, 'Request refused', 'Open the author studio from the main site before submitting.');
         if (route === '/studio/accounts') {
           if (reading) return send(200, inviteStudio(navigation), noStore);
@@ -827,7 +835,8 @@ export function createBooksite({ directory, origin, ownerToken, allowLoopbackPre
         if (!community.enabled) return failure(404, 'Page not found', 'This site is serving the reader.');
         if (reading && route === '/account') return send(200, signInPage(await member(), navigation), noStore);
         if (!writing || !['/account', '/account/sign-out'].includes(route)) return allowRead();
-        if (!sameOrigin) return failure(403, 'Request refused', 'Sign in from this site.');
+        if (!sameOrigin && !(privateStudio && ownerWrite))
+          return failure(403, 'Request refused', 'Sign in from this site.');
         if (route === '/account/sign-out')
           return send(303, '', { ...noStore, 'Set-Cookie': await community.endSession(request.headers.cookie), Location: '/account' });
         const form = await readFields(request, 2048);
@@ -836,7 +845,8 @@ export function createBooksite({ directory, origin, ownerToken, allowLoopbackPre
         const retryAfter = signInLimit.attempt(memberHandle.test(handle) ? handle : '');
         if (retryAfter) return failure(429, 'Try again later', 'Too many sign-in attempts. Wait before trying again.',
           { 'Retry-After': String(retryAfter) });
-        const cookie = await community.authenticate(handle, key, request.headers.cookie);
+        const cookie = handle === 'owner' && !ownerHost ? null :
+          await community.authenticate(handle, key, request.headers.cookie);
         if (!cookie) return failure(401, 'Sign-in failed', 'Check the handle and access key.');
         signInLimit.accepted(handle);
         return send(303, '', { ...noStore, 'Set-Cookie': cookie, Location: '/account' });
@@ -931,6 +941,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
   const site = createBooksite({
     directory,
     origin, ownerToken: await readOwnerToken(), sourceSha, accessMode: process.env.BOOKSITE_ACCESS_MODE,
+    ownerOrigin: process.env.BOOKSITE_OWNER_ORIGIN || undefined,
     googleDrive: { clientId: process.env.BOOKSITE_GOOGLE_CLIENT_ID, clientSecret: process.env.BOOKSITE_GOOGLE_CLIENT_SECRET },
     allowLoopbackPreview: sourceSha === null && host === '127.0.0.1',
     links: { author: process.env.BOOKSITE_AUTHOR_URL || 'https://linktr.ee/YouHuiWuGui',

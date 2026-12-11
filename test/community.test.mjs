@@ -1,11 +1,71 @@
 import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
+import { request } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import sharp from 'sharp';
 import { createBooksite } from '../server.mjs';
 import { checkDeployedRevision } from '../scripts/check-deployed-revision.mjs';
+
+test('direct hosting keeps owner access on the private HTTPS origin', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'booksite-private-studio-'));
+  const ownerToken = 'synthetic-private-studio-owner-token';
+  const origin = 'https://192.0.2.15';
+  const ownerOrigin = 'https://localhost:14443';
+  const authorization = 'Basic ' + Buffer.from('owner:' + ownerToken).toString('base64');
+  const options = { directory, ownerToken, origin, accessMode: 'guest' };
+  assert.throws(() => createBooksite({ ...options, ownerOrigin: origin }), /distinct loopback/);
+  const server = createBooksite({ ...options, ownerOrigin });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(async () => {
+    await new Promise(resolve => server.close(resolve));
+    await rm(directory, { recursive: true, force: true, maxRetries: 3 });
+  });
+  const url = 'http://127.0.0.1:' + server.address().port;
+  const local = { host: 'localhost:14443', origin: ownerOrigin };
+  const remote = { host: '192.0.2.15', origin };
+  const send = (path, headers, fields) => new Promise((resolve, reject) => {
+    const req = request(url + path, {
+      method: fields ? 'POST' : 'GET',
+      headers: fields ? { ...headers, 'content-type': 'application/x-www-form-urlencoded' } : headers,
+    }, async response => {
+      try {
+        const chunks = [];
+        for await (const chunk of response) chunks.push(chunk);
+        const resultHeaders = new Headers();
+        for (const [name, value] of Object.entries(response.headers)) {
+          if (value !== undefined) resultHeaders.set(name, Array.isArray(value) ? value[0] : value);
+        }
+        resolve(new Response(Buffer.concat(chunks), { status: response.statusCode, headers: resultHeaders }));
+      } catch (error) { reject(error); }
+    });
+    req.on('error', reject);
+    req.end(fields ? new URLSearchParams(fields).toString() : undefined);
+  });
+  const get = (path, headers) => send(path, headers);
+  const post = (path, fields, headers) => send(path, headers, fields);
+  assert.equal((await get('/studio', { ...remote, authorization })).status, 401);
+  assert.equal((await get('/studio', { ...local, authorization })).status, 200);
+  const chapter = { slug: 'direct-fixture', number: '1', title: 'Direct hosting fixture',
+    body: 'Synthetic chapter.', revision: '', intent: 'publish' };
+  assert.equal((await post('/studio', chapter, { ...local, authorization, origin })).status, 403);
+  assert.equal((await post('/studio', chapter, { ...local, authorization })).status, 303);
+  assert.equal((await get('/read/direct-fixture', remote)).status, 200);
+  const ownerLogin = { handle: 'owner', key: ownerToken };
+  assert.equal((await post('/account', ownerLogin, remote)).status, 401);
+  const session = await post('/account', ownerLogin, local);
+  assert.equal(session.status, 303);
+  const cookie = session.headers.get('set-cookie').split(';')[0];
+  assert.equal((await post('/read/direct-fixture', { intent: 'comment', body: 'Private owner session' },
+    { ...remote, cookie })).status, 401);
+  const invite = await post('/studio/accounts', { handle: 'local-reader', name: 'Test Reader' },
+    { ...local, authorization });
+  assert.equal(invite.status, 201);
+  const key = (await invite.text()).match(/<code>([a-zA-Z0-9_-]{32})<\/code>/)?.[1];
+  assert.ok(key);
+  assert.equal((await post('/account', { handle: 'local-reader', key }, remote)).status, 303);
+});
 
 test('an invite-only server starts with no anonymous library or media access', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'booksite-invite-only-'));
