@@ -73,6 +73,20 @@ test('disconnect or reconnect invalidates an in-progress authorization for that 
   }
 });
 
+test('disconnect with the original cookie also invalidates a completed authorization', async () => {
+  const auth = createDriveAuthorization({ ...base, fetchImpl: async () => token() });
+  const first = auth.start('');
+  const other = auth.start('');
+  const completed = await auth.complete(callback(first), cookieHeader(first));
+  const unrelated = await auth.complete(callback(other), cookieHeader(other));
+  assert.equal(auth.accessToken(cookieHeader(completed)), 'fixture-access');
+
+  // The disconnect arrived before the browser received the rotated cookie.
+  assert.match(auth.disconnect(cookieHeader(first)), /Max-Age=0/);
+  assert.equal(auth.accessToken(cookieHeader(completed)), null);
+  assert.equal(auth.accessToken(cookieHeader(unrelated)), 'fixture-access');
+});
+
 test('denied consent, expired state, duplicate callback parameters and missing configuration fail closed', async () => {
   let clock = 0;
   const auth = createDriveAuthorization({ ...base, now: () => clock, fetchImpl: async () => assert.fail('Unexpected exchange') });

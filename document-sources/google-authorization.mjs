@@ -93,6 +93,8 @@ export function createDriveAuthorization({ clientId, clientSecret, origin,
     if (browser) {
       const id = key(browser);
       sessions.delete(id);
+      // A callback response may still be delivering the rotated cookie.
+      for (const [session, entry] of sessions) if (entry.initiatingBrowser === id) sessions.delete(session);
       for (const [state, entry] of pending) if (entry.browser === id) pending.delete(state);
     }
     return cookie('', 0);
@@ -186,7 +188,9 @@ export function createDriveAuthorization({ clientId, clientSecret, origin,
     if (pending.size + sessions.size >= MAX_SESSIONS) fail('DRIVE_SESSION_LIMIT');
     const fresh = random();
     const lifetime = Math.min(result.expires_in * 1000, MAX_SESSION_LIFETIME);
-    sessions.set(key(fresh), { token: result.access_token, expires: now() + lifetime });
+    sessions.set(key(fresh), {
+      token: result.access_token, expires: now() + lifetime, initiatingBrowser: exchange.browser,
+    });
     return { cookie: cookie(fresh, Math.floor(lifetime / 1000)) };
   }
 
