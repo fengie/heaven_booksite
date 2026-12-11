@@ -22,4 +22,9 @@ test('every Booksite file copied into the image is present in the allowlisted bu
   assert.ok(files?.length);
   for (const path of files)
     assert.ok(context.includes('!' + path), `${path} is excluded from the Docker build context`);
+  for (const file of files.filter(path => path.endsWith('.mjs'))) {
+    const source = readFileSync(new URL('../' + file, import.meta.url), 'utf8');
+    for (const [, dependency] of source.matchAll(/\b(?:from|import)\s*['"]\.\/([\w.-]+\.mjs)['"]/g))
+      assert.ok(files.includes(dependency), file + ' imports ' + dependency + ', which is missing from the image');
+  }
 });
