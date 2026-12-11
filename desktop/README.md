@@ -17,6 +17,8 @@ The build uses a disposable intermediate directory outside the checkout and remo
 
 On a Windows desktop with the Edge WebView2 Runtime installed, run the candidate executable with **--self-test-webview-exports**. Exit code zero confirms that WebView2 accepted both approved studio attachments, saved the exact synthetic bytes, and blocked the same file from an unrelated route. The Windows candidate workflow runs this check against the exact executable before preparing its ZIP. The check uses a disposable browser profile and in-memory responses. It does not open the Booksite backend or use an author account.
 
+When the project sets `BooksiteDefaultOrigin`, pass `-ExpectedBackendSourceSha` to the Windows build or set the `BOOKSITE_WINDOWS_BACKEND_SHA` environment variable. The hosted build reads the same name from the repository variables. Use the full source revision already verified at the served backend. The builder asks the packaged executable to check its compiled-in address over Windows-trusted HTTPS. It requires the expected service revision and uncached anonymous Studio denial before producing the candidate manifest. The hosted release path requires a configured default. Builds without an address can still produce local and CI candidates for verification. A successful build probe is separate from the signed-in receiving test.
+
 Verify a private connection from the receiving Windows machine before launching the app. Run the candidate from PowerShell with the approved HTTPS origin and the expected H1 source revision:
 
 ~~~powershell
