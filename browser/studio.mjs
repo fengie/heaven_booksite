@@ -20,6 +20,52 @@ const dividerShape = locator => locator.evaluate(node => {
   return [mark.borderTopStyle, mark.borderLeftWidth, mark.transform];
 });
 
+test('edition comparison wraps long chapter titles on narrow screens', { timeout: 45000 }, async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'booksite-edition-title-'));
+  const ownerToken = randomBytes(24).toString('base64url');
+  const listener = createServer();
+  let browser;
+  t.after(async () => {
+    try {
+      await browser?.close();
+    } finally {
+      if (listener.listening) await new Promise(resolve => listener.close(resolve));
+      await rm(directory, { recursive: true, force: true, maxRetries: 3 });
+    }
+  });
+  await once(listener.listen(0, '127.0.0.1'), 'listening');
+  const origin = 'http://127.0.0.1:' + listener.address().port;
+  const site = createBooksite({ directory, origin, ownerToken, allowLoopbackPreview: true });
+  listener.on('request', site.listeners('request')[0]);
+  browser = await chromium.launch();
+  const context = await browser.newContext({
+    baseURL: origin, httpCredentials: { username: 'owner', password: ownerToken, origin },
+    viewport: { width: 320, height: 840 }
+  });
+  const page = await context.newPage();
+  await page.goto('/studio/novels');
+  await page.getByLabel('Novel URL slug').fill('comparison-edition');
+  await page.getByLabel('Novel title').fill('Comparison edition');
+  await page.getByRole('button', { name: 'Create novel' }).click();
+  await page.waitForURL('/studio/novels/comparison-edition');
+  const title = 'W'.repeat(160);
+  await page.getByLabel('Chapter number').fill('1');
+  await page.getByLabel('Chapter URL slug').fill('long-title');
+  await page.getByLabel('Title').fill(title);
+  await page.getByLabel('Chapter text').fill('The same private draft text appears in the comparison.');
+  await page.getByRole('button', { name: 'Save draft', exact: true }).click();
+  await page.waitForURL('/studio/novels/comparison-edition?chapter=long-title&status=draft');
+  await page.goto('/studio/novels?view=editions&left=.original&right=comparison-edition');
+  await page.locator('input[name="rightChapter"][value="long-title"]').check();
+  await page.getByRole('button', { name: 'Compare selected chapters' }).click();
+  await page.getByRole('heading', { name: 'Chapter 1 · ' + title, exact: true }).waitFor();
+  assert.equal(await page.getByLabel('Saved text').inputValue(), 'The same private draft text appears in the comparison.');
+  for (const width of [320, 1200]) {
+    await page.setViewportSize({ width, height: 840 });
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
+  }
+});
+
 test('the owner can upload, preview, publish and withdraw a chapter from a real browser', { timeout: 45000 }, async t => {
   const directory = await mkdtemp(join(tmpdir(), 'booksite-browser-'));
   const ownerToken = randomBytes(24).toString('base64url');
