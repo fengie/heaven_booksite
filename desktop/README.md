@@ -15,6 +15,23 @@ pwsh -NoProfile -File desktop/Build-Windows.ps1 -OutputDirectory "$env:TEMP\book
 
 The build uses a disposable intermediate directory outside the checkout and removes it after publish. The output contains the versioned executable, any required published dependencies, and a manifest with source revision and SHA-256 hashes. The packaged executable runs its headless policy tests before the build succeeds. The versioned portable preview is published through the existing Booksite main verification and Windows build jobs to [GitHub Releases](https://github.com/fengie/heaven_booksite/releases). Download the Windows ZIP and SHA256SUMS.txt, verify the archive digest, extract the entire ZIP, and launch HeavenBooksite.exe. Build provenance and payload hashes do not establish Authenticode signing or installation. The production installer, integrity-protected updater/rollback integration, real WebView2 interaction/keyboard/DPI tests, H2 connectivity and physical adoption remain tracked by #96. The publisher never replaces an existing tag or release asset; bump the desktop project version for the next release.
 
+### Connect the published v0.1.0 preview
+
+Download the ZIP and `SHA256SUMS.txt` from the [v0.1.0 release](https://github.com/fengie/heaven_booksite/releases/tag/v0.1.0). Check the ZIP's SHA-256 against the checksum before extracting it. With a trusted GitHub CLI, verify the exact Windows build provenance as well:
+
+```powershell
+gh attestation verify HeavenBooksite-v0.1.0-win-x64.zip `
+  --repo fengie/heaven_booksite `
+  --signer-workflow fengie/heaven_booksite/.github/workflows/booksite-windows.yml `
+  --source-ref refs/heads/main `
+  --source-digest 743e626f091486b1827e5387d88e8f5ad1cd78fc `
+  --deny-self-hosted-runners --predicate-type https://slsa.dev/provenance/v1
+```
+
+Extract the entire ZIP and open `HeavenBooksite.exe`. The v0.1.0 preview takes an approved HTTPS server address in its address field. It can use a future reachable H1 address without rebuilding the preview. Confirm that Windows trusts the certificate, browse a published chapter while signed out, and then sign in with an invited account. The packaged origin probe described below is available in newer candidates.
+
+### Verify a Windows candidate
+
 On a Windows desktop with the Edge WebView2 Runtime installed, run the candidate executable with **--self-test-webview-exports**. Exit code zero confirms that WebView2 accepted both approved studio attachments, saved the exact synthetic bytes, and blocked the same file from an unrelated route. The Windows candidate workflow runs this check against the exact executable before preparing its ZIP. The check uses a disposable browser profile and in-memory responses. It does not open the Booksite backend or use an author account.
 
 For a pilot, pass `-DefaultOrigin` to the Windows build to embed the verified HTTPS endpoint without adding the address to source history. A hosted release can instead read `BOOKSITE_WINDOWS_ORIGIN` from the repository variables. Pull request builds leave the release address unset. An embedded address is visible to anyone who receives that executable. Read the address from the local owner configuration for private builds and never include credentials in it.
