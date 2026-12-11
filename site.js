@@ -386,6 +386,24 @@ const prefs = {
     get(key) { try { return localStorage.getItem(key); } catch { return null; } },
     set(key, value) { try { localStorage.setItem(key, value); } catch {} }
 };
+const studioChapterList = document.querySelector('[data-studio-chapter-list]');
+if (studioChapterList) {
+  const key = 'booksite-studio-chapter:' + location.pathname;
+  const current = studioChapterList.querySelector('[aria-current="page"]');
+  if (current) {
+    prefs.set(key, current.parentElement.dataset.studioChapter);
+  } else {
+    const resume = document.querySelector('[data-resume-studio]');
+    const savedChapter = prefs.get(key);
+    const savedRow = [...studioChapterList.children].find(row => row.dataset.studioChapter === savedChapter);
+    if (resume && savedRow) {
+      const link = savedRow.firstElementChild;
+      resume.href = link.getAttribute('href');
+      resume.textContent = 'Resume ' + link.textContent;
+      resume.hidden = false;
+    }
+  }
+}
 const themes = ['paper', 'ink'];
 const applyTheme = value => {
   if (themes.includes(value)) document.documentElement.dataset.theme = value;

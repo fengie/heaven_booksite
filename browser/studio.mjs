@@ -224,6 +224,26 @@ test('the owner can upload, preview, publish and withdraw a chapter from a real 
   assert.equal((await fetch(origin + preview)).status, 401);
   assert.equal((await fetch(origin + chapter)).status, 404);
 
+  await page.getByRole('link', { name: 'New chapter', exact: true }).click();
+  await page.waitForURL('/studio');
+  assert.equal(await page.getByLabel('Chapter text').inputValue(), '');
+  const resumeDraft = page.getByRole('link', { name: 'Resume Synthetic Chapter', exact: true });
+  await resumeDraft.waitFor();
+  assert.equal(await resumeDraft.getAttribute('href'), studio);
+  await page.setViewportSize({ width: 360, height: 800 });
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 360);
+  await page.reload();
+  await resumeDraft.focus();
+  await page.keyboard.press('Enter');
+  await page.waitForURL(studio);
+  assert.equal(await page.getByLabel('Chapter text').inputValue(), importedChapter);
+  assert.equal(await resumeDraft.count(), 0);
+  await page.evaluate(() => localStorage.setItem('booksite-studio-chapter:/studio', 'missing-chapter'));
+  await page.goto('/studio');
+  assert.equal(await page.getByRole('link', { name: /^Resume / }).count(), 0);
+  await page.goto(studio);
+  await page.setViewportSize({ width: 1200, height: 900 });
+
   await page.getByRole('link', { name: 'Preview saved draft' }).click();
   await page.waitForURL(preview);
   await page.getByText(prose, { exact: true }).waitFor();
@@ -1033,6 +1053,16 @@ test('the owner can upload, preview, publish and withdraw a chapter from a real 
   await page.getByLabel('Chapter text').fill(prose);
   await page.getByRole('button', { name: 'Publish chapter', exact: true }).click();
   await page.waitForURL('/studio/novels/another-novel?chapter=second&status=publish');
+  await page.goto('/studio/novels/another-novel');
+  const resumeNovel = page.getByRole('link', { name: 'Resume Another Novel opening', exact: true });
+  assert.equal(await resumeNovel.getAttribute('href'), '/studio/novels/another-novel?chapter=second');
+  assert.equal(await resumeDraft.count(), 0);
+  await page.goto('/studio');
+  assert.equal(await resumeDraft.getAttribute('href'), studio);
+  assert.equal(await resumeNovel.count(), 0);
+  await page.goto('/studio/novels/another-novel');
+  await resumeNovel.click();
+  await page.waitForURL('/studio/novels/another-novel?chapter=second');
   await publishedLink.click();
   await page.waitForURL('/novels/another-novel/read/second');
   assert.equal(await page.evaluate(() => localStorage.getItem('sdh-last-chapter')), 'another-novel/second');

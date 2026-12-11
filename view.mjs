@@ -693,7 +693,7 @@ ${chapterHeading(sample, opening, 'h3')}</section>`).join('');
     const current = record.draft.slug === chapter?.slug ? ' aria-current="page"' : '';
     const state = record.hasUnpublishedChanges ? 'Published · unpublished changes' :
       record.published ? 'Published' : 'Private draft';
-    return `<li data-chapter-number="${record.draft.number}"><a href="${editor}?chapter=${record.draft.slug}"${current}>${safe(record.draft.title)}</a>
+    return `<li data-chapter-number="${record.draft.number}" data-studio-chapter="${safe(record.draft.slug)}"><a href="${editor}?chapter=${record.draft.slug}"${current}>${safe(record.draft.title)}</a>
 <small class="publication-state">${state}</small></li>`;
   }).join('');
   return layout('Author studio', `<section class="studio"><a href="${bookUrl(novel)}">← Chapter index</a><h1>Author studio</h1>
@@ -718,6 +718,7 @@ ${loadedAlternative ? `<div class="notice"><p role="status">Unsaved text from ${
 <input type="hidden" name="view" value="alternatives">
 <button class="button" type="submit">Discard unsaved copy</button></form></div>` : ''}
 <div class="studio-layout"><aside><h2>Chapters</h2><p><a href="${editor}">New chapter</a></p>
+${records.length && !chapter ? '<p><a data-resume-studio hidden></a></p>' : ''}
 ${records.length ? `<div class="index-search" data-studio-chapter-search hidden>
 <label for="studio-chapter-search">Find a draft or chapter</label>
 <input type="search" id="studio-chapter-search" placeholder="Title or chapter number" autocomplete="off">
