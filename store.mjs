@@ -145,11 +145,20 @@ export function createNovelCatalog(directory, { syncManuscriptDirectory = syncDi
     return true;
   }
 
+  function confirmMatchingImport(existing, importProof) {
+    return validEditionDigest(importProof) && existing?.importProof === importProof
+      ? confirmImportDurability() : false;
+  }
+
+  async function recoverManuscriptImport(slug, importProof) {
+    return confirmMatchingImport(await read(slug), importProof);
+  }
+
   async function importManuscript(novel, plan, sources = null, importProof = null) {
     if (!validSlug(novel.slug) || (!plan.chapters.length && !sources?.length) ||
         (importProof !== null && (!sources || !validEditionDigest(importProof)))) throw new Error('Invalid manuscript destination.');
     const existing = await read(novel.slug);
-    if (existing) return importProof && existing.importProof === importProof ? confirmImportDurability() : false;
+    if (existing) return confirmMatchingImport(existing, importProof);
     await mkdir(root, { recursive: true, mode: 0o700 });
     const staging = await mkdtemp(join(root, '.manuscript-'));
     let renamed = false;
@@ -211,7 +220,7 @@ export function createNovelCatalog(directory, { syncManuscriptDirectory = syncDi
         renamed = true;
       } catch (error) {
         const winner = await read(novel.slug);
-        if (winner) return importProof && winner.importProof === importProof ? confirmImportDurability() : false;
+        if (winner) return confirmMatchingImport(winner, importProof);
         throw error;
       }
       return await confirmImportDurability();
@@ -353,7 +362,7 @@ export function createNovelCatalog(directory, { syncManuscriptDirectory = syncDi
       await rm(temp, { force: true });
     }
   }
-  return { read, list, create, edit, chapters, forkEdition, importManuscript, importedManuscript, importedSources, importedOriginal, readCorrespondences, saveCorrespondence };
+  return { read, list, create, edit, chapters, forkEdition, importManuscript, recoverManuscriptImport, importedManuscript, importedSources, importedOriginal, readCorrespondences, saveCorrespondence };
 }
 
 const validStoredChapter = (chapter, slug) => chapter?.slug === slug &&
