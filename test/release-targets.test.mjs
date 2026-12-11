@@ -11,6 +11,18 @@ test('published Windows desktop project and web app are declared release targets
   assert.deepEqual(spec.targets, ['web', 'windows']);
 });
 
+test('Windows candidate checks skip the desktop README and cover source and workflow changes', () => {
+  const workflow = readFileSync(new URL('../.github/workflows/booksite-windows.yml', import.meta.url), 'utf8');
+  const pullRequestPaths = workflow.match(/^  pull_request:\r?\n[\s\S]*?^    paths:\r?\n((?:^      - [^\r\n]+\r?\n)+)/m);
+  assert.ok(pullRequestPaths, 'Expected an explicit Windows pull request path filter.');
+  assert.deepEqual(pullRequestPaths[1].trim().split(/\r?\n/).map(line => line.trim()), [
+    "- 'desktop/**'",
+    "- '!desktop/README.md'",
+    "- '.github/workflows/booksite-windows.yml'",
+    "- '.github/workflows/booksite.yml'",
+  ]);
+});
+
 test('mandatory update policy covers every declared release target', () => {
   const spec = readJson('../booksite.app.json');
   const policy = readJson('../.heaven/app-update-policy.json');
