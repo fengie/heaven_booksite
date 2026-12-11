@@ -1,15 +1,17 @@
 #requires -Version 5.1
 [CmdletBinding()]
 param(
-    [string]$RepoRoot = (Join-Path $PSScriptRoot '..'),
+    [string]$RepoRoot,
     [Parameter(Mandatory = $true)][ValidatePattern('^[a-f0-9]{40}$')][string]$ExpectedSourceSha,
     [ValidateSet('apply', 'verify')][string]$Mode = 'apply'
 )
 
 $ErrorActionPreference = 'Stop'
 if ([Environment]::MachineName -ine 'HEAVEN') { throw 'BOOKSITE_HEAVEN1_REQUIRED' }
+$checkout = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..')).Path
+if (!$PSBoundParameters.ContainsKey('RepoRoot')) { $RepoRoot = $checkout }
 $root = (Resolve-Path -LiteralPath $RepoRoot).Path
-if ($root -ine (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..')).Path) { throw 'BOOKSITE_WRONG_CHECKOUT' }
+if ($root -ine $checkout) { throw 'BOOKSITE_WRONG_CHECKOUT' }
 $head = & git.exe --no-replace-objects -C $root rev-parse HEAD
 if ($LASTEXITCODE -ne 0 -or $head -cne $ExpectedSourceSha) { throw 'BOOKSITE_CHECKOUT_SOURCE_MISMATCH' }
 $changes = & git.exe --no-replace-objects -C $root status --porcelain --untracked-files=no

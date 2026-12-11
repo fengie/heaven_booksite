@@ -1,11 +1,12 @@
 #requires -Version 5.1
 [CmdletBinding()]
 param(
-    [string]$RepoRoot = (Join-Path $PSScriptRoot '..'),
+    [string]$RepoRoot,
     [Parameter(Mandatory = $true)][string]$ExpectedSourceSha
 )
 
 $ErrorActionPreference = 'Stop'
+if (!$PSBoundParameters.ContainsKey('RepoRoot')) { $RepoRoot = Join-Path $PSScriptRoot '..' }
 $raw = & (Join-Path $PSScriptRoot 'Apply-BooksiteH1.ps1') -RepoRoot $RepoRoot -ExpectedSourceSha $ExpectedSourceSha -Mode verify
 $proof = ($raw -join [Environment]::NewLine) | ConvertFrom-Json -ErrorAction Stop
 if ($proof.repository -cne 'fengie/heaven_booksite' -or $proof.revision -cne $ExpectedSourceSha -or
