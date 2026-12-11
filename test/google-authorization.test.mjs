@@ -53,6 +53,26 @@ test('state is bound to the initiating browser and consumed exactly once', async
   assert.equal(exchanges, 1);
 });
 
+test('disconnect or reconnect invalidates an in-progress authorization for that browser', async () => {
+  for (const replace of [false, true]) {
+    const delayed = Promise.withResolvers();
+    const auth = createDriveAuthorization({ ...base, fetchImpl: async (_url, options) =>
+      options.body.get('code') === 'delayed' ? delayed.promise : token() });
+    const first = auth.start('');
+    const header = cookieHeader(first);
+    const completion = auth.complete(callback(first, { code: 'delayed' }), header);
+    const rejected = assert.rejects(completion, { code: 'DRIVE_STATE_INVALID' });
+    await assert.rejects(auth.complete(callback(first), header), { code: 'DRIVE_STATE_INVALID' });
+    const other = replace ? auth.start(header) : auth.start('');
+    if (!replace) assert.match(auth.disconnect(header), /Max-Age=0/);
+    const granted = await auth.complete(callback(other), cookieHeader(other));
+    delayed.resolve(token());
+    await rejected;
+    assert.equal(auth.accessToken(header), null);
+    assert.equal(auth.accessToken(cookieHeader(granted)), 'fixture-access');
+  }
+});
+
 test('denied consent, expired state, duplicate callback parameters and missing configuration fail closed', async () => {
   let clock = 0;
   const auth = createDriveAuthorization({ ...base, now: () => clock, fetchImpl: async () => assert.fail('Unexpected exchange') });
