@@ -180,6 +180,8 @@ On Railway, attach a private volume at `/data`, set `RAILWAY_RUN_UID=0` for volu
 
 The repository contains no manuscript data. The edition and chapter release schedule belong to the author. Illustration frames are reserved for the author’s art.
 
+Before serving a restored backup, rotate the owner token and recreate Booksite so it invalidates sessions restored from the snapshot. Reconcile any member key resets and suspensions made after the backup before reopening sign-in. [Secure hosting and recovery](docs/secure-app-hosting.md#set-up-the-https-ingress-and-storage)
+
 ### Self-hosting on an existing Linux machine
 
 Booksite can run on an owned Linux machine with Docker Compose and a private volume. The same setup works with Docker Engine in a running WSL2 distribution. The [local Caddy configuration](deploy/Caddyfile.local) serves the reader and studio at `https://localhost:14443`. Caddy and Booksite listen on loopback, and Caddy stores its local certificate authority in its own volume. Booksite needs no hosted application service. Docker restarts the application when the engine starts unless the application was deliberately stopped. On WSL2, verify that the distribution and Docker start after a Windows reboot if you need unattended availability. See [WSL networking](https://learn.microsoft.com/en-us/windows/wsl/networking) and [Caddy automatic HTTPS](https://caddyserver.com/docs/automatic-https).

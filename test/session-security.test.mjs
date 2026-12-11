@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, readdir, readFile } from 'node:fs/promises';
+import { cp, mkdtemp, rm, readdir, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -47,6 +47,27 @@ test('opaque sessions rotate, expire, revoke, and survive an ordinary process re
   assert.equal(await community.session(beforeReset), null);
   assert.equal(await community.authenticate(handle, key), null);
   assert.ok(await community.authenticate(handle, replacement));
+});
+
+test('rotating the owner key after restoring a snapshot invalidates sessions present in the backup', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'booksite-session-restore-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const live = join(directory, 'live');
+  const backup = join(directory, 'backup');
+  const oldOwnerKey = 'synthetic-owner-key-before-restoring';
+  const newOwnerKey = 'synthetic-owner-key-after-restoring';
+  const now = () => 1_800_000_000_000;
+  const community = createCommunity(live, oldOwnerKey, true, { now });
+  const handle = 'reader-one';
+  const memberKey = await community.invite(handle, 'Reader');
+  const cookie = (await community.authenticate(handle, memberKey)).split(';')[0];
+  await cp(live, backup, { recursive: true });
+  await community.endSession(cookie);
+  assert.equal(await community.session(cookie), null);
+  assert.equal((await createCommunity(backup, oldOwnerKey, true, { now }).session(cookie)).handle, handle);
+  const restored = createCommunity(backup, newOwnerKey, true, { now });
+  assert.equal(await restored.session(cookie), null);
+  assert.ok(await restored.authenticate(handle, memberKey));
 });
 
 test('sign-in throttling bounds per-handle attempts and memory for distinct anonymous handles', () => {
