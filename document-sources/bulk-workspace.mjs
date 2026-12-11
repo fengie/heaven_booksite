@@ -74,10 +74,12 @@ function makePlan(batch, form, defaults = false) {
       proposed.number = String(mapping.number);
       proposed.title = mapping.title;
     }
-    const defaultNumbers = file.duplicateOf || file.problem ? [] : mapping
+    // Equal source bytes do not erase two distinct prepared chapter mappings.
+    const duplicateReference = Boolean(file.duplicateOf && !mappedChapter);
+    const defaultNumbers = duplicateReference || file.problem ? [] : mapping
       ? (mappedChapter ? [mapping.number] : [])
       : (proposed.plan?.chapters.map(({ chapter }) => chapter.number) ?? []);
-    return { id, section, file, ...proposed, mappedChapter, defaultNumbers };
+    return { id, section, file, ...proposed, mappedChapter, duplicateReference, defaultNumbers };
   }));
   const numberCounts = new Map();
   for (const p of proposals)
@@ -94,7 +96,7 @@ function makePlan(batch, form, defaults = false) {
   for (const p of proposals) {
     const { use, number, title } = values[p.id];
     if (!use) continue;
-    if (p.file.duplicateOf || !p.section.text.trim()) return { values, mappings, problem: 'Duplicate or empty sources must remain references.' };
+    if (p.duplicateReference || !p.section.text.trim()) return { values, mappings, problem: 'Duplicate or empty sources must remain references.' };
     let items;
     if (number !== '') {
       if (!/^(0|[1-9][0-9]{0,4})$/.test(number) || Number(number) > 10000 ||
@@ -151,7 +153,7 @@ function renderBatch(batch, navigation, input = {}, result = makePlan(batch, nul
     safe(statusText(file)) + '</p><p>' + (file.raw ? 'Original retained on commit.' : 'No original bytes retrieved.') + '</p>' +
     maps.filter(p => p.file.id === file.id).map(p => {
       const v = values[p.id] ?? { use: false, number: '', title: '' };
-      const disabled = file.duplicateOf || !p.section.text.trim();
+      const disabled = p.duplicateReference || !p.section.text.trim();
       return '<fieldset><legend>' + safe(p.section.path?.join(' / ') ?? 'Body') + '</legend>' +
         '<p>' + (p.mappedChapter ? 'Prepared chapter mapping' : p.file.metadata.importMapping?.role === 'reference' ? 'Prepared reference mapping' : p.plan ? p.plan.chapters.length + ' detected chapter(s)' : 'Unclassified source') +
         (p.conflict ? ' — overlaps another chapter number' : '') + '</p>' +
