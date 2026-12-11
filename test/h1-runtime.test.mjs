@@ -60,6 +60,7 @@ case "$1" in
     if [[ "$3" == *observeBackendRevision* ]]; then cat installed; fi;;
   scripts/rollout-main.mjs)
 
+    test "$6" = --managed-cache
     test "$BOOKSITE_ACCESS_MODE" = "\${FIXTURE_EXPECT_ACCESS_MODE:-public}"
     if [[ "$FIXTURE_PENDING" == true ]]; then exit 75; fi
     if [[ "$3" == --expected-main ]]; then
