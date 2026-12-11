@@ -12,7 +12,7 @@ const parsers = createNativeBinaryExtractors();
 const word = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
 const types = '<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"/>';
 function zip(entries) {
-  const result = spawnSync(python, ['-c', 'import io,json,sys,zipfile\nout=io.BytesIO()\nwith zipfile.ZipFile(out,"w",zipfile.ZIP_DEFLATED) as z:\n for name,data in json.load(sys.stdin): z.writestr(name,data)\nsys.stdout.buffer.write(out.getvalue())'], {
+  const result = spawnSync(python, ['-c', 'import io,json,sys,zipfile\nout=io.BytesIO()\nwith zipfile.ZipFile(out,"w",zipfile.ZIP_DEFLATED) as z:\n for name,data in json.load(sys.stdin.buffer): z.writestr(name,data)\nsys.stdout.buffer.write(out.getvalue())'], {
     input: JSON.stringify(entries), maxBuffer: 1024 * 1024,
   });
   assert.equal(result.status, 0);
