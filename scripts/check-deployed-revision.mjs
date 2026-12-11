@@ -4,6 +4,9 @@ import { validSlug } from '../store.mjs';
 const repository = 'fengie/heaven_booksite';
 const fullRevision = /^[a-f0-9]{40}$/;
 const uncached = response => /(?:^|,)\s*no-store\s*(?:,|$)/i.test(response.headers.get('cache-control') ?? '');
+const validOwnerAccess = (access, origin) => [origin.origin, origin.href].includes(access.origin) &&
+  typeof access.ownerToken === 'string' && /^[a-zA-Z0-9_-]{32,128}$/.test(access.ownerToken);
+const ownerAuthorization = access => 'Basic ' + Buffer.from('owner:' + access.ownerToken).toString('base64');
 
 async function readSmallResponse(response) {
   let remaining = 1024;
@@ -40,12 +43,13 @@ export function httpsOrigin(address) {
 }
 
 export async function checkDeployedRevision(address, revision, fetchResponse = fetch, privateDraft, publicChapter,
-  { backend = false, canonical = false } = {}) {
+  { backend = false, canonical = false, ownerStudio } = {}) {
   const origin = backend ? new URL(address) : httpsOrigin(address);
   if (backend) {
     if (!/^http:\/\/127\.0\.0\.1:[1-9]\d{0,4}\/?$/.test(address) || origin.href !== origin.origin + '/')
       throw new Error('Enter the loopback HTTP backend as http://127.0.0.1:PORT.');
     if (privateDraft || publicChapter !== undefined) throw new Error('Chapter checks require HTTPS.');
+    if (ownerStudio) throw new Error('The owner studio check requires HTTPS.');
     if (canonical) throw new Error('Canonical checks require HTTPS.');
   }
   if (!fullRevision.test(revision))
@@ -53,9 +57,10 @@ export async function checkDeployedRevision(address, revision, fetchResponse = f
   if (!backend && process.env.NODE_TLS_REJECT_UNAUTHORIZED === '0') throw new Error('Enable TLS verification for the deployment check.');
   if (publicChapter !== undefined && (!validSlug(publicChapter) || publicChapter === privateDraft?.slug))
     throw new Error('The public check requires a valid published chapter slug distinct from the draft.');
-  if (privateDraft && (![origin.origin, origin.href].includes(privateDraft.origin) || !validSlug(privateDraft.slug) ||
-      typeof privateDraft.ownerToken !== 'string' || !/^[a-zA-Z0-9_-]{32,128}$/.test(privateDraft.ownerToken)))
+  if (privateDraft && (!validOwnerAccess(privateDraft, origin) || !validSlug(privateDraft.slug)))
     throw new Error('The draft check requires the configured HTTPS origin, a draft slug, and an owner token with TLS verification enabled.');
+  if (ownerStudio && !validOwnerAccess(ownerStudio, origin))
+    throw new Error('The owner studio check requires the configured HTTPS origin and an owner token.');
 
   async function request(path, status, method = 'GET', { authorization, label = path } = {}) {
     const response = await fetchResponse(new URL(path, origin), {
@@ -96,14 +101,21 @@ export async function checkDeployedRevision(address, revision, fetchResponse = f
       throw new Error('The published chapter did not return HTML.');
     report.publicChapter = 'reachable';
   }
+  if (ownerStudio) {
+    const page = await request('/studio', 200, 'HEAD', {
+      authorization: ownerAuthorization(ownerStudio), label: 'Owner studio'
+    });
+    if (!/^text\/html(?:\s*;|$)/i.test(page.headers.get('content-type') ?? ''))
+      throw new Error('The owner studio did not return HTML.');
+    report.ownerStudio = 'reachable';
+  }
   if (privateDraft) {
     const preview = `/studio?chapter=${privateDraft.slug}&view=preview`;
     await Promise.all([
       request('/read/' + privateDraft.slug, 404, 'HEAD', { label: 'Public chapter route' }),
       request(preview, 401, 'HEAD', { label: 'Anonymous draft preview' })
     ]);
-    const authorization = 'Basic ' + Buffer.from('owner:' + privateDraft.ownerToken).toString('base64');
-    await request(preview, 200, 'HEAD', { authorization, label: 'Owner draft preview' });
+    await request(preview, 200, 'HEAD', { authorization: ownerAuthorization(privateDraft), label: 'Owner draft preview' });
     report.privateDraft = 'verified';
   }
   return report;
@@ -120,9 +132,9 @@ export async function checkHostedRevision(backend, localAddress, configuredAddre
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   try {
     const [address, revision, ...options] = process.argv.slice(2);
-    if (!address || !revision || options.some(option => !['--check-draft', '--check-public', '--check-backend', '--check-hosted', '--check-canonical'].includes(option)) ||
+    if (!address || !revision || options.some(option => !['--check-draft', '--check-public', '--check-studio', '--check-backend', '--check-hosted', '--check-canonical'].includes(option)) ||
         new Set(options).size !== options.length)
-      throw new Error('Usage: node scripts/check-deployed-revision.mjs ORIGIN SOURCE_SHA [--check-public] [--check-draft] [--check-canonical] [--check-backend | --check-hosted]');
+      throw new Error('Usage: node scripts/check-deployed-revision.mjs ORIGIN SOURCE_SHA [--check-public] [--check-draft] [--check-studio] [--check-canonical] [--check-backend | --check-hosted]');
     const hosted = options.includes('--check-hosted');
     if (hosted && (options.length !== 1 || !/^[1-9]\d{0,4}$/.test(process.env.BOOKSITE_PORT ?? '')))
       throw new Error('Use the hosted check with a valid loopback port and no chapter checks.');
@@ -132,10 +144,13 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       ownerToken: process.env.BOOKSITE_OWNER_TOKEN
     } : undefined;
     const publicChapter = options.includes('--check-public') ? process.env.BOOKSITE_PROBE_PUBLIC ?? '' : undefined;
+    const ownerStudio = options.includes('--check-studio') ? {
+      origin: process.env.BOOKSITE_ORIGIN, ownerToken: process.env.BOOKSITE_OWNER_TOKEN
+    } : undefined;
     const report = hosted
       ? await checkHostedRevision(`http://127.0.0.1:${process.env.BOOKSITE_PORT}`, address, process.env.BOOKSITE_ORIGIN, revision)
       : await checkDeployedRevision(address, revision, fetch, privateDraft, publicChapter,
-          { backend, canonical: options.includes('--check-canonical') });
+          { backend, canonical: options.includes('--check-canonical'), ownerStudio });
     process.stdout.write(JSON.stringify(report) + '\n');
   } catch (error) {
     process.stderr.write(`Booksite deployment check failed: ${error.message}\n`);
