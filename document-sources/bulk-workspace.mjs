@@ -14,6 +14,9 @@ const MAX_FILE_BYTES = 16 * 1024 * 1024;
 const MAX_FILES = 128;
 const MAX_SECTIONS = 256;
 const MAX_TEXT = 2_000_000;
+// The browser submits every section's fields. A 160-unit title can occupy
+// up to 1,440 bytes after UTF-8 percent encoding.
+const MAX_REVIEW_FORM_BYTES = 512 * 1024;
 const TTL = 15 * 60 * 1000;
 const TEMP_CONFIG_TTL = 2 * 60 * 60 * 1000;
 const PERSONAL_SETUP_URL = 'https://console.cloud.google.com/auth/overview/personal';
@@ -454,7 +457,8 @@ export function createBulkWorkspace({ origin, clientId, clientSecret, fetchImpl 
         } finally { staging = false; }
       }
       if (!['review', 'cancel'].includes(action)) return startPage(400, { problem: 'Unknown import action.' });
-      const form = await readFields(request, 256 * 1024);
+      const form = await readFields(request, MAX_REVIEW_FORM_BYTES);
+      if (!form) return startPage(400, { problem: 'The import review form is invalid or too large. Return to the review and try again.' });
       const id = scalar(form, 'batch');
       const slug = scalar(form, 'slug');
       const intent = scalar(form, 'action');

@@ -152,6 +152,7 @@ test('Google OAuth, folder picker, nested Docs extraction and import use the sam
   const rootFile = file('folder-id', 'Synthetic archive folder', folder);
   const doc = file('doc-id', 'Synthetic chapters', docs);
   const plain = file('note-id', 'Research note.txt', 'text/plain');
+  const largeDocIds = ['left-doc', 'right-doc'];
   const json = value => new Response(JSON.stringify(value));
   const googleDocument = { documentId: 'doc-id', tabs: [{
     tabProperties: { tabId: 'main', title: 'Draft' },
@@ -173,11 +174,23 @@ test('Google OAuth, folder picker, nested Docs extraction and import use the sam
     assert.equal(options.headers.Authorization, 'Bearer synthetic-read-only');
     if (url.origin === 'https://docs.googleapis.com') {
       assert.equal(url.searchParams.get('includeTabsContent'), 'true');
+      const documentId = url.pathname.split('/').at(-1);
+      if (largeDocIds.includes(documentId)) return json({
+        documentId,
+        tabs: Array.from({ length: 128 }, (_, index) => ({
+          tabProperties: { tabId: 'tab-' + index, title: 'Part ' + index },
+          documentTab: { body: { content: [
+            { paragraph: { elements: [{ textRun: { content: documentId + ' passage ' + index + '\n' } }] } },
+          ] } },
+        })),
+      });
       return json(googleDocument);
     }
     assert.equal(url.origin, 'https://www.googleapis.com');
     if (url.pathname.endsWith('/folder-id')) return json(rootFile);
     if (url.pathname.endsWith('/doc-id')) return json(doc);
+    const id = url.pathname.split('/').at(-1);
+    if (largeDocIds.includes(id)) return json(file(id, 'Synthetic large document', docs));
     if (url.pathname.endsWith('/note-id')) return url.searchParams.get('alt') === 'media' ? new Response('Private note.') : json(plain);
     if (url.searchParams.get('q') === "'root' in parents and trashed = false") return json({ files: [rootFile] });
     if (url.searchParams.get('q') === "'folder-id' in parents and trashed = false") return json({ files: [doc, plain] });
@@ -218,6 +231,40 @@ test('Google OAuth, folder picker, nested Docs extraction and import use the sam
   const original = await f.get('/studio/novels/drive-edition?view=bulk-import-original&source=source-1');
   assert.deepEqual(await original.json(), googleDocument);
   assert.equal((await f.get('/novels/drive-edition', {})).status, 404);
+
+  const large = await f.post(stageDrive, { roots: largeDocIds.join('\n') }, headers);
+  assert.equal(large.status, 200);
+  const largeHtml = await large.text();
+  const longTitle = '\u7ae0'.repeat(160);
+  const largeForm = {
+    batch: readToken(largeHtml, 'batch'), slug: 'large-drive-edition',
+    title: 'Large multilingual edition', synopsis: '', action: 'preview',
+  };
+  for (let document = 1; document <= 2; document++) {
+    for (let index = 0; index < 128; index++) {
+      const id = 'source-' + document + '-' + index;
+      assert.match(largeHtml, new RegExp('name="title-' + id + '"'));
+      largeForm['number-' + id] = String(index + 1);
+      largeForm['title-' + id] = longTitle;
+      if (document === 1) largeForm['use-' + id] = 'yes';
+    }
+  }
+  assert.ok(new URLSearchParams(largeForm).toString().length > 256 * 1024);
+  const overLimit = await f.post(review, { ...largeForm, synopsis: 'x'.repeat(512 * 1024) }, headers);
+  assert.equal(overLimit.status, 400);
+  assert.match(await overLimit.text(), /import review form is invalid or too large/);
+  const largePreview = await f.post(review, largeForm, headers);
+  assert.equal(largePreview.status, 200);
+  const largePreviewHtml = await largePreview.text();
+  assert.match(largePreviewHtml, /Proposed chapters \(128\)/);
+  assert.ok(largePreviewHtml.includes(longTitle));
+  const largeProof = readToken(largePreviewHtml, 'proof');
+  assert.equal((await f.post(review, { ...largeForm, proof: largeProof, action: 'commit' }, headers)).status, 303);
+  assert.equal((await f.get('/novels/large-drive-edition', {})).status, 404);
+  const saved = await f.get('/studio/novels/large-drive-edition?chapter=chapter-128');
+  assert.equal(saved.status, 200);
+  assert.ok((await saved.text()).includes(longTitle));
+
   assert.equal((await f.post('/studio/novels?view=drive-disconnect', {}, headers)).status, 303);
   assert.equal((await f.post(stageDrive, { roots: 'folder-id' }, headers)).status, 400);
 });
