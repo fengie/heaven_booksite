@@ -32,6 +32,11 @@ export function installApp(links) {
   return layout('Install Booksite', `<section class="catalog">
 <h1>Install Heaven Booksite</h1>
 <p>Open Booksite from your home screen or desktop. The app connects to this site to load books, posts and your account.</p>
+<h2>Windows preview</h2>
+<p><a class="button primary" href="https://github.com/fengie/heaven_booksite/releases" rel="noopener noreferrer">Download Windows preview</a></p>
+<p>Download the Windows ZIP and SHA256SUMS.txt from the release. Verify the ZIP’s SHA-256 against the checksum, extract the entire ZIP, then open HeavenBooksite.exe.</p>
+<p>The Windows app needs a reachable Booksite HTTPS address trusted by Windows. Enter the address supplied by your Booksite host when prompted.</p>
+<h2>Install from your browser</h2>
 <p><button class="button primary" type="button" data-install-app hidden>Install Booksite</button></p>
 <h2>iPhone and iPad</h2>
 <p>In Safari, open Share, choose Add to Home Screen, then turn on Open as Web App when shown.</p>
