@@ -51,12 +51,14 @@ internal static class InstallTransactionChecks
     // Use the actual published signed release and installed self-test in the
     // existing native CI job. Never create the real LocalAppData install root.
     internal static async Task VerifyRetainedInstallationAsync(string trustedGh, Version version,
-        ReleaseVerificationPin pin)
+        ReleaseVerificationPin pin, Action<WindowsInstallStage>? report = null)
     {
+        report?.Invoke(WindowsInstallStage.Workspace);
         var root = Path.Combine(Path.GetTempPath(), "booksite-retained-install-" + Guid.NewGuid().ToString("N"));
         if (File.Exists(root) || Directory.Exists(root)) throw new IOException("Fixture root already exists.");
         Directory.CreateDirectory(root);
-        var selection = await WindowsUpdatePreparation.InstallIntoAsync(trustedGh, version, pin, root, default);
+        var selection = await WindowsUpdatePreparation.InstallIntoAsync(trustedGh, version, pin, root, default, report);
+        report?.Invoke(WindowsInstallStage.Readback);
         Require(selection.Generation == 1 && selection.Current.Version == version.ToString(3) &&
             selection.Current.SourceSha == pin.SourceSha && selection.Current.ArchiveSha256 == pin.ArchiveSha256 &&
             selection.Previous is null, "actual signed installation selection");

@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { createBooksite } from '../server.mjs';
+import { combineManuscriptFiles, maxManuscriptChapters, maxManuscriptLength, planManuscript } from '../manuscript-import.mjs';
 
 test('author studio HTTP is available only as an explicitly selected loopback preview', () => {
   const ownerToken = 'synthetic-owner-token-for-test-only-1234';
@@ -16,6 +17,449 @@ test('author studio HTTP is available only as an explicitly selected loopback pr
     'https://booksite.example.test/?studio=1', 'https://booksite.example.test/#studio']) {
     assert.throws(() => createBooksite({ directory, origin: invalid, ownerToken }), /HTTPS origin/);
   }
+});
+
+test('chapter alternatives are private, editable independently and survive a restart', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'booksite-alternatives-'));
+  const ownerToken = 'synthetic-owner-token-for-test-only-1234';
+  const authorization = 'Basic ' + Buffer.from('owner:' + ownerToken).toString('base64');
+  const origin = 'https://booksite.example.test';
+  let site;
+  const stop = () => new Promise(resolve => site.close(resolve));
+  t.after(async () => {
+    if (site?.listening) await stop();
+    await rm(directory, { recursive: true, force: true, maxRetries: 3 });
+  });
+  async function start() {
+    site = createBooksite({ directory, origin, ownerToken });
+    await new Promise(resolve => site.listen(0, '127.0.0.1', resolve));
+    return 'http://127.0.0.1:' + site.address().port;
+  }
+  let url = await start();
+  const post = (path, fields, headers = { authorization, origin }) => fetch(url + path, {
+    method: 'POST', redirect: 'manual', headers, body: new URLSearchParams(fields)
+  });
+  const openPrivate = async path => (await fetch(url + path, { headers: { authorization } })).text();
+  const chapter = { number: '0', slug: 'opening', title: 'Opening', body: 'Published river checkpoint',
+    revision: '', intent: 'publish' };
+  assert.equal((await post('/studio', chapter)).status, 303);
+  const chapterPath = '/studio?chapter=opening';
+  const chapterEditor = await openPrivate(chapterPath);
+  const revision = chapterEditor.match(/name="revision" value="([^"]+)"/)[1];
+  const draftReview = chapterPath + '&view=review-draft&alternative=review-download';
+  assert.match(chapterEditor, /Download saved draft for review/);
+  const draftProof = chapterEditor.match(/name="proof" value="([a-f0-9]{64})"/)[1];
+  assert.equal((await post(draftReview, { proof: draftProof }, { origin })).status, 401);
+  assert.equal((await post(draftReview, { proof: draftProof }, { authorization, origin: 'https://elsewhere.example' })).status, 403);
+  assert.equal((await post(draftReview + '&left=draft', { proof: draftProof })).status, 400);
+  assert.equal((await fetch(url + draftReview, { headers: { authorization } })).headers.get('content-disposition'), null);
+  const savedDraftCopy = await post(draftReview, { proof: draftProof });
+  assert.equal(savedDraftCopy.status, 200);
+  assert.equal(savedDraftCopy.headers.get('cache-control'), 'no-store');
+  assert.equal(savedDraftCopy.headers.get('content-disposition'), 'attachment; filename="booksite-saved-draft-review.json"');
+  const draftPacket = await savedDraftCopy.json();
+  assert.equal(draftPacket.schema, 'heaven-booksite/saved-draft-review/v1');
+  assert.deepEqual(draftPacket.versions.map(({ side, name, body }) => ({ side, name, body })), [
+    { side: 'draft', name: 'Current saved draft', body: 'Published river checkpoint' }
+  ]);
+  const fork = chapterPath + '&alternative=fork';
+  assert.equal((await post(fork, { revision, name: 'Secret', from: 'saved' }, { origin })).status, 401);
+  assert.equal((await post(fork, { revision, name: 'Secret', from: 'saved' },
+    { authorization, origin: 'https://elsewhere.example' })).status, 403);
+  async function createAlternative(name, from) {
+    const result = await post(fork, { revision, name, from });
+    assert.equal(result.status, 303);
+    return new URL(result.headers.get('location'), url).searchParams.get('right');
+  }
+  const first = await createAlternative('First <private>', 'saved');
+  const second = await createAlternative('Second private', 'empty');
+  assert.notEqual(first, second);
+  const compare = chapterPath + '&view=alternatives&left=' + first + '&right=' + second;
+  const page = await openPrivate(compare);
+  assert.match(page, /First &lt;private&gt;/);
+  assert.match(page, /<textarea name="body"[^>]*>Published river checkpoint<\/textarea>/);
+  assert.match(page, /<textarea name="body"[^>]*><\/textarea>/);
+  const download = compare + '&alternative=review-download';
+  const proof = page.match(/name="proof" value="([a-f0-9]{64})"/)[1];
+  assert.equal((await post(download, { proof }, { origin })).status, 401);
+  assert.equal((await post(download, { proof },
+    { authorization, origin: 'https://elsewhere.example' })).status, 403);
+  assert.equal((await fetch(url + download, { headers: { authorization } }))
+    .headers.get('content-disposition'), null);
+  assert.equal((await post(download + '&right=' + second, { proof })).status, 400);
+  assert.equal((await post(download, [['proof', proof], ['proof', proof]])).status, 400);
+  const review = await post(download, { proof });
+  assert.equal(review.status, 200);
+  assert.equal(review.headers.get('cache-control'), 'no-store');
+  assert.equal(review.headers.get('content-disposition'), 'attachment; filename="booksite-chapter-review.json"');
+  const reviewBody = await review.text();
+  assert.equal(Number(review.headers.get('content-length')), Buffer.byteLength(reviewBody));
+  const packet = JSON.parse(reviewBody);
+  assert.deepEqual(Object.keys(packet), ['schema', 'chapter', 'versions']);
+  assert.equal(packet.schema, 'heaven-booksite/chapter-review/v1');
+  assert.deepEqual(packet.chapter, { number: 0, title: 'Opening' });
+  assert.deepEqual(packet.versions.map(({ side, name, body }) => ({ side, name, body })), [
+    { side: 'left', name: 'First <private>', body: 'Published river checkpoint' },
+    { side: 'right', name: 'Second private', body: '' }
+  ]);
+  assert.ok(packet.versions.every(version => /^[a-f0-9]{64}$/.test(version.revision)));
+
+  const altRevision = page.match(new RegExp('name="id" value="' + first + '"><input type="hidden" name="revision" value="([^"]+)"'))[1];
+  const edit = { id: first, revision: altRevision, name: 'Renamed option', body: 'Private alternate passage' };
+  const blockedHistory = join(directory, '.chapter-revisions');
+  await writeFile(blockedHistory, 'Synthetic storage obstruction', { flag: 'wx' });
+  assert.equal((await post(compare + '&alternative=save', edit)).status, 500);
+  assert.doesNotMatch(await openPrivate(compare), /Private alternate passage/);
+  await rm(blockedHistory);
+  const saves = await Promise.all([post(compare + '&alternative=save', edit),
+    post(compare + '&alternative=save', { ...edit, body: 'Other unsaved passage' })]);
+  assert.deepEqual(saves.map(response => response.status).sort(), [303, 409]);
+  assert.equal((await post(download, { proof })).status, 409);
+  const conflict = await saves.find(response => response.status === 409).text();
+  assert.match(conflict, /You can load your unsaved edits or copy the passages you want to keep/);
+  assert.match(conflict, /Load unsaved edit/);
+  assert.match(conflict, /Private alternate passage|Other unsaved passage/);
+  assert.equal((await post('/studio', { ...chapter, revision, intent: 'draft', body: 'New current draft' })).status, 303);
+  assert.equal((await post(fork, { revision, name: 'Stale fork', from: 'saved' })).status, 409);
+  await stop();
+  url = await start();
+  const restored = await openPrivate(compare);
+  assert.match(restored, /Renamed option/);
+  assert.match(restored, /Second private/);
+  assert.match(restored, /Original text<textarea[^>]*>Published river checkpoint<\/textarea>/);
+  const currentRevision = (await openPrivate(chapterPath)).match(/name="revision" value="([^"]+)"/)[1];
+  const alternativeRevision = restored.match(new RegExp('name="id" value="' + first + '"><input type="hidden" name="revision" value="([^"]+)"'))[1];
+  const manage = (action, fields) => post(compare + '&alternative=' + action, fields);
+  const openCopy = { id: first, revision: alternativeRevision, draftRevision: currentRevision };
+  const copyRoute = compare + '&alternative=edit-draft';
+  assert.equal((await post(copyRoute, openCopy, { origin })).status, 401);
+  assert.equal((await post(copyRoute, openCopy, { authorization, origin: 'https://elsewhere.example' })).status, 403);
+  assert.equal((await manage('edit-draft', { ...openCopy, draftRevision: revision })).status, 409);
+  assert.equal((await manage('edit-draft', { ...openCopy, revision: altRevision })).status, 409);
+  const copy = await manage('edit-draft', openCopy);
+  assert.equal(copy.status, 200);
+  assert.equal(copy.headers.get('cache-control'), 'no-store');
+  const copyEditor = await copy.text();
+  assert.match(copyEditor, /data-unsaved-draft-copy/);
+  assert.match(copyEditor, /<textarea name="body"[^>]*>(Private alternate passage|Other unsaved passage)<\/textarea>/);
+  assert.doesNotMatch(copyEditor, /name="intent" value="publish"/);
+  assert.match(await openPrivate(chapterPath), /<textarea name="body"[^>]*>New current draft<\/textarea>/);
+  assert.equal((await manage('prefer', { id: first, revision: alternativeRevision, preferred: 'draft' })).status, 303);
+  assert.match(await openPrivate(chapterPath + '&view=alternatives'), /Left name<input name="name" value="Renamed option"/);
+  assert.equal((await manage('archive', { id: first, revision: alternativeRevision, preferred: first })).status, 409);
+  assert.equal((await manage('prefer', { id: 'draft', revision: currentRevision, preferred: 'draft' })).status, 409);
+  assert.equal((await manage('prefer', { id: 'draft', revision: currentRevision, preferred: first })).status, 303);
+  assert.equal((await manage('archive', { id: first, revision: alternativeRevision, preferred: 'draft' })).status, 303);
+  assert.equal((await manage('save', { ...edit, revision: alternativeRevision })).status, 409);
+  assert.equal((await manage('edit-draft', openCopy)).status, 409);
+  const archivePage = await openPrivate(compare);
+  assert.match(archivePage, /Archived alternatives \(1\)/);
+  assert.doesNotMatch(archivePage, /name="name" value="Renamed option"/);
+  const archiveRevision = archivePage.match(new RegExp('name="id" value="' + first +
+    '">\\s*<input type="hidden" name="revision" value="([^"]+)"'))[1];
+  assert.equal((await manage('restore', { id: first, revision: archiveRevision, preferred: 'draft' })).status, 303);
+  const restoredComparison = await openPrivate(compare);
+  assert.match(restoredComparison, /name="name" value="Renamed option"/);
+  const revisionAfterArchive = restoredComparison.match(new RegExp('name="id" value="' + first +
+    '"><input type="hidden" name="revision" value="([^"]+)"'))[1];
+  const revisionUrl = (id, checkpoint) => chapterPath + '&view=alternative-history&id=' + id + '&checkpoint=' + checkpoint;
+  assert.equal((await fetch(url + revisionUrl(first, altRevision))).status, 401);
+  assert.equal((await fetch(url + revisionUrl(second, altRevision), { headers: { authorization } })).status, 404);
+  const historyResponse = await fetch(url + revisionUrl(first, altRevision), { headers: { authorization } });
+  assert.equal(historyResponse.status, 200);
+  assert.equal(historyResponse.headers.get('cache-control'), 'no-store');
+  assert.match(await historyResponse.text(), /Saved text<textarea[^>]*>\s*Published river checkpoint<\/textarea>/);
+  const revisedProof = restoredComparison.match(/name="proof" value="([a-f0-9]{64})"/)[1];
+  const revisedReview = await post(download, { proof: revisedProof });
+  assert.equal(revisedReview.status, 200);
+  assert.notEqual((await revisedReview.json()).versions[0].revision, packet.versions[0].revision);
+  const restoreCheckpoint = { id: first, revision: revisionAfterArchive, checkpoint: altRevision };
+  assert.equal((await manage('restore-checkpoint', { ...restoreCheckpoint, revision: altRevision })).status, 409);
+  assert.equal((await manage('restore-checkpoint', restoreCheckpoint)).status, 303);
+  assert.match(await openPrivate(compare), /name="name" value="First &lt;private&gt;"/);
+  assert.match(await openPrivate(revisionUrl(first, revisionAfterArchive)), /Private alternate passage|Other unsaved passage/);
+  const currentComparison = await openPrivate(compare);
+  const revisionOf = id => currentComparison.match(new RegExp('name="id" value="' + id +
+    '"><input type="hidden" name="revision" value="([^"]+)"'))[1];
+  const pair = {
+    'left-id': first, 'left-revision': revisionOf(first), 'left-name': 'Paired first',
+    'left-body': 'Private paired opening',
+    'right-id': second, 'right-revision': revisionOf(second), 'right-name': 'Paired second',
+    'right-body': 'Private paired ending'
+  };
+  assert.equal((await post(compare + '&alternative=save-both', pair, { origin })).status, 401);
+  assert.equal((await manage('save-both', { ...pair, 'right-id': first })).status, 400);
+  const stalePair = await manage('save-both', { ...pair, 'right-revision': altRevision });
+  assert.equal(stalePair.status, 409);
+  assert.equal(stalePair.headers.get('cache-control'), 'no-store');
+  const recoverPair = await stalePair.text();
+  assert.match(recoverPair, /Unsaved left text<textarea[^>]*>Private paired opening/);
+  assert.match(recoverPair, /Unsaved right text<textarea[^>]*>Private paired ending/);
+  assert.match(recoverPair, /Compare unsaved right edit with the latest saved version/);
+  assert.match(recoverPair, /Latest saved text<\/h3>[\s\S]*?Unsaved text<\/h3><p>Private paired ending<\/p>/);
+  assert.doesNotMatch(await openPrivate(compare), /Private paired/);
+  assert.equal((await manage('save-both', pair)).status, 303);
+  await stop();
+  url = await start();
+  const savedPair = await openPrivate(compare);
+  assert.match(savedPair, /Left text<textarea[^>]*>Private paired opening/);
+  assert.match(savedPair, /Right text<textarea[^>]*>Private paired ending/);
+  assert.match(await openPrivate(revisionUrl(first, pair['left-revision'])), /Published river checkpoint/);
+  assert.equal((await fetch(url + revisionUrl(second, pair['right-revision']), { headers: { authorization } })).status, 200);
+  const composer = { revision: currentRevision, name: 'Combined option',
+    body: 'Private paired opening\n\nPrivate paired ending <unique>' };
+  assert.equal((await post(compare + '&alternative=compose', composer, { origin })).status, 401);
+  assert.equal((await manage('compose', { ...composer, body: '   ' })).status, 400);
+  const staleComposition = await manage('compose', { ...composer, revision });
+  assert.equal(staleComposition.status, 409);
+  assert.equal(staleComposition.headers.get('cache-control'), 'no-store');
+  const recoveredComposition = await staleComposition.text();
+  assert.match(recoveredComposition, /data-unsaved-composition/);
+  assert.match(recoveredComposition, /Private paired opening\s+Private paired ending &lt;unique&gt;/);
+  assert.doesNotMatch(await openPrivate(compare), /Combined option/);
+  const completedComposition = await manage('compose', composer);
+  assert.equal(completedComposition.status, 303);
+  const composedPath = completedComposition.headers.get('location');
+  const combinedId = new URL(composedPath, url).searchParams.get('right');
+  assert.notEqual(combinedId, first);
+  assert.notEqual(combinedId, second);
+  await stop();
+  url = await start();
+  assert.match(await openPrivate(composedPath), /Combined option[\s\S]*Private paired ending &lt;unique&gt;/);
+  const sourcesAfterComposition = await openPrivate(compare);
+  assert.match(sourcesAfterComposition, /Left text<textarea[^>]*>Private paired opening<\/textarea>/);
+  assert.match(sourcesAfterComposition, /Right text<textarea[^>]*>Private paired ending<\/textarea>/);
+  const draftComparison = chapterPath + '&view=alternatives&left=draft&right=' + first;
+  const beforeDraftPair = await openPrivate(draftComparison);
+  const baselineRevision = (await openPrivate(chapterPath)).match(/name="revision" value="([^"]+)"/)[1];
+  const pairedRevision = beforeDraftPair.match(new RegExp('name="id" value="' + first +
+    '"><input type="hidden" name="revision" value="([^"]+)"'))[1];
+  const forkFields = { revision: baselineRevision, name: 'Branch from paired opening', from: first + ':' + pairedRevision };
+  assert.equal((await post(fork, { ...forkFields, from: first + ':' + altRevision })).status, 409);
+  const branched = await post(fork, forkFields);
+  assert.equal(branched.status, 303);
+  const branchPath = branched.headers.get('location');
+  const branchAddress = new URL(branchPath, url);
+  assert.equal(branchAddress.searchParams.get('left'), first);
+  const child = branchAddress.searchParams.get('right');
+  const branchPage = await openPrivate(branchPath);
+  assert.match(branchPage, /Right text<textarea[^>]*>Private paired opening<\/textarea>/);
+  const childRevision = branchPage.match(new RegExp('name="id" value="' + child +
+    '"><input type="hidden" name="revision" value="([^"]+)"'))[1];
+  assert.equal((await post(branchPath + '&alternative=save', { id: child, revision: childRevision,
+    name: forkFields.name, body: 'Independent child change' })).status, 303);
+  const draftPair = {
+    'left-id': 'draft', 'left-revision': baselineRevision, 'left-name': 'Current saved draft',
+    'left-body': 'Private revised baseline',
+    'right-id': first, 'right-revision': pairedRevision, 'right-name': 'Paired first',
+    'right-body': 'Private paired revision'
+  };
+  const draftPairRoute = draftComparison + '&alternative=save-both';
+  for (const stale of [
+    { 'left-revision': revision },
+    { 'right-revision': altRevision }
+  ]) {
+    const rejected = await post(draftPairRoute, { ...draftPair, ...stale });
+    assert.equal(rejected.status, 409);
+    const recovery = await rejected.text();
+    assert.match(recovery, /Unsaved left text<textarea[^>]*>Private revised baseline/);
+    assert.match(recovery, /Unsaved right text<textarea[^>]*>Private paired revision/);
+    assert.doesNotMatch(await openPrivate(draftComparison), /Private revised baseline|Private paired revision/);
+  }
+  assert.equal((await post(draftPairRoute, draftPair)).status, 303);
+  assert.equal((await post(draftReview, { proof: draftProof })).status, 409);
+  await stop();
+  url = await start();
+  const reopenedPair = await openPrivate(draftComparison);
+  assert.match(reopenedPair, /Left text<textarea[^>]*>Private revised baseline<\/textarea>/);
+  assert.match(reopenedPair, /Right text<textarea[^>]*>Private paired revision<\/textarea>/);
+  const reopenedBranch = await openPrivate(branchPath);
+  assert.match(reopenedBranch, /Left text<textarea[^>]*>Private paired revision<\/textarea>/);
+  assert.match(reopenedBranch, /Right text<textarea[^>]*>Independent child change<\/textarea>/);
+  assert.match(reopenedBranch, /Saved alternative: Paired first<\/p>\s*<label>Original text<textarea[^>]*>Private paired opening<\/textarea>/);
+  assert.match(await openPrivate(chapterPath), /Title<input name="title"[^>]*value="Opening"/);
+  const publicPage = await (await fetch(url + '/read/opening')).text();
+  assert.match(publicPage, /Published river checkpoint/);
+  assert.doesNotMatch(publicPage, /alternate passage|unsaved passage|Renamed option|New current draft|Private paired|Private revised baseline/);
+  assert.equal((await fetch(url + compare)).status, 401);
+});
+
+test('compiled manuscript plans preserve text and refuse uncertain destinations', () => {
+  const source = '\uFEFF\r\nPrologue\r\n\r\nAn opening.\r\n\r\n***\r\n\r\nSecond scene.\r\n\r\n# Chapter 3: Rain\r\nA <storm>.\r\n';
+  const plan = planManuscript(source);
+  assert.equal(plan.source, source.slice(1).replaceAll('\r\n', '\n'));
+  assert.deepEqual(plan.chapters, [
+    { chapter: { slug: 'prologue', number: 0, title: 'Prologue', body: 'An opening.\n\n***\n\nSecond scene.' },
+      range: { headingLine: 2, lastLine: 9 } },
+    { chapter: { slug: 'chapter-3', number: 3, title: 'Rain', body: 'A <storm>.' },
+      range: { headingLine: 10, lastLine: 12 } }
+  ]);
+  assert.deepEqual(planManuscript(plan.source), plan);
+  assert.equal(planManuscript('# Chapter 2\nTitleless prose.').chapters[0].chapter.title, 'Chapter 2');
+  const literal = '# Chapter 1\n\n~~~text\n# Chapter 90\n~~~\n\nMore prose.\n\n# Chapter 2\nSecond.';
+  assert.equal(planManuscript(literal).chapters.length, 2);
+  assert.match(planManuscript(literal).chapters[0].chapter.body, /# Chapter 90/);
+  const roman = 'CHAPTER I.\n\nFirst scene.\n\n# Chapter ii: Rain\nSecond scene.\n\n# Chapter 3\nThird scene.';
+  const parsedRoman = planManuscript(roman);
+  assert.equal(parsedRoman.source, roman);
+  assert.deepEqual(parsedRoman.chapters.map(({ chapter }) => chapter), [
+    { slug: 'chapter-1', number: 1, title: 'Chapter 1', body: 'First scene.' },
+    { slug: 'chapter-2', number: 2, title: 'Rain', body: 'Second scene.' },
+    { slug: 'chapter-3', number: 3, title: 'Chapter 3', body: 'Third scene.' }
+  ]);
+
+  for (const text of [
+    'Unmapped contents\n\n# Chapter 1\nScene', '# Chapter 1\nScene\n# Chapter 1\nDuplicate',
+    '# Chapter 2\nScene\n# Chapter 1\nOut of order', '# Chapter 1 No separator\nScene',
+    '# Chapter II\nScene\n# Chapter 2\nDuplicate', '# Chapter 1\nScene\n# Chapter IIX\nMalformed',
+    '# Chapter 1\nScene\n# Chapter II Missing separator\nUncertain title',
+    '# Chapter 1\n', '# Chapter 10001\nBeyond limit', '# Chapter 1\n' + 'x'.repeat(180001),
+    '# Chapter 1\nInvalid\u0000', Array.from({ length: maxManuscriptChapters + 1 }, (_, i) =>
+      '# Chapter ' + (i + 1) + '\nScene').join('\n')
+  ]) assert.ok(planManuscript(text).problem);
+  assert.match(planManuscript('x'.repeat(maxManuscriptLength + 1)).problem, /1,000,000/);
+  assert.equal(planManuscript('# Chapter 1\n' + 'x'.repeat(180000)).chapters[0].chapter.body.length, 180000);
+});
+
+test('separate manuscript files are assembled by headings without changing their chapter text', () => {
+  const first = '\uFEFF# Chapter I: First\r\nOpening text.';
+  const second = '# Chapter 2: Second\nSecond text.';
+  const last = '# Chapter III\nClosing text.';
+  const combined = combineManuscriptFiles([last, first, second]);
+  assert.equal(combined.source, first.slice(1).replaceAll('\r\n', '\n') + '\n\n' + second + '\n\n' + last);
+  assert.deepEqual(combined.chapters.map(({ chapter }) => [chapter.number, chapter.body]),
+    [[1, 'Opening text.'], [2, 'Second text.'], [3, 'Closing text.']]);
+  assert.match(combineManuscriptFiles([second, '# Chapter II\nDifferent edition.']).problem, /overlap/);
+  assert.match(combineManuscriptFiles([first + '\n\n' + last, second]).problem, /overlap/);
+  assert.equal(combineManuscriptFiles([last, 'No heading.']).fileIndex, 1);
+  assert.match(combineManuscriptFiles([first + '\n\n```\nUnclosed code.', second]).problem, /changes a chapter boundary/);
+});
+
+test('author reviews and atomically imports a manuscript into a new private novel', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'booksite-manuscript-'));
+  const ownerToken = 'synthetic-owner-token-for-test-only-1234';
+  const authorization = 'Basic ' + Buffer.from('owner:' + ownerToken).toString('base64');
+  const origin = 'https://novels.example.test';
+  let site, url;
+  async function start() {
+    site = createBooksite({ directory, origin, ownerToken });
+    await new Promise(resolve => site.listen(0, '127.0.0.1', resolve));
+    url = 'http://127.0.0.1:' + site.address().port;
+  }
+  const stop = () => new Promise(resolve => site.close(resolve));
+  t.after(async () => {
+    if (site?.listening) await stop();
+    await rm(directory, { recursive: true, force: true, maxRetries: 3 });
+  });
+  await start();
+  const route = '/studio/novels?view=import-manuscript';
+  const privateNovel = '/studio/novels/synthetic-import';
+  const publicNovel = '/novels/synthetic-import';
+  const extraChapters = Array.from({ length: 52 }, (_, index) =>
+    '# Chapter ' + (index + 4) + '\n\n' + '文'.repeat(8500)).join('\n\n');
+  const source = 'Prologue\n\nHidden opening.\n\n# Chapter 3: Rain\nPrivate <rain>.\n\n' + extraChapters;
+  const fields = { slug: 'synthetic-import', title: 'Synthetic import', synopsis: '', source };
+  const post = (action, changes = {}, headers = { authorization, origin }) => fetch(url + route, {
+    method: 'POST', redirect: 'manual', headers, body: new URLSearchParams({ ...fields, action, ...changes })
+  });
+  assert.equal((await post('preview', {}, { origin })).status, 401);
+  assert.equal((await post('preview', {}, { authorization, origin: 'https://elsewhere.example' })).status, 403);
+  assert.equal((await post('commit')).status, 409);
+  assert.equal((await post('preview', { source: 'Unassigned notes.\n\n' + source })).status, 400);
+  const preview = await post('preview');
+  assert.equal(preview.status, 200);
+  assert.equal(preview.headers.get('cache-control'), 'no-store');
+  const html = await preview.text();
+  assert.match(html, /Private &lt;rain&gt;/);
+  assert.ok(html.includes('Lines 5–7'));
+  const proof = html.match(/name="proof" value="([a-f0-9]{64})"/)[1];
+  assert.equal((await post('commit', { source: source + ' Changed.', proof })).status, 409);
+  assert.equal((await fetch(url + privateNovel, { headers: { authorization } })).status, 404);
+
+  const commits = await Promise.all([post('commit', { proof }), post('commit', { proof })]);
+  assert.deepEqual(commits.map(result => result.status).sort(), [303, 409]);
+  assert.equal(commits.find(result => result.status === 303).headers.get('location'), privateNovel);
+  assert.equal((await fetch(url + publicNovel)).status, 404);
+  await stop();
+  await start();
+  const editor = await (await fetch(url + privateNovel, { headers: { authorization } })).text();
+  assert.match(editor, /chapter=prologue/);
+  assert.match(editor, /chapter=chapter-3/);
+  assert.match(editor, /chapter=chapter-55/);
+  const saved = await (await fetch(url + privateNovel + '?chapter=chapter-3', { headers: { authorization } })).text();
+  assert.match(saved, /Private &lt;rain&gt;/);
+  const sourcePath = privateNovel + '?view=import-source';
+  assert.equal((await fetch(url + sourcePath)).status, 401);
+  const download = await fetch(url + sourcePath, { headers: { authorization } });
+  assert.equal(download.status, 200);
+  assert.equal(download.headers.get('cache-control'), 'no-store');
+  assert.equal(Number(download.headers.get('content-length')), Buffer.byteLength(source));
+  assert.equal(await download.text(), source);
+  assert.equal((await fetch(url + publicNovel + '/read/chapter-3')).status, 404);
+});
+
+test('a saved draft export uses chapter order, current text and the selected private edition', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'booksite-draft-export-'));
+  const ownerToken = 'synthetic-owner-token-for-test-only-1234';
+  const authorization = 'Basic ' + Buffer.from('owner:' + ownerToken).toString('base64');
+  const origin = 'https://draft-export.example.test';
+  const site = createBooksite({ directory, origin, ownerToken });
+  await new Promise(resolve => site.listen(0, '127.0.0.1', resolve));
+  t.after(async () => {
+    await new Promise(resolve => site.close(resolve));
+    await rm(directory, { recursive: true, force: true, maxRetries: 3 });
+  });
+  const url = 'http://127.0.0.1:' + site.address().port;
+  const post = (path, fields) => fetch(url + path, {
+    method: 'POST', redirect: 'manual', headers: { authorization, origin }, body: new URLSearchParams(fields)
+  });
+  const get = path => fetch(url + path, { headers: { authorization } });
+  const draftRoute = '?view=draft-export';
+  assert.equal((await get('/studio' + draftRoute)).status, 404);
+  assert.equal((await post('/studio/novels', { slug: 'edition', title: 'Edition', synopsis: '' })).status, 303);
+  const editor = '/studio/novels/edition';
+  const last = { slug: 'late-chapter', number: '2', title: 'Afterward', body: 'Published checkpoint.', revision: '' };
+  assert.equal((await post(editor, { ...last, intent: 'publish' })).status, 303);
+  const original = { slug: 'prologue', number: '0', title: 'A prologue', body: 'Private début.\n\nSecond paragraph.', revision: '' };
+  assert.equal((await post(editor, { ...original, intent: 'draft' })).status, 303);
+  assert.equal((await post('/studio', { ...original, body: 'Original edition only.', intent: 'draft' })).status, 303);
+  const existing = await (await get(editor + '?chapter=' + last.slug)).text();
+  const revision = existing.match(/name="revision" value="([^"]+)"/)[1];
+  assert.equal((await post(editor, { ...last, revision, body: 'Saved revision.', intent: 'draft' })).status, 303);
+  assert.equal((await post(editor + '?chapter=' + original.slug + '&alternative=fork', {
+    name: 'Unselected alternative', from: 'empty', revision: (await (await get(editor + '?chapter=prologue')).text())
+      .match(/name="revision" value="([^"]+)"/)[1]
+  })).status, 303);
+  assert.equal((await fetch(url + editor + draftRoute)).status, 401);
+  assert.equal((await fetch(url + '/novels/edition' + draftRoute)).headers.get('content-disposition'), null);
+  const download = await get(editor + draftRoute);
+  assert.equal(download.status, 200);
+  assert.equal(download.headers.get('cache-control'), 'no-store');
+  assert.equal(download.headers.get('content-disposition'), 'attachment; filename="booksite-saved-drafts.txt"');
+  const text = await download.text();
+  assert.equal(text, '# Prologue: A prologue\n\nPrivate début.\n\nSecond paragraph.\n\n# Chapter 2: Afterward\n\nSaved revision.\n');
+  assert.equal(Number(download.headers.get('content-length')), Buffer.byteLength(text));
+  const preferredChapter = '?chapter=prologue&view=alternatives';
+  const comparison = await (await get(editor + preferredChapter)).text();
+  const [, id, altRevision] = comparison.match(
+    /name="id" value="([a-f0-9-]+)"><input type="hidden" name="revision" value="([a-f0-9-]+)"/);
+  assert.equal((await post(editor + preferredChapter + '&alternative=save', {
+    id, revision: altRevision, name: 'Preferred prologue', body: 'Preferred passage only.'
+  })).status, 303);
+  const selected = await (await get(editor + preferredChapter)).text();
+  const newAltRevision = selected.match(new RegExp('name="id" value="' + id +
+    '"><input type="hidden" name="revision" value="([^"]+)"'))[1];
+  assert.equal((await post(editor + preferredChapter + '&alternative=prefer', {
+    id, revision: newAltRevision, preferred: 'draft'
+  })).status, 303);
+  const currentRoute = editor + draftRoute + '&draftSet=current';
+  const currentDraft = await get(currentRoute);
+  assert.equal(currentDraft.headers.get('content-disposition'), 'attachment; filename="booksite-current-drafts.txt"');
+  assert.equal(await currentDraft.text(), text);
+  assert.match(await (await get(editor + draftRoute)).text(), /Preferred passage only/);
+  assert.equal((await get(currentRoute + '&draftSet=current')).status, 400);
+  assert.equal((await fetch(url + currentRoute)).status, 401);
+  assert.match(await (await fetch(url + '/novels/edition/read/late-chapter')).text(), /Published checkpoint/);
 });
 
 test('owner novels preserve existing chapters and give each novel a private draft namespace', async t => {
@@ -55,7 +499,7 @@ test('owner novels preserve existing chapters and give each novel a private draf
   assert.doesNotMatch(await (await fetch(url + '/sitemap.xml')).text(), /second-novel/);
   const privateHtml = await (await fetch(url + editor + '?chapter=first', { headers: { authorization } })).text();
   const revision = privateHtml.match(/name="revision" value="([^"]+)"/)[1];
-  assert.equal((await post('/studio', { ...chapter, title: 'Original SDH chapter', body: 'SDH prose.', intent: 'publish' })).status, 303);
+  assert.equal((await post('/studio', { ...chapter, title: 'Original SDH chapter <review>', body: 'SDH prose.', intent: 'publish' })).status, 303);
   assert.equal((await post(editor, { ...chapter, body: 'Second novel prose.', revision, intent: 'publish' })).status, 303);
   assert.equal((await post(editor, { ...chapter, slug: 'next', number: '2', intent: 'publish' })).status, 303);
   const settings = editor + '/settings';
@@ -80,6 +524,175 @@ test('owner novels preserve existing chapters and give each novel a private draf
   assert.match(page, /rel="next" href="\/novels\/second-novel\/read\/next"/);
   assert.doesNotMatch(page, /SDH prose|Private text here/);
   assert.match(await (await fetch(url + '/sitemap.xml')).text(), /https:\/\/novels\.example\.test\/novels\/second-novel\/read\/first/);
+  const compare = '/studio/novels?view=editions&left=.original&right=second-novel';
+  assert.equal((await fetch(url + compare)).status, 401);
+  const outline = await fetch(url + compare, { headers: { authorization } });
+  assert.equal(outline.status, 200);
+  assert.equal(outline.headers.get('cache-control'), 'no-store');
+  assert.doesNotMatch(await outline.text(), /SDH prose|Second novel prose/);
+  const comparison = await (await fetch(url + compare + '&leftChapter=first&rightChapter=next&rightChapter=first',
+    { headers: { authorization } })).text();
+  assert.match(comparison, /SDH prose/);
+  assert.match(comparison, /Second novel prose[\s\S]*Private text here/);
+  assert.match(comparison, /Highlighted differences/);
+  assert.match(comparison, /Download selected chapters for review/);
+  assert.equal((comparison.match(/name="proof"/g) ?? []).length, 1);
+  const mappingFields = [['name', 'Reviewed <split>'], ['leftChapter', 'first'], ['rightChapter', 'next'],
+    ['rightChapter', 'first'], ['proof', comparison.match(/name="proof" value="([a-f0-9]{64})"/)[1]]];
+  const reviewPath = compare + '&export=review';
+  const reviewFields = mappingFields.slice(1);
+  assert.equal((await post(reviewPath, reviewFields, { origin })).status, 401);
+  assert.equal((await post(reviewPath, reviewFields, { authorization, origin: 'https://elsewhere.test' })).status, 403);
+  assert.equal((await post(reviewPath + '&left=.original', reviewFields)).status, 400);
+  assert.equal((await post(reviewPath, reviewFields.filter((_, index) => index !== 0))).status, 409);
+  const editionReview = await post(reviewPath, reviewFields);
+  assert.equal(editionReview.status, 200);
+  assert.equal(editionReview.headers.get('cache-control'), 'no-store');
+  assert.equal(editionReview.headers.get('content-disposition'), 'attachment; filename="booksite-edition-review.json"');
+  const editionPacket = await editionReview.json();
+  assert.equal(editionPacket.schema, 'heaven-booksite/edition-review/v1');
+  assert.deepEqual(editionPacket.editions.map(({ side, chapters }) => [side, chapters.map(chapter => chapter.body)]),
+    [['left', ['SDH prose.']], ['right', ['Second novel prose.', 'Private text here.']]]);
+  const textFields = [...reviewFields, ['format', 'text']];
+  const reviewDocument = await post(reviewPath, textFields);
+  assert.equal(reviewDocument.status, 200);
+  assert.equal(reviewDocument.headers.get('cache-control'), 'no-store');
+  assert.equal(reviewDocument.headers.get('content-type'), 'text/plain; charset=utf-8');
+  assert.equal(reviewDocument.headers.get('content-disposition'), 'attachment; filename="booksite-edition-review.txt"');
+  const readable = await reviewDocument.text();
+  assert.match(readable, /Original SDH chapter <review>/);
+  assert.match(readable, /SDH prose\.[\s\S]*Second novel prose\.[\s\S]*Private text here\./);
+  assert.ok(editionPacket.editions.every(side => side.chapters.every(chapter => readable.includes(chapter.revision))));
+  assert.equal((await post(reviewPath, [...textFields, ['format', 'json']])).status, 400);
+  assert.equal((await post(compare, mappingFields, { origin })).status, 401);
+  assert.equal((await post(compare, mappingFields, { authorization, origin: 'https://elsewhere.test' })).status, 403);
+  const savedMapping = await post(compare, mappingFields);
+  assert.equal(savedMapping.status, 303);
+  const mappingPath = savedMapping.headers.get('location');
+  assert.equal((await post(compare, mappingFields)).headers.get('location'), mappingPath);
+  const mapped = await (await fetch(url + mappingPath, { headers: { authorization } })).text();
+  assert.match(mapped, /Reviewed &lt;split&gt;/);
+  assert.match(mapped, /matches the saved chapter revisions/);
+  assert.equal((await fetch(url + mappingPath)).status, 401);
+  const unmatched = await (await fetch(url + compare + '&rightChapter=next', { headers: { authorization } })).text();
+  assert.match(unmatched, /No chapter selected on this side/);
+  assert.doesNotMatch(unmatched, /Second novel prose|SDH prose/);
+  const unmatchedProof = unmatched.match(/name="proof" value="([a-f0-9]{64})"/)[1];
+  const unmatchedReview = await post(reviewPath, { rightChapter: 'next', proof: unmatchedProof });
+  assert.equal(unmatchedReview.status, 200);
+  assert.deepEqual((await unmatchedReview.json()).editions.map(side => side.chapters.map(chapter => chapter.body)),
+    [[], ['Private text here.']]);
+  assert.equal((await fetch(url + compare + '&rightChapter=not-in-that-edition',
+    { headers: { authorization } })).status, 404);
+  assert.equal((await fetch(url + compare + '&rightChapter=first&rightChapter=first',
+    { headers: { authorization } })).status, 400);
+  const sourceWorld = editor + '?view=worldbuilding';
+  const note = { id: '', revision: '', kind: 'rule', title: 'The river gate', body: 'Opens before dawn.' };
+  assert.equal((await post(sourceWorld, note, { origin })).status, 401);
+  const sourceNote = await post(sourceWorld, note);
+  assert.equal(sourceNote.status, 303);
+  const sourceNoteAddress = sourceNote.headers.get('location');
+  const id = new URL(sourceNoteAddress, url).searchParams.get('note');
+  const versions = '?chapter=first&view=alternatives';
+  const sourceCompare = editor + versions;
+  const readPrivate = async path => (await fetch(url + path, { headers: { authorization } })).text();
+  const chapterRevision = (await readPrivate(sourceCompare)).match(/name="revision" value="([^"]+)"/)[1];
+  async function makeAlternative(name) {
+    const response = await post(sourceCompare + '&alternative=fork', { name, revision: chapterRevision, from: 'saved' });
+    assert.equal(response.status, 303);
+    return new URL(response.headers.get('location'), url).searchParams.get('right');
+  }
+  const preferred = await makeAlternative('Inherited preferred opening');
+  const archived = await makeAlternative('Inherited archived opening');
+  const alternativeRevision = (html, alternative) => html.match(new RegExp(
+    'name="id" value="' + alternative + '"><input type="hidden" name="revision" value="([^"]+)"'))[1];
+  const preferredPath = versions + '&left=draft&right=' + preferred;
+  const checkpoint = alternativeRevision(await readPrivate(editor + preferredPath), preferred);
+  const operation = (path, action, fields) => post(path + '&alternative=' + action, fields);
+  assert.equal((await operation(editor + preferredPath, 'save', {
+    id: preferred, revision: checkpoint, name: 'Inherited preferred opening', body: 'Preferred before the edition fork.'
+  })).status, 303);
+  const selectedRevision = alternativeRevision(await readPrivate(editor + preferredPath), preferred);
+  assert.equal((await operation(editor + preferredPath, 'prefer', {
+    id: preferred, revision: selectedRevision, preferred: 'draft'
+  })).status, 303);
+  const archivedPath = versions + '&left=draft&right=' + archived;
+  assert.equal((await operation(editor + archivedPath, 'archive', {
+    id: archived, revision: alternativeRevision(await readPrivate(editor + archivedPath), archived), preferred
+  })).status, 303);
+  const forkRequest = { slug: 'second-edition', title: 'Second edition', synopsis: '', forkFrom: 'second-novel' };
+  const forks = await Promise.all([post('/studio/novels', forkRequest), post('/studio/novels', forkRequest)]);
+  assert.deepEqual(forks.map(response => response.status).sort(), [303, 409]);
+  const forkEditor = '/studio/novels/second-edition';
+  const inherited = await readPrivate(forkEditor + preferredPath);
+  assert.match(inherited, /Preferred before the edition fork/);
+  assert.match(inherited, /Preferred version/);
+  assert.match(inherited, /Archived alternatives \(1\)[\s\S]*Inherited archived opening/);
+  const history = '?chapter=first&view=alternative-history&id=' + preferred + '&checkpoint=' + checkpoint;
+  assert.equal((await fetch(url + forkEditor + history)).status, 401);
+  assert.match(await readPrivate(forkEditor + history), /Second novel prose/);
+  assert.equal((await operation(editor + preferredPath, 'save', {
+    id: preferred, revision: selectedRevision, name: 'Changed source alternative', body: 'Source-only alternative edit.'
+  })).status, 303);
+  assert.equal((await operation(forkEditor + preferredPath, 'restore-checkpoint', {
+    id: preferred, revision: selectedRevision, checkpoint
+  })).status, 303);
+  const forkWorld = forkEditor + '?view=worldbuilding';
+  const forkNote = await (await fetch(url + forkWorld + '&note=' + id, { headers: { authorization } })).text();
+  const forkNoteRevision = forkNote.match(/name="revision" value="([a-f0-9-]+)"/)[1];
+  assert.match(forkNote, /inherited from the fork base/);
+  assert.equal((await post(forkWorld, { ...note, id, revision: forkNoteRevision, body: 'Opens after midnight.' })).status, 303);
+  assert.equal((await post(forkWorld, { ...note, id, revision: forkNoteRevision, body: 'Stale rule.' })).status, 409);
+  assert.match(await (await fetch(url + sourceNoteAddress, { headers: { authorization } })).text(), /Opens before dawn/);
+  const sourceEdit = await (await fetch(url + editor + '?chapter=first', { headers: { authorization } })).text();
+  const sourceRevision = sourceEdit.match(/name="revision" value="([^"]+)"/)[1];
+  assert.equal((await post(editor, { ...chapter, revision: sourceRevision, body: 'New source prose.', intent: 'draft' })).status, 303);
+  assert.equal((await post(compare, mappingFields)).status, 409);
+  assert.equal((await post(reviewPath, reviewFields)).status, 409);
+  assert.equal((await post(reviewPath, textFields)).status, 409);
+  const forkEdit = await (await fetch(url + forkEditor + '?chapter=first', { headers: { authorization } })).text();
+  assert.match(forkEdit, /Second novel prose/);
+  assert.doesNotMatch(forkEdit, /New source prose/);
+  assert.equal((await fetch(url + '/novels/second-edition')).status, 404);
+  const forkRevision = forkEdit.match(/name="revision" value="([^"]+)"/)[1];
+  assert.equal((await post(forkEditor, { ...chapter, number: '4', revision: forkRevision,
+    body: 'Independent fork prose.', intent: 'draft' })).status, 303);
+  await stop();
+  url = await start();
+  const restoredAlternative = await readPrivate(forkEditor + preferredPath);
+  assert.match(restoredAlternative, /Right text<textarea[^>]*>Second novel prose/);
+  assert.doesNotMatch(restoredAlternative, /Source-only alternative edit/);
+  assert.match(await readPrivate(editor + preferredPath), /Source-only alternative edit/);
+  assert.match(await readPrivate(forkEditor + history), /Second novel prose/);
+  assert.equal((await post('/studio/novels', {
+    slug: 'third-edition', title: 'Third edition', synopsis: '', forkFrom: 'second-edition'
+  })).status, 303);
+  const anotherFork = '/studio/novels/third-edition';
+  assert.match(await readPrivate(anotherFork + history), /Second novel prose/);
+  assert.match(await readPrivate(anotherFork + history.replace(checkpoint, selectedRevision)), /Preferred before the edition fork/);
+  assert.equal((await fetch(url + '/novels/third-edition')).status, 404);
+  const savedAfterRestart = await (await fetch(url + mappingPath, { headers: { authorization } })).text();
+  assert.match(savedAfterRestart, /chapter revisions have changed/);
+  assert.match(savedAfterRestart, /New source prose/);
+  const frozenPath = forkEditor + '?chapter=first&view=fork-base';
+  assert.equal((await fetch(url + frozenPath)).status, 401);
+  const frozen = await (await fetch(url + frozenPath, { headers: { authorization } })).text();
+  assert.match(frozen, /Private edition base/);
+  assert.match(frozen, /Second novel prose/);
+  assert.doesNotMatch(frozen, /Independent fork prose|New source prose/);
+  const editedFork = await (await fetch(url + forkEditor + '?chapter=first', { headers: { authorization } })).text();
+  assert.match(editedFork, /Independent fork prose/);
+  assert.match(editedFork, /name="number"[^>]+value="4"/);
+  const divergent = await (await fetch(url +
+    '/studio/novels?view=editions&left=second-novel&right=second-edition&worldbuilding=yes', { headers: { authorization } })).text();
+  assert.match(divergent, /Diverged since the fork/);
+  assert.match(divergent, /Opens before dawn[\s\S]*Opens after midnight/);
+  const editedRule = await (await fetch(url + forkWorld + '&note=' + id, { headers: { authorization } })).text();
+  assert.match(editedRule, /Read the inherited note/);
+  assert.match(editedRule, /Opens before dawn/);
+  assert.doesNotMatch(await (await fetch(url + novel + '/read/first')).text(), /Opens before dawn|Opens after midnight/);
+  assert.match(await (await fetch(url + novel + '/read/first')).text(), /Second novel prose/);
+  assert.equal((await fetch(url + '/novels/second-edition/read/first')).status, 404);
 });
 
 test('drafts are private, explicit publication persists, and stale edits cannot replace it', async t => {
@@ -147,16 +760,23 @@ test('drafts are private, explicit publication persists, and stale edits cannot 
   const recovery = await conflict.text();
   assert.match(recovery, /noindex,nofollow/);
   assert.match(recovery, /Stale &lt;title&gt;/);
-  assert.match(recovery, /readonly>&lt;\/textarea&gt;&lt;script&gt;STALE EDIT&lt;\/script&gt;<\/textarea>/);
-  assert.match(recovery, /href="\/studio\?chapter=prologue"/);
-  assert.doesNotMatch(recovery, /<form|<script>/);
+  assert.match(recovery, /data-unsaved-draft-copy/);
+  assert.match(recovery, /maxlength="180000">&lt;\/textarea&gt;&lt;script&gt;STALE EDIT&lt;\/script&gt;<\/textarea>/);
+  assert.match(recovery, /value="draft">Save recovered draft/);
+  assert.doesNotMatch(recovery, /value="publish"|<script>/);
+  const duplicateSlug = await post({ intent: 'draft', title: 'Different chapter' });
+  assert.equal(duplicateSlug.status, 409);
+  assert.doesNotMatch(await duplicateSlug.text(), /Save recovered draft/);
   assert.match(await (await readSitemap()).text(), /<loc>https:\/\/booksite\.example\.test\/read\/prologue<\/loc>/);
   const mapHead = await fetch(sitemapUrl(), { method: 'HEAD' });
   assert.equal(mapHead.status, 200);
   assert.equal(await mapHead.text(), '');
   const current = await (await fetch(url + '/studio?chapter=prologue', { headers: { authorization } })).text();
   const currentRevision = /name="revision" value="([^"]+)"/.exec(current)[1];
-  assert.equal((await post({ revision: currentRevision, intent: 'draft', body: 'UNPUBLISHED EDIT' })).status, 303);
+  const recoveryRevision = /name="revision" value="([^"]+)"/.exec(recovery)[1];
+  assert.equal(recoveryRevision, currentRevision);
+  assert.notEqual(recoveryRevision, revision);
+  assert.equal((await post({ revision: recoveryRevision, intent: 'draft', body: 'UNPUBLISHED EDIT' })).status, 303);
   await new Promise(resolve => server.close(resolve));
   url = await start();
   const response = await fetch(url + '/read/prologue');

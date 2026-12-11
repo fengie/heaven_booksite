@@ -4,6 +4,42 @@ The author’s chapter site. Readers can browse chapters, read with adjustable t
 
 The studio chapter list flags unpublished changes on chapters that are already live. Use **Preview unsaved chapter** to see the editor’s current text and chapter opening in a separate tab. The editor keeps your changes until you save, and the reader bookmark stays with the published chapter. Use **Preview saved draft** and **View published chapter** to check the stored versions. If another studio tab saves first, the older tab rejects the update and shows its unsaved text so you can copy it. Open the latest saved chapter and reconcile the edits before submitting again.
 
+Open **Chapter alternatives** after saving a chapter to start a named version from the current draft or an empty editor. Choose any two versions to compare. Save each alternative independently or use **Save both alternatives** when both panes are editable. To create a third draft, select passages and use **Add left selection** or **Add right selection**. Edit the assembled text under **Combine into a new alternative**, then save it under a new name. Each alternative retains the saved chapter base for reference. Choose **Prefer** to make a version the default in the comparison. Archive other alternatives to remove them from the selectors and restore them from **Archived alternatives**. These actions leave the current draft and published chapter intact. A chapter can hold up to 16 alternatives, including archived versions.
+
+Use **Open [version name] in editor** to copy a saved alternative into the chapter editor as unsaved text. **Save draft** replaces the current private draft, and **Discard unsaved copy** returns to the comparison. The published chapter retains its current text until you explicitly publish a saved draft.
+
+In **Start from**, you can also choose a saved alternative. The comparison opens that source beside the new branch, and **Read fork base** keeps the exact starting text even after either version is edited.
+
+Use **Read left version** or **Read right version** to read the current text in that pane, including unsaved changes. Close the reader to resume editing in the same comparison.
+
+If another tab saves first, open the conflict comparison to see the changed paragraphs in the latest saved text and your unsaved edit. Copy individual passages or load the full edit into its original comparison pane, then save when you are ready.
+
+If a chapter editor save or publish attempt conflicts, Booksite reopens your submitted fields in the editor and shows the latest saved draft for comparison. **Save recovered draft** updates only the private draft. You can also discard the recovery and reopen the saved draft.
+
+Choose **Compare current edits** to compare both open panes before saving. The browser compares the text locally and leaves both editors intact. Open **Highlighted differences in saved versions** to compare the saved paragraphs. Both views group adjacent additions, removals and rewrites. Very large unmatched sections appear as one block with both versions intact.
+
+Use **Download saved drafts** for a private text copy of the edition’s current chapter drafts in reading order. **Download preferred versions** uses each preferred alternative where one is set and otherwise uses the current draft. Both downloads contain chapter text and headings. Alternative histories and worldbuilding stay in the studio.
+
+Choose **Download saved draft for review** in the chapter editor, or **Share for review** in a comparison to download its two saved versions. The private JSON identifies the exact revisions. A save in another tab requires reopening the editor or comparison before downloading. Share the file with your chosen reviewer. The reviewer can read the copy without a Booksite account, and changes to the file never update the studio.
+
+Turn on **Scroll versions together** to keep the editors at the same relative point. Editor positions and selection offsets are remembered in the current tab, including when saving or switching versions of that chapter.
+
+Open **Saved revisions** on an alternative to read its earlier text. **Restore as new revision** returns the saved name and text while adding the replaced version to history. Include the complete chapter volume in backups so the private revision files and chapter records stay together.
+
+In **Manage novels → Import manuscript**, choose local UTF-8 `.txt` or `.md` files or paste the text. One import accepts up to 128 chapters and 1,000,000 characters in total, with up to 180,000 characters per chapter. Use standalone Prologue or numbered chapter headings, including standard Roman numerals such as Chapter XII. Markdown headings also work. Preview every proposed chapter before creating a private novel. Text before the first heading, malformed or out-of-order numbers, duplicate chapter numbers, and empty chapters require correction. The novel retains the normalized import source, available from **Download imported source** in its private studio.
+
+You can also choose several local chapter files in a single selection. Put an explicit heading in each file. Booksite orders complete chapter ranges in your browser and asks you to review the combined text before preview. Keep separate editions in separate imports when they use the same chapter numbers. For Google Docs, download local plain text or Markdown copies using **File → Download**. [Supported Google Docs export formats](https://developers.google.com/workspace/drive/api/guides/ref-export-formats)
+
+Use **Manage novels → Compare editions** to compare saved drafts from two novels you author. Select the corresponding chapters yourself, including split chapters or an unmatched passage. The comparison reads the saved revisions and does not change either edition or its published chapters.
+
+Choose **Download selected chapters for review** for a private JSON file, or **Download readable review copy** for plain text that opens offline. Both include just those saved chapters and their revision IDs in reading order. They exclude unselected chapters, alternative history, and worldbuilding notes. Reopen the comparison if the saved text changed before export.
+
+Name and save a reviewed chapter selection to reopen it from **Saved correspondences**. If one of the chapters changes, Booksite shows the current text and marks the correspondence as changed. Review the new comparison before saving a new correspondence.
+
+When creating a novel, use **Start from** to fork the saved drafts of another novel you author. Each inherited chapter starts private. The fork keeps the chapter layout, alternatives, preferred version, archived versions and their saved revisions. Later edits in either edition are independent. **Preview edition base** still opens the draft saved at the fork. Posts, discussions and publication snapshots stay with the original novel.
+
+Open **Worldbuilding** from the chapter studio to keep private lore, timeline notes and plot points. A fork inherits the saved notes and retains their original text when the author edits them. Select **Compare worldbuilding** in the edition comparison to see which inherited notes diverged or exist in only one edition.
+
 ## Local preview
 
 Continue Reading saves your position in the current published chapter in this browser. When the author revises the chapter, it can follow a saved paragraph that still appears exactly once. If the paragraph is gone or repeated, Continue Reading resets to the chapter’s beginning.
@@ -117,7 +153,7 @@ Append `--check-studio` with the exact HTTPS address in `BOOKSITE_ORIGIN` and th
 
 To verify a **saved, unpublished synthetic draft**, append `--check-draft` and supply the draft slug in `BOOKSITE_PROBE_DRAFT` and the runtime owner token in `BOOKSITE_OWNER_TOKEN` through a trusted environment. The command compares the address with `BOOKSITE_ORIGIN`, confirms the deployed revision and anonymous boundaries, then makes an authenticated HEAD request to the exact origin. The report contains no manuscript data, slug, or token. Verify storage retention, backup restoration, and rollback through the host separately.
 
-Run `bash scripts/smoke-image.sh heaven-booksite "$(git rev-parse HEAD)"` after building on Linux with Docker. The verification job uses the same smoke test to exercise the reported source revision, studio access, volume retention, and backup restore. It restores a synthetic chapter, a private draft, and a suspended account with a published novel, photo, and closed discussion to a fresh volume. It checks that suspension still hides the member’s work and blocks sign-in. After the owner restores the account, the old session stays invalid, the comment and photo return, and the author can reopen the discussion.
+Run `bash scripts/smoke-image.sh heaven-booksite "$(git rev-parse HEAD)"` after building on Linux with Docker. The verification job uses the same smoke test to exercise the reported source revision, studio access, volume retention, and backup restore. It restores a synthetic chapter, a private draft, an independent edition with inherited alternative history, and a suspended account with a published novel, photo, and closed discussion to a fresh volume. It checks that suspension still hides the member’s work and blocks sign-in. After the owner restores the account, the old session stays invalid, the comment and photo return, and the author can reopen the discussion.
 
 After importing both release archives with `import-verified-image.mjs`, rehearse a rollback with the two immutable image tags and their exact revisions:
 

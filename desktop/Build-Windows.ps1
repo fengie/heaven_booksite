@@ -16,6 +16,7 @@ $output = [IO.Path]::GetFullPath($OutputDirectory)
 $projectDir = Split-Path -Parent $project
 $sdkPin = (Get-Content -LiteralPath (Join-Path $projectDir 'global.json') -Raw | ConvertFrom-Json).sdk
 if ($sdkPin.version -cnotmatch '^\d+\.\d+\.\d+$' -or $sdkPin.rollForward -cne 'disable') { throw 'Exact project SDK pin required.' }
+$scratch = $null
 Push-Location -LiteralPath $projectDir
 try {
     $sdk = & dotnet --version
@@ -23,10 +24,21 @@ try {
     Write-Host "Selected pinned SDK $sdk."
     if (Test-Path -LiteralPath $output) { throw 'Use a new, empty output directory.' }
     New-Item -ItemType Directory -Path $output | Out-Null
-    & dotnet publish $project -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -o $output
+    $scratch = [IO.Directory]::CreateTempSubdirectory('booksite-windows-build-')
+    & dotnet publish $project -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true --artifacts-path $scratch.FullName -o $output
     if ($LASTEXITCODE -ne 0) { throw 'Windows publish failed.' }
 } finally {
     Pop-Location
+    if ($null -ne $scratch) {
+        $root = [IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd([IO.Path]::DirectorySeparatorChar)
+        $actual = Get-Item -LiteralPath $scratch.FullName -Force
+        if (!$actual.PSIsContainer -or $actual.Parent.FullName -ine $root -or
+            $actual.Name -cnotlike 'booksite-windows-build-*' -or
+            ($actual.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+            throw 'Unexpected temporary build directory identity.'
+        }
+        Remove-Item -LiteralPath $actual.FullName -Recurse -Force
+    }
 }
 $exe = Join-Path $output ($assembly + '.exe')
 if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) { throw 'Expected EXE missing.' }
