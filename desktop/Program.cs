@@ -50,13 +50,16 @@ internal static class Program
             }
             catch { return 1; }
         }
-        if (args.Length == 3 && args[0] == "--verify-origin")
+        var verifyDefaultOrigin = args is ["--verify-default-origin", _];
+        if (verifyDefaultOrigin || args is ["--verify-origin", _, _])
         {
             BackendVerification result;
             try
             {
-                result = BackendProbe.VerifyAsync(OriginPolicy.Parse(args[1]), BooksiteRepository,
-                    args[2], default).GetAwaiter().GetResult();
+                var origin = verifyDefaultOrigin ? ReadDefaultOrigin() : args[1];
+                result = origin is null ? new(2, "default-origin-unconfigured")
+                    : BackendProbe.VerifyAsync(OriginPolicy.Parse(origin), BooksiteRepository,
+                        args[^1], default).GetAwaiter().GetResult();
             }
             catch (ArgumentException) { result = new(2, "invalid-origin"); }
             catch { result = new(3, "backend-unavailable"); }

@@ -43,7 +43,7 @@ export function httpsOrigin(address) {
 }
 
 export async function checkDeployedRevision(address, revision, fetchResponse = fetch, privateDraft, publicChapter,
-  { backend = false, canonical = false, ownerStudio } = {}) {
+  { backend = false, canonical = false, ownerStudio, inviteOnly = false, guestMode = false } = {}) {
   const origin = backend ? new URL(address) : httpsOrigin(address);
   if (backend) {
     if (!/^http:\/\/127\.0\.0\.1:[1-9]\d{0,4}\/?$/.test(address) || origin.href !== origin.origin + '/')
@@ -57,15 +57,17 @@ export async function checkDeployedRevision(address, revision, fetchResponse = f
   if (!backend && process.env.NODE_TLS_REJECT_UNAUTHORIZED === '0') throw new Error('Enable TLS verification for the deployment check.');
   if (publicChapter !== undefined && (!validSlug(publicChapter) || publicChapter === privateDraft?.slug))
     throw new Error('The public check requires a valid published chapter slug distinct from the draft.');
+  if (inviteOnly && publicChapter !== undefined)
+    throw new Error('Invite-only Booksite does not expose public chapters.');
   if (privateDraft && (!validOwnerAccess(privateDraft, origin) || !validSlug(privateDraft.slug)))
     throw new Error('The draft check requires the configured HTTPS origin, a draft slug, and an owner token with TLS verification enabled.');
   if (ownerStudio && !validOwnerAccess(ownerStudio, origin))
     throw new Error('The owner studio check requires the configured HTTPS origin and an owner token.');
 
-  async function request(path, status, method = 'GET', { authorization, label = path } = {}) {
+  async function request(path, status, method = 'GET', { authorization, label = path, headers } = {}) {
     const response = await fetchResponse(new URL(path, origin), {
-      method, redirect: 'error', signal: AbortSignal.timeout(5000),
-      ...(authorization ? { headers: { authorization } } : {})
+      method, redirect: status === 303 ? 'manual' : 'error', signal: AbortSignal.timeout(5000),
+      ...(authorization ? { headers: { authorization } } : headers ? { headers } : {})
     });
     if (response.status !== status || !uncached(response)) {
       await response.body?.cancel();
@@ -88,7 +90,27 @@ export async function checkDeployedRevision(address, revision, fetchResponse = f
 
   const report = { origin: origin.origin, repository, revision, health: 'ok', anonymousStudio: 'denied' };
   if (backend) report.scope = 'local-backend';
-  if (canonical) {
+  async function requireSignIn(path) {
+    const page = await request(path, 303, 'HEAD');
+    if (page.headers.get('location') !== '/account' || !/\bno-store\b/i.test(page.headers.get('cache-control') ?? ''))
+      throw new Error('Booksite did not require sign-in without caching the response.');
+  }
+  if (inviteOnly || guestMode) {
+    if (inviteOnly) await requireSignIn('/');
+    else await request('/', 200, 'HEAD');
+    await request('/sitemap.xml', 404, 'HEAD');
+    report[inviteOnly ? 'inviteOnly' : 'guestBrowsing'] = 'verified';
+  }
+  if (canonical && (inviteOnly || guestMode)) {
+    // An unauthenticated sign-out verifies the exact origin without creating
+    // a session, mutating any existing session, or using a sign-in attempt.
+    const reply = await request('/account/sign-out', 303, 'POST', {
+      headers: { Origin: origin.origin },
+      label: 'Canonical Booksite session origin',
+    });
+    await reply.body?.cancel();
+    report.canonicalOrigin = 'verified';
+  } else if (canonical) {
     const robots = await request('/robots.txt', 200).then(readSmallResponse);
     const sitemap = robots.split(/\r?\n/).filter(line => /^\s*sitemap\s*:/i.test(line));
     if (sitemap.length !== 1 || sitemap[0] !== `Sitemap: ${new URL('/sitemap.xml', origin).href}`)
@@ -112,7 +134,8 @@ export async function checkDeployedRevision(address, revision, fetchResponse = f
   if (privateDraft) {
     const preview = `/studio?chapter=${privateDraft.slug}&view=preview`;
     await Promise.all([
-      request('/read/' + privateDraft.slug, 404, 'HEAD', { label: 'Public chapter route' }),
+      inviteOnly ? requireSignIn('/read/' + privateDraft.slug)
+        : request('/read/' + privateDraft.slug, 404, 'HEAD', { label: 'Public chapter route' }),
       request(preview, 401, 'HEAD', { label: 'Anonymous draft preview' })
     ]);
     await request(preview, 200, 'HEAD', { authorization: ownerAuthorization(privateDraft), label: 'Owner draft preview' });
@@ -121,12 +144,14 @@ export async function checkDeployedRevision(address, revision, fetchResponse = f
   return report;
 }
 
-export async function checkHostedRevision(backend, localAddress, configuredAddress, revision, fetchResponse = fetch) {
+export async function checkHostedRevision(backend, localAddress, configuredAddress, revision, fetchResponse = fetch,
+  { inviteOnly = false, guestMode = false } = {}) {
   const local = httpsOrigin(localAddress).origin;
   const configured = httpsOrigin(configuredAddress).origin;
-  await checkDeployedRevision(backend, revision, fetchResponse, undefined, undefined, { backend: true });
-  if (configured !== local) await checkDeployedRevision(configured, revision, fetchResponse);
-  return checkDeployedRevision(local, revision, fetchResponse);
+  await checkDeployedRevision(backend, revision, fetchResponse, undefined, undefined, { backend: true, inviteOnly, guestMode });
+  if (configured !== local)
+    await checkDeployedRevision(configured, revision, fetchResponse, undefined, undefined, { inviteOnly, guestMode });
+  return checkDeployedRevision(local, revision, fetchResponse, undefined, undefined, { inviteOnly, guestMode });
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
@@ -147,10 +172,13 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     const ownerStudio = options.includes('--check-studio') ? {
       origin: process.env.BOOKSITE_ORIGIN, ownerToken: process.env.BOOKSITE_OWNER_TOKEN
     } : undefined;
+    const inviteOnly = process.env.BOOKSITE_ACCESS_MODE === 'invite-only';
+    const guestMode = process.env.BOOKSITE_ACCESS_MODE === 'guest';
     const report = hosted
-      ? await checkHostedRevision(`http://127.0.0.1:${process.env.BOOKSITE_PORT}`, address, process.env.BOOKSITE_ORIGIN, revision)
+      ? await checkHostedRevision(`http://127.0.0.1:${process.env.BOOKSITE_PORT}`, address, process.env.BOOKSITE_ORIGIN,
+          revision, fetch, { inviteOnly, guestMode })
       : await checkDeployedRevision(address, revision, fetch, privateDraft, publicChapter,
-          { backend, canonical: options.includes('--check-canonical'), ownerStudio });
+          { backend, canonical: options.includes('--check-canonical'), ownerStudio, inviteOnly, guestMode });
     process.stdout.write(JSON.stringify(report) + '\n');
   } catch (error) {
     process.stderr.write(`Booksite deployment check failed: ${error.message}\n`);

@@ -228,6 +228,10 @@ Keep the H1 application and database in the existing Compose project. When ready
 
 Install the LAN proxy's verified public root certificate on H1 and authorized clients for the private hostname. On H1, supply both proxy roots to the deployment verifier. Once the LAN HTTPS route serves the running revision, use the origin-change command above with the LAN HTTPS origin to make it Booksite's configured address. The app's form submissions require this exact origin. Open the LAN `/install` page on H2, install it from the browser, and verify reading, studio sign-in, and saving an unpublished test draft there. Origin changes continue using the same H1 chapter volume.
 
+### Connect the app directly to H1 over the internet
+
+For a domain-free pilot, use the [direct IPv4 hosting procedure](docs/secure-app-hosting.md#direct-ipv4-hosting-on-h1). Guests and invited members use the trusted HTTPS endpoint. Owner Studio stays on the local H1 listener, and both Booksite backend ports remain on loopback. A Windows release can include the verified address at build time.
+
 ### Attach a public domain later
 
 Keep the LAN route private until you have the domain and its TLS ingress. Configure the chosen domain to reach the H1 reverse proxy, then use the same signed origin-change command to set the public HTTPS address. Verify both the installed revision and `/install` from a separate network before offering the install link. Treat the public HTTPS address as the canonical address after the switch.

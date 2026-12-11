@@ -1,10 +1,162 @@
 import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
+import { request } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import sharp from 'sharp';
 import { createBooksite } from '../server.mjs';
+import { checkDeployedRevision } from '../scripts/check-deployed-revision.mjs';
+
+test('direct hosting keeps owner access on the private HTTPS origin', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'booksite-private-studio-'));
+  const ownerToken = 'synthetic-private-studio-owner-token';
+  const origin = 'https://192.0.2.15';
+  const ownerOrigin = 'https://localhost:14443';
+  const authorization = 'Basic ' + Buffer.from('owner:' + ownerToken).toString('base64');
+  const options = { directory, ownerToken, origin, accessMode: 'guest' };
+  assert.throws(() => createBooksite({ ...options, ownerOrigin: origin }), /distinct loopback/);
+  assert.throws(() => createBooksite({ ...options, directIngress: true }), /requires an HTTPS app mode/);
+  assert.equal(createBooksite({ ...options, ownerOrigin }).directListener, undefined);
+  const server = createBooksite({ ...options, ownerOrigin, directIngress: true });
+  const direct = server.directListener;
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  await new Promise(resolve => direct.listen(0, '127.0.0.1', resolve));
+  t.after(async () => {
+    await new Promise(resolve => server.close(resolve));
+    await new Promise(resolve => direct.close(resolve));
+    await rm(directory, { recursive: true, force: true, maxRetries: 3 });
+  });
+  const url = 'http://127.0.0.1:' + server.address().port;
+  const local = { host: 'localhost:14443', origin: ownerOrigin };
+  const remote = { host: '192.0.2.15', origin };
+  const send = (path, headers, fields, listener = server) => new Promise((resolve, reject) => {
+    const req = request((listener === server ? url : 'http://127.0.0.1:' + listener.address().port) + path, {
+      method: fields ? 'POST' : 'GET',
+      headers: fields ? { ...headers, 'content-type': 'application/x-www-form-urlencoded' } : headers,
+    }, async response => {
+      try {
+        const chunks = [];
+        for await (const chunk of response) chunks.push(chunk);
+        const resultHeaders = new Headers();
+        for (const [name, value] of Object.entries(response.headers)) {
+          if (value !== undefined) resultHeaders.set(name, Array.isArray(value) ? value[0] : value);
+        }
+        resolve(new Response(Buffer.concat(chunks), { status: response.statusCode, headers: resultHeaders }));
+      } catch (error) { reject(error); }
+    });
+    req.on('error', reject);
+    req.end(fields ? new URLSearchParams(fields).toString() : undefined);
+  });
+  const get = (path, headers) => send(path, headers);
+  const post = (path, fields, headers) => send(path, headers, fields);
+  assert.equal((await get('/studio', { ...remote, authorization })).status, 401);
+  assert.equal((await get('/studio', { ...local, authorization })).status, 200);
+  assert.equal((await send('/studio', { ...local, authorization }, undefined, direct)).status, 401);
+  const chapter = { slug: 'direct-fixture', number: '1', title: 'Direct hosting fixture',
+    body: 'Synthetic chapter.', revision: '', intent: 'publish' };
+  assert.equal((await post('/studio', chapter, { ...local, authorization, origin })).status, 403);
+  assert.equal((await post('/studio', chapter, { ...local, authorization })).status, 303);
+  assert.equal((await send('/read/direct-fixture', remote, undefined, direct)).status, 200);
+  const ownerLogin = { handle: 'owner', key: ownerToken };
+  assert.equal((await send('/account', remote, ownerLogin, direct)).status, 401);
+  assert.equal((await send('/account', local, ownerLogin, direct)).status, 403);
+  const session = await post('/account', ownerLogin, local);
+  assert.equal(session.status, 303);
+  const cookie = session.headers.get('set-cookie').split(';')[0];
+  assert.equal((await send('/read/direct-fixture', { ...remote, cookie },
+    { intent: 'comment', body: 'Private owner session' }, direct)).status, 401);
+  const invite = await post('/studio/accounts', { handle: 'local-reader', name: 'Test Reader' },
+    { ...local, authorization });
+  assert.equal(invite.status, 201);
+  const key = (await invite.text()).match(/<code>([a-zA-Z0-9_-]{32})<\/code>/)?.[1];
+  assert.ok(key);
+  assert.equal((await send('/account', remote, { handle: 'local-reader', key }, direct)).status, 303);
+});
+
+test('an invite-only server starts with no anonymous library or media access', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'booksite-invite-only-'));
+  const ownerToken = 'synthetic-owner-token-for-invite-mode';
+  const origin = 'https://books.example.test';
+  const sourceSha = 'a'.repeat(40);
+  const authorization = 'Basic ' + Buffer.from('owner:' + ownerToken).toString('base64');
+  assert.throws(() => createBooksite({ directory, origin, accessMode: 'invite-only' }), /requires an owner credential/);
+  let server = createBooksite({ directory, ownerToken, origin, sourceSha, accessMode: 'invite-only' });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(async () => {
+    await new Promise(resolve => server.close(resolve));
+    await rm(directory, { recursive: true, force: true, maxRetries: 3 });
+  });
+  let url = 'http://127.0.0.1:' + server.address().port;
+  const get = (path, headers) => fetch(url + path, { headers, redirect: 'manual' });
+  const post = (path, fields, headers) => fetch(url + path, {
+    method: 'POST', redirect: 'manual', headers: { origin, ...headers }, body: new URLSearchParams(fields),
+  });
+  for (const path of ['/healthz', '/version.json', '/install', '/app.webmanifest', '/account']) {
+    const response = await get(path);
+    assert.equal(response.status, 200, path);
+    await response.body?.cancel();
+  }
+  const proxyFetch = (target, options) => fetch(url + target.pathname, options);
+  const verified = await checkDeployedRevision(origin, sourceSha, proxyFetch, undefined, undefined,
+    { inviteOnly: true, canonical: true });
+  assert.equal(verified.inviteOnly, 'verified');
+  assert.equal(verified.canonicalOrigin, 'verified');
+  await assert.rejects(checkDeployedRevision('https://wrong.example.test', sourceSha, proxyFetch, undefined, undefined,
+    { inviteOnly: true, canonical: true }), /Canonical Booksite session origin/);
+  assert.equal((await get('/studio')).status, 401);
+  assert.equal((await get('/studio', { authorization })).status, 200);
+  assert.equal((await post('/studio', {
+    slug: 'fixture', title: 'Synthetic restricted chapter', number: '1', body: 'Restricted fixture text.', revision: '', intent: 'publish',
+  }, { authorization })).status, 303);
+  for (const path of ['/', '/read/fixture', '/profile/posts/example/image.webp', '/novels']) {
+    const denied = await get(path);
+    assert.equal(denied.status, 303, path);
+    assert.equal(denied.headers.get('location'), '/account');
+    assert.equal(denied.headers.get('cache-control'), 'no-store');
+    assert.doesNotMatch(await denied.text(), /Restricted fixture text/);
+  }
+  assert.equal((await get('/sitemap.xml')).status, 404);
+  assert.match(await (await get('/robots.txt')).text(), /Disallow: \//);
+
+  const invite = await post('/studio/accounts', { handle: 'invited-reader', name: 'Reader' }, { authorization });
+  assert.equal(invite.status, 201);
+  const key = (await invite.text()).match(/<code>([a-zA-Z0-9_-]{32})<\/code>/)?.[1];
+  assert.ok(key);
+  const login = await post('/account', { handle: 'invited-reader', key });
+  assert.equal(login.status, 303);
+  const cookie = login.headers.get('set-cookie').split(';')[0];
+  const chapter = await get('/read/fixture', { cookie });
+  assert.equal(chapter.status, 200);
+  assert.equal(chapter.headers.get('cache-control'), 'no-store');
+  assert.match(await chapter.text(), /Restricted fixture text/);
+  assert.equal((await get('/studio', { cookie })).status, 401);
+  assert.equal((await post('/studio/accounts', { handle: 'invited-reader', intent: 'suspend' }, { authorization })).status, 200);
+  assert.equal((await get('/read/fixture', { cookie })).status, 303);
+
+  await new Promise(resolve => server.close(resolve));
+  server = createBooksite({ directory, ownerToken, origin, sourceSha, accessMode: 'guest' });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  url = 'http://127.0.0.1:' + server.address().port;
+  const guest = await get('/read/fixture');
+  assert.equal(guest.status, 200);
+  assert.equal(guest.headers.get('set-cookie'), null);
+  assert.match(await guest.text(), /Restricted fixture text/);
+  assert.match(await (await get('/account')).text(), /Browse as guest/);
+  assert.equal((await get('/studio')).status, 401);
+  assert.equal((await get('/account/novels')).status, 401);
+  assert.equal((await post('/read/fixture', { intent: 'comment', body: 'Unauthorized fixture' })).status, 401);
+  assert.equal((await get('/read/fixture-draft')).status, 404);
+  const guestProof = await checkDeployedRevision(origin, sourceSha, proxyFetch, undefined, undefined,
+    { guestMode: true, canonical: true });
+  assert.equal(guestProof.guestBrowsing, 'verified');
+  for (let attempt = 0; attempt < 10; attempt++)
+    assert.equal((await post('/account', { handle: 'unknown-user', key: 'a'.repeat(32) })).status, 401);
+  const limited = await post('/account', { handle: 'unknown-user', key: 'a'.repeat(32) });
+  assert.equal(limited.status, 429);
+  assert.match(limited.headers.get('retry-after'), /^[1-9]\d*$/);
+  assert.equal((await get('/read/fixture')).status, 200);
+});
 
 test('invited accounts can discuss published chapters and posts within their own permissions', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'booksite-community-'));
