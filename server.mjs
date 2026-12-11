@@ -1,7 +1,7 @@
 import { createHash, timingSafeEqual } from 'node:crypto';
-import { chmod, chown, readFile, realpath, stat } from 'node:fs/promises';
+import { chmod, chown, open, readFile, realpath, stat } from 'node:fs/promises';
 import { createServer } from 'node:http';
-import { resolve } from 'node:path';
+import { isAbsolute, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { chapterOpenings } from './chapter-design.mjs';
 import { createBulkWorkspace, renderImportedSources } from './document-sources/bulk-workspace.mjs';
@@ -154,6 +154,35 @@ function novelDetails(form) {
 }
 
 const publishedChapters = async library => ordered((await library.list()).map(record => record.published).filter(Boolean));
+
+export async function readOwnerToken(environment = process.env) {
+  const direct = environment.BOOKSITE_OWNER_TOKEN;
+  const file = environment.BOOKSITE_OWNER_TOKEN_FILE;
+  if (!file) {
+    if (!direct && environment.BOOKSITE_REQUIRE_OWNER_TOKEN === 'true') throw Error('A Booksite owner credential is required.');
+    return direct;
+  }
+  if (direct) throw Error('Set only one Booksite owner credential source.');
+  if (!isAbsolute(file)) throw Error('The Booksite owner credential file requires an absolute path.');
+  try {
+    const handle = await open(file, 'r');
+    try {
+      const info = await handle.stat();
+      if (!info.isFile() || info.size < 32 || info.size > 130) throw Error();
+      if (process.platform !== 'win32' && (info.mode & 0o077)) throw Error();
+      const buffer = Buffer.alloc(131);
+      const { bytesRead } = await handle.read(buffer);
+      if (bytesRead !== info.size) throw Error();
+      const token = buffer.subarray(0, bytesRead).toString('utf8').replace(/\r?\n$/, '');
+      if (token.match(/^[a-zA-Z0-9_-]{32,128}$/)?.[0] !== token) throw Error();
+      return token;
+    } finally {
+      await handle.close();
+    }
+  } catch {
+    throw Error('The Booksite owner credential file is unreadable or invalid.');
+  }
+}
 
 export function createBooksite({ directory, origin, ownerToken, allowLoopbackPreview = false, links = {}, sourceSha = null,
   googleDrive = {}, accessMode = 'public' }) {
@@ -901,7 +930,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
   const directory = resolve(process.env.BOOKSITE_DATA_DIR || '.book-data');
   const site = createBooksite({
     directory,
-    origin, ownerToken: process.env.BOOKSITE_OWNER_TOKEN, sourceSha, accessMode: process.env.BOOKSITE_ACCESS_MODE,
+    origin, ownerToken: await readOwnerToken(), sourceSha, accessMode: process.env.BOOKSITE_ACCESS_MODE,
     googleDrive: { clientId: process.env.BOOKSITE_GOOGLE_CLIENT_ID, clientSecret: process.env.BOOKSITE_GOOGLE_CLIENT_SECRET },
     allowLoopbackPreview: sourceSha === null && host === '127.0.0.1',
     links: { author: process.env.BOOKSITE_AUTHOR_URL || 'https://linktr.ee/YouHuiWuGui',

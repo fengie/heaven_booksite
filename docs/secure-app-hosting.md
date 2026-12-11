@@ -27,6 +27,12 @@ Set `BOOKSITE_ACCESS_MODE` explicitly for the pilot. Both app modes suppress ind
 4. Restore a backup to a separate private volume before cutover and verify a known draft and account. Before serving a restored volume, rotate `BOOKSITE_OWNER_TOKEN` through the host secret store and recreate the backend. This replaces the Studio credential and invalidates restored member sessions. Reconcile member key resets and suspensions made after the backup before allowing sign-in. Rotate any credential exposed during the incident. Keep a verified rollback image and an ingress-off rollback path.
 5. Configure the validated HTTPS address as the Windows app's default in a reviewed release. Keep origin recovery available and keep secrets out of binaries. Reuse the same account and storage configuration when a website domain is ready. A different origin needs a new sign-in, an updated OAuth redirect registration if Drive is used, and fresh receiving verification.
 
+## Mount the owner credential on new deployments
+
+Use a service-scoped, read-only secret file on providers that support mounted secrets. Set `BOOKSITE_OWNER_TOKEN_FILE` to the absolute in-container path and leave `BOOKSITE_OWNER_TOKEN` unset inside the service. Booksite refuses an unreadable or malformed file and refuses to use both sources at once.
+
+For a manually managed Docker Compose deployment, set `BOOKSITE_OWNER_TOKEN_SOURCE_FILE` to the absolute host path of a credential file owned by the application UID, `1000`, with owner-only permissions such as `0400`. Add `-f deploy/compose.secrets.yaml` after `-f compose.yaml`. This binds the file read-only into the service and removes the credential value from its environment. Verify the running application accepts the key without printing it or the contents of the file. Use this overlay with a signed image that supports the file option. The existing H1 updater still uses the base deployment. Plan an explicit migration before applying the overlay to that deployment or rolling back to an image that requires the legacy variable. [Docker Compose secrets](https://docs.docker.com/compose/how-tos/use-secrets/)
+
 ## Acceptance before opening traffic
 
 - On a separate network, verify the exact HTTPS certificate, installed revision, health check, anonymous owner denial, mode, and install path. The download must open the approved address without a VPN or a manual certificate import.
