@@ -39,6 +39,37 @@ test('checks health, verified revision and anonymous studio refusal on the exact
   assert.deepEqual(requests, [['/healthz', 'GET'], ['/version.json', 'GET'], ['/studio', 'HEAD']]);
 });
 
+test('probes authenticated studio reachability only after validating the exact HTTPS service', async () => {
+  const ownerStudio = { origin, ownerToken: 'synthetic-owner-token-for-studio-test' };
+  async function probe({ address = origin, expected = sha, headers = { ...noStore, 'content-type': 'text/html; charset=utf-8' }, status = 200, backend = false } = {}) {
+    const entries = responses();
+    const requests = [];
+    const result = checkDeployedRevision(address, expected, async (url, options) => {
+      assert.equal(url.origin, origin);
+      assert.equal(options.redirect, 'error');
+      if (!options.headers?.authorization) return entries[url.pathname];
+      assert.equal(expected, sha, 'never authenticate to an unverified revision');
+      assert.equal(url.pathname, '/studio');
+      assert.equal(options.method, 'HEAD');
+      assert.equal(options.headers.authorization, 'Basic ' + Buffer.from('owner:' + ownerStudio.ownerToken).toString('base64'));
+      assert.equal(requests.length, 0);
+      requests.push(url.pathname);
+      return new Response(null, { status, headers });
+    }, undefined, undefined, { ownerStudio, backend });
+    return { result: await result, requests };
+  }
+  const { result, requests } = await probe();
+  assert.equal(result.ownerStudio, 'reachable');
+  assert.equal(result.anonymousStudio, 'denied');
+  assert.deepEqual(requests, ['/studio']);
+  assert.ok(!JSON.stringify(result).includes(ownerStudio.ownerToken));
+  await assert.rejects(probe({ address: 'https://other.example.test' }), /configured HTTPS origin/);
+  await assert.rejects(probe({ address: 'http://127.0.0.1:4173', backend: true }), /requires HTTPS/);
+  await assert.rejects(probe({ expected: 'b'.repeat(40) }), /different source/);
+  await assert.rejects(probe({ status: 401 }), /Owner studio did not return uncached HTTP 200/);
+  await assert.rejects(probe({ headers: noStore }), /owner studio did not return HTML/);
+});
+
 test('managed verification preserves the configured HTTPS origin and reads back the local proxy', async () => {
   const local = 'https://localhost:14443';
   const backend = 'http://127.0.0.1:14173';

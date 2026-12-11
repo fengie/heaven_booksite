@@ -17,6 +17,21 @@ internal sealed record PreparedWindowsUpdate(Version Version, string SourceSha, 
 // from silently moving before an explicit verification transaction.
 internal sealed record ReleaseVerificationPin(string SourceSha, string ArchiveSha256);
 
+// Stable CLI exit codes. No provider response, local path or credential is
+// needed to report which part of the installation failed.
+internal enum WindowsInstallStage
+{
+    Verifier = 10,
+    ReleaseIdentity = 11,
+    Workspace = 12,
+    Download = 13,
+    Provenance = 14,
+    Package = 15,
+    Activation = 16,
+    Readback = 17,
+    Cleanup = 18
+}
+
 internal static class WindowsUpdatePreparation
 {
     private const string Repository = "fengie/heaven_booksite";
@@ -51,17 +66,20 @@ internal static class WindowsUpdatePreparation
     // Manual installation requires both explicit pins and the already trusted
     // verifier. The normal GUI has no path to this activation operation.
     internal static Task<WindowsInstallSelection> InstallReleaseAsync(string trustedGh, Version version,
-        ReleaseVerificationPin pin, CancellationToken token)
+        ReleaseVerificationPin pin, CancellationToken token, Action<WindowsInstallStage>? report = null)
     {
+        report?.Invoke(WindowsInstallStage.Verifier);
         var executable = ValidateVerifierPath(trustedGh);
-        return InstallIntoAsync(executable, version, pin, WindowsInstallTransaction.LocalRoot(create: true), token);
+        report?.Invoke(WindowsInstallStage.Workspace);
+        return InstallIntoAsync(executable, version, pin, WindowsInstallTransaction.LocalRoot(create: true), token, report);
     }
 
     // The same signed preparation pipeline is exercised against the actual
     // retained release in a disposable CI root, not a separate test installer.
     internal static async Task<WindowsInstallSelection> InstallIntoAsync(string trustedGh, Version version,
-        ReleaseVerificationPin pin, string root, CancellationToken token)
+        ReleaseVerificationPin pin, string root, CancellationToken token, Action<WindowsInstallStage>? report = null)
     {
+        report?.Invoke(WindowsInstallStage.Verifier);
         var executable = ValidateVerifierPath(trustedGh);
         WindowsInstallSelection? selection = null;
         using var client = WindowsReleaseCheck.CreatePublicClient();
@@ -71,15 +89,17 @@ internal static class WindowsUpdatePreparation
             {
                 selection = await WindowsInstallTransaction.PublishAsync(root, stage,
                     WindowsInstallTransaction.CheckInstalledHealthAsync, ct);
-            });
+            }, report);
         return selection ?? throw new IOException("No verified installed selection.");
     }
 
     internal static async Task<PreparedWindowsUpdate> VerifyAsync(HttpClient client, Version version, string root,
         Func<string, WindowsReleaseObservation, CancellationToken, Task<byte[]>> verify, CancellationToken token,
         ReleaseVerificationPin? pin = null,
-        Func<StagedWindowsPackage, CancellationToken, Task>? publishVerifiedStage = null)
+        Func<StagedWindowsPackage, CancellationToken, Task>? publishVerifiedStage = null,
+        Action<WindowsInstallStage>? report = null)
     {
+        report?.Invoke(WindowsInstallStage.ReleaseIdentity);
         Require(publishVerifiedStage is null || pin is not null, "Installation requires explicit release identity.");
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
         deadline.CancelAfter(TimeSpan.FromMinutes(4));
@@ -92,6 +112,7 @@ internal static class WindowsUpdatePreparation
         if (pin is not null)
             Require(expected.SourceSha == pin.SourceSha && expected.ArchiveSha256 == pin.ArchiveSha256,
                 "Release differs from the explicitly expected identity.");
+        report?.Invoke(WindowsInstallStage.Workspace);
         var basePath = Path.GetFullPath(root);
         AssertPlainDirectory(basePath);
         Require(new DriveInfo(Path.GetPathRoot(basePath)!).AvailableFreeSpace >=
@@ -108,6 +129,7 @@ internal static class WindowsUpdatePreparation
         bool retainWorkspace = false;
         try
         {
+            report?.Invoke(WindowsInstallStage.Download);
             await DownloadAsync(client, expected.ArchiveId, expected.ArchiveBytes, expected.ArchiveSha256, archive, ct);
             await DownloadAsync(client, expected.ChecksumsId, expected.ChecksumsBytes, expected.ChecksumsSha256, checksums, ct);
             var expectedSums = Encoding.ASCII.GetBytes(expected.ArchiveSha256 + "  " + Path.GetFileName(archive) + "\n");
@@ -120,17 +142,22 @@ internal static class WindowsUpdatePreparation
             await using var input = new FileStream(archive, FileMode.Open, FileAccess.Read, FileShare.Read,
                 65536, FileOptions.Asynchronous | FileOptions.SequentialScan);
             Require(input.Length == expected.ArchiveBytes, "Archive changed before verification.");
+            report?.Invoke(WindowsInstallStage.Provenance);
             var signed = await verify(archive, expected, ct);
             ValidateAttestation(signed, expected);
             Require(await WindowsReleaseCheck.ObserveVersionAsync(client, version, ct) == expected,
                 "Release changed during provenance verification.");
+            report?.Invoke(WindowsInstallStage.Package);
             stage = await WindowsPackageStaging.StageAsync(input,
                 new ExpectedWindowsPackage(version, expected.SourceSha, expected.ArchiveBytes, expected.ArchiveSha256), workspace, ct);
             ct.ThrowIfCancellationRequested();
             // Publication is reachable only after signed provenance, stable
             // release identity, and complete verified native stage readback.
             if (publishVerifiedStage is not null)
+            {
+                report?.Invoke(WindowsInstallStage.Activation);
                 await publishVerifiedStage(stage, ct);
+            }
             return new PreparedWindowsUpdate(stage.Version, stage.SourceSha, stage.ArchiveSha256,
                 expected.Immutable, stage.PayloadBytes, stage.FileCount);
         }
@@ -143,7 +170,15 @@ internal static class WindowsUpdatePreparation
         }
         finally
         {
-            if (!retainWorkspace) CleanupWorkspace(workspace, archive, checksums, stage?.DirectoryPath);
+            try
+            {
+                if (!retainWorkspace) CleanupWorkspace(workspace, archive, checksums, stage?.DirectoryPath);
+            }
+            catch
+            {
+                report?.Invoke(WindowsInstallStage.Cleanup);
+                throw;
+            }
         }
     }
 

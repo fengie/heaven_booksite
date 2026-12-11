@@ -5,9 +5,12 @@
 !store.mjs
 !profile.mjs
 !community.mjs
+!sign-in-limit.mjs
 !view.mjs
 !cover-design.mjs
 !chapter-design.mjs
+!chapter-differences.mjs
+!manuscript-import.mjs
 !design-variants.mjs
 !site.css
 !site.js
@@ -18,3 +21,6 @@
 !newsreader-16pt-regular.woff2
 !Newsreader-OFL.txt
 !Dockerfile
+!document-sources/
+!document-sources/*.mjs
+!document-sources/parse-document.py
