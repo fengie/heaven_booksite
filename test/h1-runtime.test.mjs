@@ -38,6 +38,11 @@ test('H1 apply prints one Toolbox receipt for a pending release, replacement, or
   writeFileSync(join(directory, 'installed'), previous);
   const stub = (name, content) => writeFileSync(join(directory, 'bin', name), '#!/bin/bash\nset -euo pipefail\n' + content, { mode: 0o700 });
   stub('docker', `
+if [[ "\${FIXTURE_CANONICAL_AFTER:-false}" == true && "$(cat installed)" == '${revision}' ]]; then
+  export FIXTURE_ACCESS_SETTING=BOOKSITE_ACCESS_MODE=public
+  export FIXTURE_OWNER_SETTING=BOOKSITE_OWNER_ORIGIN=
+  export FIXTURE_DIRECT_SETTING=
+fi
 case "$5" in
   *BOOKSITE_ACCESS_MODE*) printf '%s\\n' "\${FIXTURE_ACCESS_SETTING:-}";;
   *BOOKSITE_DIRECT_INGRESS*) printf '%s\\n' "\${FIXTURE_DIRECT_SETTING:-}";;
@@ -117,6 +122,16 @@ esac
   });
   assert.equal(privateRollout.status, 0, privateRollout.stderr);
   assert.equal(JSON.parse(privateRollout.stdout).status, 'RELEASE_PENDING');
+  for (const legacyDirect of ['', 'BOOKSITE_DIRECT_INGRESS=false']) {
+    writeFileSync(join(directory, 'installed'), previous);
+    const canonical = spawnSync('/bin/bash', [script, 'apply', revision], {
+      cwd: directory, encoding: 'utf8', env: { ...process.env, FIXTURE_HOST: directory,
+        FIXTURE_DIRECT_SETTING: legacyDirect, FIXTURE_CANONICAL_AFTER: 'true',
+        FIXTURE_PENDING: 'false', FIXTURE_READBACK_FAIL: 'false' }
+    });
+    assert.equal(canonical.status, 0, canonical.stderr);
+    assert.equal(JSON.parse(canonical.stdout).status, 'DEPLOYED');
+  }
   for (const pending of ['true', 'false']) {
     writeFileSync(join(directory, 'installed'), previous);
     const direct = spawnSync('/bin/bash', [script, 'apply', revision], {
