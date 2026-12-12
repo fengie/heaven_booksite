@@ -131,6 +131,8 @@ async function checkInk(page) {
     for (const path of ['/', '/studio', '/profile', '/studio/profile']) {
       await page.goto(path);
       await page.evaluate(() => document.fonts.ready);
+      assert.equal(await page.evaluate(() => getComputedStyle(document.body).backgroundColor), 'rgb(255, 255, 255)');
+      assert.doesNotMatch(await page.locator('body').innerText(), /Space for the author|A cultivation novel|will appear here/);
       assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), path + ' ' + width);
     }
   }

@@ -470,7 +470,7 @@ test('the owner can upload, preview, publish and withdraw a chapter from a real 
   assert.equal(await pageColor(), 'rgb(17, 15, 13)');
   await themePicker.selectOption('paper');
   assert.equal(await colorScheme(), 'light');
-  assert.equal(await pageColor(), 'rgb(244, 238, 226)');
+  assert.equal(await pageColor(), 'rgb(255, 255, 255)');
   await themePicker.selectOption('device');
   assert.equal(await colorScheme(), 'dark');
   await page.emulateMedia({ colorScheme: 'light' });
@@ -537,7 +537,7 @@ test('the owner can upload, preview, publish and withdraw a chapter from a real 
   await illustration.uncheck();
   await submit('Save draft', 'draft');
   assert.equal(await publicationState.textContent(), 'Published · unpublished changes');
-  assert.match(await (await fetch(origin + chapter)).text(), /Chapter illustration placeholder/);
+  assert.match(await (await fetch(origin + chapter)).text(), /class="chapter-illustration"/);
   await illustration.check();
   await submit('Save draft', 'draft');
   assert.equal(await publicationState.textContent(), 'Published');

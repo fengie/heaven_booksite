@@ -458,5 +458,6 @@ test('invited accounts can discuss published chapters and posts within their own
   assert.equal((await post('/studio/profile/withdraw', { id: ownerPostId }, { authorization })).status, 303);
   const uncoveredHome = await (await fetch(url)).text();
   assert.doesNotMatch(uncoveredHome, /Owner artwork/);
-  assert.match(uncoveredHome, /Space for the author/);
+  assert.match(uncoveredHome, /<div class="art-well"><\/div>/);
+  assert.doesNotMatch(uncoveredHome, /Space for the author|A cultivation novel/);
 });

@@ -45,6 +45,6 @@ Run `node --test test/local-library.test.mjs`, `npm test` and `npm run test:brow
 
 ## Ink and seal playtest
 
-The local home, profile and studio use ink black, aged gold and a vermilion heart seal. The moon and mountain composition fills an empty cover only. An author-selected image replaces it. Reading preferences still support Paper, Ink and Follow device.
+The local home, profile and studio use white paper, black ink, gold details and a vermilion heart seal. The moon and mountain composition fills an empty cover only. An author-selected image replaces it. Reading preferences still support Paper, Ink and Follow device.
 
 The motion examples and variant ranking live in Heaven Toolbox under tools/knowledge-lifecycle/ui.md (#1877). With Chromium installed, set BOOKSITE_TEST_INK=1 and run node --test test/local-media.test.mjs to check the four layouts at 360 and 1280 pixels, pointer press, keyboard focus and reduced motion.
