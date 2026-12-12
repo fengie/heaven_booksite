@@ -813,7 +813,7 @@ export function createBooksite({ directory, origin, ownerToken, allowLoopbackPre
       }
       if (assets.has(route) && reading) {
         const [file, type] = assets.get(route);
-        return send(200, await readFile(file), { 'Content-Type': type, 'Cache-Control': 'public, max-age=600' });
+        return send(200, await readFile(file), { 'Content-Type': type, 'Cache-Control': localEdition ? 'no-store' : 'public, max-age=600' });
       }
 
       const ownerProfileEditor = route === '/studio/profile' || route.startsWith('/studio/profile/');

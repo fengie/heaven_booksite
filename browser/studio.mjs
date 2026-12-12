@@ -47,6 +47,9 @@ test('profile edits survive cancelled navigation and competing form submissions'
   assert.equal(await guarded(), true);
   await image.setInputFiles([]);
   assert.equal(await guarded(), false);
+  // A restored or accessibility-supplied value may arrive without an input event.
+  await caption.evaluate(el => { el.value = 'Restored caption'; });
+  assert.equal(await guarded(), true);
   await caption.fill('Unsaved caption');
   await bio.fill('Unsaved bio');
   const dialogs = [];

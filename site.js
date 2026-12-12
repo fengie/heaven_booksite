@@ -15,15 +15,11 @@ if (profileStudio) {
     return field.value !== field.defaultValue;
   });
   const guard = event => {
+    if (!forms.some(dirty)) return;
     event.preventDefault();
     event.returnValue = true;
   };
-  const sync = () => {
-    if (forms.some(dirty)) window.addEventListener('beforeunload', guard);
-    else window.removeEventListener('beforeunload', guard);
-  };
-  profileStudio.addEventListener('input', sync);
-  profileStudio.addEventListener('change', sync);
+  const sync = () => window.addEventListener('beforeunload', guard);
   window.addEventListener('pageshow', sync);
   profileStudio.addEventListener('submit', event => {
     if (event.defaultPrevented) return;

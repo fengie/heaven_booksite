@@ -151,6 +151,9 @@ sealed class LibraryWindow : Form
             key = await backend.StandardOutput.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(15)) ?? "";
             if (!Regex.IsMatch(key, "^[a-f0-9]{64}$")) throw new IOException();
             await web.EnsureCoreWebView2Async(await CoreWebView2Environment.CreateAsync(null, Path.Combine(root, "Browser")));
+            // The local origin survives upgrades. Drop only this app's cached
+            // responses, preserving reading progress, browser storage and login.
+            await web.CoreWebView2.Profile.ClearBrowsingDataAsync(CoreWebView2BrowsingDataKinds.DiskCache);
             Configure(web.CoreWebView2);
             bar.Enabled = true;
             Go("/local");
