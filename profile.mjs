@@ -42,12 +42,13 @@ export function createProfile(directory, handle) {
       throw error;
     }
   }
-  async function save(dir, name, value) {
+  async function save(dir, name, value, committed) {
     await mkdir(dir, { recursive: true, mode: 0o700 });
     const temp = join(dir, '.' + randomUUID() + '.tmp');
     try {
       await writeFile(temp, JSON.stringify(value) + '\n', { flag: 'wx', mode: 0o600, flush: true });
       await rename(temp, join(dir, name));
+      committed?.();
       if (process.platform === 'linux') {
         for (const path of new Set([dir, root, dirname(root), profiles, directory])) {
           const handle = await open(path, 'r');
@@ -135,12 +136,24 @@ export function createProfile(directory, handle) {
     async publish(body, alt, media, novelPath, video) {
       const now = new Date();
       const id = String(now.getTime()).padStart(13, '0') + '-' + randomBytes(8).toString('hex');
-      if (video) {
-        await mkdir(posts, { recursive: true, mode: 0o700 });
-        await writeFile(join(posts, id + '.webm'), video, { flag: 'wx', mode: 0o600, flush: true });
+      const clip = join(posts, id + '.webm');
+      let unpublished = false;
+      try {
+        if (video) {
+          await mkdir(posts, { recursive: true, mode: 0o700 });
+          const file = await open(clip, 'wx', 0o600);
+          unpublished = true;
+          try {
+            await file.writeFile(video);
+            await file.sync();
+          } finally { await file.close(); }
+        }
+        await save(posts, id + '.json', { id, body, alt, media, novelPath,
+          ...(video ? { short: true } : {}), created: now.toISOString(), published: true },
+        () => { unpublished = false; });
+      } finally {
+        if (unpublished) await rm(clip, { force: true });
       }
-      await save(posts, id + '.json', { id, body, alt, media, novelPath,
-        ...(video ? { short: true } : {}), created: now.toISOString(), published: true });
       return id;
     },
     edit(id, { body, alt, revision, novelPath }) {

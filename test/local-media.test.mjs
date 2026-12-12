@@ -4,9 +4,49 @@ import { randomBytes, createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { createProfile } from '../profile.mjs';
+import { desktopDrive } from '../local-app/drive.mjs';
+import { mkdtemp, readdir, rm } from 'node:fs/promises';
 import { startLocal } from '../local-app/local.mjs';
 import { DRIVE_READONLY } from '../document-sources/google-authorization.mjs';
+
+test('failed post serialization removes only the new clip', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'booksite-fail-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const profile = createProfile(root, 'writer');
+  const posts = join(root, '.profiles', 'members', 'writer', 'posts');
+  const bytes = Buffer.from('clip');
+  const id = await profile.publish('saved', '', {}, '', bytes);
+  await assert.rejects(profile.publish(1n, '', {}, '', bytes), /BigInt/);
+  assert.deepEqual((await readdir(posts)).sort(), [id + '.json', id + '.webm']);
+  assert.deepEqual(await profile.clip(id), bytes);
+});
+
+test('overlapping Drive logins and disconnect cancel earlier access', async t => {
+  let calls = 0;
+  const drive = desktopDrive(async (url, options) => {
+    if (options.body) return Response.json({ access_token: 'token', expires_in: 300, token_type: 'Bearer', scope: DRIVE_READONLY });
+    calls++;
+    return options.signal;
+  });
+  t.after(() => drive.disconnect());
+  const json = JSON.stringify({ installed: { client_id: 'fixture.apps.googleusercontent.com', client_secret: 'synthetic' } });
+  const first = drive.start(json);
+  const second = drive.start(json);
+  await assert.rejects(first, /superseded/);
+  const query = new URL(await second).searchParams;
+  const callback = new URL(query.get('redirect_uri'));
+  callback.searchParams.set('state', query.get('state'));
+  callback.searchParams.set('code', 'code');
+  assert.equal((await fetch(callback)).status, 200);
+  const request = drive.forToken(drive.accessToken());
+  const signal = await request('https://www.googleapis.com', { signal: AbortSignal.timeout(30000) });
+  assert.equal(signal.aborted, false);
+  drive.disconnect();
+  assert.equal(signal.aborted, true);
+  assert.throws(() => request('https://www.googleapis.com', {}), /disconnected/);
+  assert.equal(calls, 1);
+});
 
 async function fixture(t, options) {
   const key = randomBytes(32).toString('hex');

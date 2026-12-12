@@ -360,7 +360,7 @@ export function createBulkWorkspace({ origin, clientId, clientSecret, deviceDriv
     if (selected.some(id => typeof id !== 'string')) fail('INVALID_DRIVE_SELECTION');
     const roots = [...new Set([...selected, ...pasted.split(/\s+/).filter(Boolean)].map(driveId))];
     if (!roots.length || roots.length > MAX_FILES) fail('INVALID_DRIVE_SELECTION');
-    const drive = createGoogleDriveSource({ accessToken, fetchImpl, maxEntries: MAX_FILES });
+    const drive = createGoogleDriveSource({ accessToken, fetchImpl: deviceDrive?.forToken(accessToken) ?? fetchImpl, maxEntries: MAX_FILES });
     const entries = await drive.inventory(roots);
     const retrieved = new Set();
     for (const entry of entries) {
@@ -439,7 +439,7 @@ export function createBulkWorkspace({ origin, clientId, clientSecret, deviceDriv
         if (request.method === 'GET' && folder) {
           const token = connected();
           if (!token) fail('DRIVE_AUTH_REQUIRED');
-          const listing = await createGoogleDriveSource({ accessToken: token, fetchImpl })
+          const listing = await createGoogleDriveSource({ accessToken: token, fetchImpl: deviceDrive?.forToken(token) ?? fetchImpl })
             .browse(folder, url.searchParams.get('page') ?? undefined);
           return startPage(200, { listing, folder });
         }
