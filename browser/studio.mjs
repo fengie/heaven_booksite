@@ -470,7 +470,7 @@ test('the owner can upload, preview, publish and withdraw a chapter from a real 
   assert.equal(await pageColor(), 'rgb(17, 15, 13)');
   await themePicker.selectOption('paper');
   assert.equal(await colorScheme(), 'light');
-  assert.equal(await pageColor(), 'rgb(255, 255, 255)');
+  assert.equal(await pageColor(), 'rgb(238, 231, 218)');
   await themePicker.selectOption('device');
   assert.equal(await colorScheme(), 'dark');
   await page.emulateMedia({ colorScheme: 'light' });

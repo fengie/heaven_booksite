@@ -19,7 +19,7 @@ export function layout(page, content, links, studio = false) {
 ${studio ? '<meta name="robots" content="noindex,nofollow">' : ''}
 <title>${safe(page)} · ${title}</title><link rel="stylesheet" href="/site.css">
 <link rel="manifest" href="/app.webmanifest"><link rel="apple-touch-icon" href="/app-icon-180.png">
-<meta name="theme-color" content="#ffffff"><script src="/site.js" defer></script></head>
+<meta name="theme-color" content="#eee7da"><script src="/site.js" defer></script></head>
 <body><a class="skip" href="#main">Skip to content</a>
 <header class="mast"><a class="brand" href="/" aria-label="Shattered Dao Heart home"><span lang="zh">心</span> Shattered Dao Heart</a>
 <nav aria-label="Main"><a href="/novels">Novels</a><a href="${bookUrl(links.novel)}">Chapters</a><a href="/profile">Profile</a>${links.accounts ? '<a href="/account">Account</a>' : ''}${link('Patreon', links.patreon)}${link('Author links', links.author)}</nav></header>

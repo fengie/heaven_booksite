@@ -22,7 +22,8 @@ sealed class LibraryWindow : Form
 {
     const string Origin = "http://127.0.0.1:41873";
     const int Limit = 8388608;
-    readonly WebView2 web = new() { Dock = DockStyle.Fill };
+    static readonly Color Paper = Color.FromArgb(238, 231, 218);
+    readonly WebView2 web = new() { Dock = DockStyle.Fill, DefaultBackgroundColor = Paper };
     readonly ToolStrip bar = new() { GripStyle = ToolStripGripStyle.Hidden, Padding = new Padding(8, 6, 8, 6), Enabled = false };
     readonly Process backend = new();
     readonly string root;
@@ -39,6 +40,12 @@ sealed class LibraryWindow : Form
         Text = "Heaven Booksite  ·  On this device";
         Size = new Size(1200, 840);
         StartPosition = FormStartPosition.CenterScreen;
+        BackColor = Paper;
+        if (!SystemInformation.HighContrast) {
+            bar.RenderMode = ToolStripRenderMode.System;
+            bar.BackColor = Paper;
+            bar.ForeColor = Color.FromArgb(48, 44, 39);
+        }
         Controls.Add(web);
         Controls.Add(bar);
         bar.Items.Add("← Back", null, (_, _) => { if (web.CanGoBack) web.GoBack(); });
@@ -116,7 +123,7 @@ sealed class LibraryWindow : Form
             if (!e.IsUserInitiated || (!Here(e.Uri) && e.Uri != "about:blank")) return;
             using var deferral = e.GetDeferral();
             var preview = new Form { Text = "Booksite preview", Size = new Size(890, 740) };
-            var child = new WebView2 { Dock = DockStyle.Fill };
+            var child = new WebView2 { Dock = DockStyle.Fill, DefaultBackgroundColor = Paper };
             preview.Controls.Add(child);
             try {
                 await child.EnsureCoreWebView2Async(core.Environment);

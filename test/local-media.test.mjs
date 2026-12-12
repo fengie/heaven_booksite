@@ -128,10 +128,10 @@ test('shorts are playable, filtered, described and withdrawn with their post', {
 async function checkInk(page) {
   for (const width of [1280, 360]) {
     await page.setViewportSize({ width, height: 800 });
-    for (const path of ['/', '/studio', '/profile', '/studio/profile']) {
+    for (const path of ['/local', '/', '/studio', '/profile', '/studio/profile']) {
       await page.goto(path);
       await page.evaluate(() => document.fonts.ready);
-      assert.equal(await page.evaluate(() => getComputedStyle(document.body).backgroundColor), 'rgb(255, 255, 255)');
+      assert.equal(await page.evaluate(() => getComputedStyle(document.body).backgroundColor), 'rgb(238, 231, 218)');
       assert.doesNotMatch(await page.locator('body').innerText(), /Space for the author|A cultivation novel|will appear here/);
       assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), path + ' ' + width);
     }
