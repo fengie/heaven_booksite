@@ -339,6 +339,51 @@ test('the installed revision can restore its missing compatibility pathname with
   assert.equal(calls.some(call => call[1] === 'run'), false);
 });
 
+test('managed retirement removes only the recorded, unused Docker image by tag and digest together', linux, async t => {
+  const { directory } = await fixture(t);
+  const cache = await openManagedImageCache(directory, { scope });
+  const oldest = 'c'.repeat(40);
+  const tag = 'heaven-booksite:sha-' + oldest;
+  const id = 'sha256:' + '1'.repeat(64);
+  const file = imageArchive(directory, oldest);
+  const enrolled = managedImageArchive(cache, oldest);
+  await writeFile(file, oldest);
+  await mkdir(dirname(enrolled), { mode: 0o700 });
+  await link(file, enrolled);
+  const identity = await managedArchiveIdentity(cache, file, oldest);
+  const removed = [], attempts = [];
+  let observed = id, tags = [tag], busy = true, refuse = true;
+  const docker = async args => {
+    if (args[0] === 'container') return busy ? 'stopped-container' : '';
+    if (args[1] === 'ls') return observed;
+    if (args[1] === 'inspect') return JSON.stringify(tags);
+    attempts.push(args);
+    if (refuse) throw new Error('image became busy');
+    removed.push(args.at(-1));
+  };
+  const retire = () => retireSupersededImages(cache, candidate, previous, scope, '', '', docker);
+  await retireSupersededImages(cache, previous, oldest, scope, identity, id, docker);
+  await retire();
+  assert.equal(await readFile(file, 'utf8'), oldest);
+  busy = false;
+  observed = 'sha256:' + '2'.repeat(64);
+  await retire();
+  observed = id;
+  tags.push('other:latest');
+  await retire();
+  assert.deepEqual(attempts, []);
+  assert.deepEqual(removed, []);
+  tags.pop();
+  await retire();
+  assert.equal(await readFile(file, 'utf8'), oldest);
+  refuse = false;
+  await retire();
+  await retire();
+  assert.deepEqual(removed, [tag + '@' + id]);
+  assert.deepEqual(attempts, Array(2).fill(['image', 'rm', '--no-prune', tag + '@' + id]));
+  await assert.rejects(readFile(file), { code: 'ENOENT' });
+});
+
 test('managed retirement keeps the verified pair, preparation files and legacy images', linux, async t => {
   const { directory } = await fixture(t);
   const cache = await openManagedImageCache(directory, { scope });
