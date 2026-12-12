@@ -244,12 +244,17 @@ function bindEditor() {
       window.removeEventListener('beforeunload', guard);
     }
   };
+  let pendingReads = 0;
   let saving = false;
   const saveChapter = async intent => {
     if (saving) return;
+    const feedback = form.querySelector('[data-save-status]');
+    if (pendingReads) {
+      feedback.textContent = 'Wait for the file to load and review the text before saving.';
+      return;
+    }
     saving = true;
     document.querySelector('.notice[role="status"]')?.remove();
-    const feedback = form.querySelector('[data-save-status]');
     const buttons = form.querySelectorAll('button[name="intent"]');
     const data = new URLSearchParams(new FormData(form));
     const slug = data.get('slug');
@@ -273,7 +278,7 @@ function bindEditor() {
         signal: AbortSignal.timeout(30000)
       });
       const html = await response.text();
-      if (new URLSearchParams(new FormData(form)).toString() !== original) {
+      if (pendingReads || new URLSearchParams(new FormData(form)).toString() !== original) {
         check('You edited during the request. Your latest changes are still here. Check before saving again.');
         return;
       }
@@ -369,6 +374,7 @@ function bindEditor() {
       rejectFile(files.length === 1 ? 'Choose a smaller text file.' : 'Choose fewer or smaller text files.');
       return;
     }
+    pendingReads++;
     try {
       let combine;
       if (files.length > 1) {
@@ -421,6 +427,8 @@ function bindEditor() {
         : files.length + ' files loaded in chapter order. Review the text, then preview the chapters.';
     } catch {
       rejectFile('The file could not be opened.');
+    } finally {
+      pendingReads--;
     }
   });
 }

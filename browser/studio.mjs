@@ -117,6 +117,30 @@ test('edition comparison wraps long chapter titles on narrow screens', { timeout
   assert.equal(await confirmed.evaluate(() =>
     window.dispatchEvent(new Event('beforeunload', { cancelable: true }))), false);
   await confirmed.close();
+
+  const loading = await context.newPage();
+  await loading.goto('/studio?chapter=interrupted');
+  await loading.evaluate(() => {
+    const read = File.prototype.arrayBuffer;
+    File.prototype.arrayBuffer = function () {
+      return new Promise(resolve => { window.finishRead = () => resolve(read.call(this)); });
+    };
+  });
+  await loading.route(origin + '/studio', async route => {
+    await loading.getByLabel('Load manuscript file').setInputFiles({
+      name: 'delayed.txt', mimeType: 'text/plain', buffer: Buffer.from('Late manuscript.')
+    });
+    await route.continue();
+  });
+  const saveWhileLoading = loading.getByRole('button', { name: 'Save draft', exact: true });
+  await saveWhileLoading.click();
+  await loading.getByText(/edited during the request/).waitFor({ timeout: 5000 });
+  await saveWhileLoading.click();
+  await loading.getByText(/Wait for the file to load/).waitFor({ timeout: 5000 });
+  await loading.evaluate(() => window.finishRead());
+  await loading.getByText(/File loaded into the editor/).waitFor({ timeout: 5000 });
+  assert.equal(await loading.getByLabel('Chapter text').inputValue(), 'Late manuscript.');
+  await loading.close();
   const title = 'W'.repeat(160);
   assert.equal(await page.getByLabel('Chapter number').inputValue(), '1');
   assert.equal(await page.getByLabel('Chapter URL slug').inputValue(), 'chapter-1');
