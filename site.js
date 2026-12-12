@@ -537,6 +537,34 @@ if (reader) {
   size.closest('.reading-controls').hidden = false;
 }
 
+const previewZip = document.querySelector('#preview-zip');
+if (previewZip && window.crypto?.subtle) {
+  const result = document.querySelector('#preview-result');
+  document.querySelector('#preview-check').hidden = false;
+  let selection = 0;
+  previewZip.addEventListener('change', async () => {
+    const current = ++selection;
+    const file = previewZip.files[0];
+    result.textContent = '';
+    if (!file) return;
+    if (file.size !== Number(previewZip.dataset.archiveBytes)) {
+      result.textContent = 'Wrong size for this preview. Do not open the ZIP.';
+      return;
+    }
+    result.textContent = 'Checking ZIP…';
+    try {
+      const digest = await crypto.subtle.digest('SHA-256', await file.arrayBuffer());
+      if (current !== selection) return;
+      const hash = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
+      result.textContent = hash === document.querySelector('#preview-digest').textContent
+        ? 'ZIP verified. The file matches this Windows preview.'
+        : 'The file does not match this preview. Do not open the ZIP.';
+    } catch {
+      if (current === selection) result.textContent = 'Could not check the file. Verify the hash manually before opening it.';
+    }
+  });
+}
+
 const installButton = document.querySelector('[data-install-app]');
 if (installButton) {
   let installPrompt;

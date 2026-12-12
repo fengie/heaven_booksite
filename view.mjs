@@ -32,9 +32,18 @@ export function installApp(links) {
   return layout('Install Booksite', `<section class="catalog">
 <h1>Install Heaven Booksite</h1>
 <p>Open Booksite from your home screen or desktop. The app connects to this site to load books, posts and your account.</p>
-<h2>Windows preview</h2>
-<p><a class="button primary" href="https://github.com/fengie/heaven_booksite/releases" rel="noopener noreferrer">Download Windows preview</a></p>
-<p>Download the Windows ZIP and SHA256SUMS.txt from the release. Verify the ZIP’s SHA-256 against the checksum, extract the entire ZIP, then open HeavenBooksite.exe.</p>
+<h2>Windows preview · v0.1.0</h2>
+<p><a class="button primary" href="https://github.com/fengie/heaven_booksite/releases/download/v0.1.0/HeavenBooksite-v0.1.0-win-x64.zip" rel="noopener noreferrer">Download Windows preview</a> Windows x64 · 44.2 MiB</p>
+<div id="preview-check" hidden>
+<label for="preview-zip">Check your downloaded ZIP</label>
+<p id="preview-help">Your browser checks the file on this device without uploading it.</p>
+<input type="file" id="preview-zip" accept=".zip" data-archive-bytes="46393649" aria-describedby="preview-help">
+<p id="preview-result" role="status"></p>
+</div>
+<details><summary>Check manually with SHA-256</summary>
+<p>In PowerShell, run <code>Get-FileHash HeavenBooksite-v0.1.0-win-x64.zip</code> in the download folder. Compare the hash with the value below and SHA256SUMS.txt on the <a href="https://github.com/fengie/heaven_booksite/releases/tag/v0.1.0">release page</a>.</p>
+<code id="preview-digest">620b31e320bd24d76d98afe0c7575e57a0256a6debea7912472bbff2dfb84f53</code></details>
+<p>Only after the hash matches, extract the entire ZIP and open HeavenBooksite.exe.</p>
 <p>The Windows app needs a reachable Booksite HTTPS address trusted by Windows. Enter the address supplied by your Booksite host when prompted.</p>
 <h2>Install from your browser</h2>
 <p><button class="button primary" type="button" data-install-app hidden>Install Booksite</button></p>

@@ -108,6 +108,30 @@ test('the owner can upload, preview, publish and withdraw a chapter from a real 
       await cdp.detach();
     }
     const install = page.locator('[data-install-app]');
+    const verify = page.getByLabel('Check your downloaded ZIP');
+    const result = page.locator('#preview-result');
+    const requests = [];
+    const observe = request => requests.push(request.method());
+    page.on('request', observe);
+    await page.getByText('Check manually with SHA-256').click();
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
+    const sample = { name: 'preview.zip', mimeType: 'application/zip', buffer: Buffer.from('abc') };
+    await verify.setInputFiles(sample);
+    await page.getByText(/wrong size/i).waitFor();
+    // Use a small known SHA-256 vector in this browser only, never fetch an asset in CI.
+    await verify.evaluate(input => { input.dataset.archiveBytes = '3'; });
+    await verify.setInputFiles(sample);
+    await page.getByText(/does not match/i).waitFor();
+    await page.locator('#preview-digest').evaluate(node => {
+      node.textContent = 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad';
+    });
+    await verify.setInputFiles(sample);
+    await page.getByText(/ZIP verified/i).waitFor();
+    await verify.setInputFiles([]);
+    assert.equal(await result.textContent(), '');
+    page.off('request', observe);
+    assert.deepEqual(requests, []);
+    await page.reload();
     await install.waitFor({ state: 'hidden' });
     const deferred = await page.evaluate(() => {
       window.booksiteInstallCalls = 0;
