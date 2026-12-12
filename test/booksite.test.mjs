@@ -770,6 +770,35 @@ async function privateDraftFixture(t) {
     } };
 }
 
+test('previous draft survives restart and identical saves, stays private and can be restored in either direction', async t => {
+  const { post, restart, guest, read } = await privateDraftFixture(t);
+  const current = '/studio?chapter=prologue';
+  const revision = async () => (await read(current)).match(/name="revision" value="([^"]+)"/)[1];
+  const previous = async () => current + '&view=previous-draft&revision=' + await revision();
+  const save = async body => assert.equal((await post({ intent: 'draft', revision: await revision(), body })).status, 303);
+  assert.equal((await post({ intent: 'publish', body: 'Reader copy' })).status, 303);
+  assert.doesNotMatch(await read(current), /Review previous draft/);
+  await save('Private <original>');
+  await save('Replacement');
+  const stale = await previous();
+  const old = await revision();
+  await save('Replacement');
+  await restart();
+  assert.match(await read(stale), /Draft changed/);
+  const link = await previous();
+  assert.notEqual((await guest(link)).status, 200);
+  const editor = await read(link);
+  assert.match(editor, /Private &lt;original&gt;<\/textarea>/);
+  assert.doesNotMatch(editor, /value="publish"/);
+  assert.equal((await post({ intent: 'draft', revision: old, body: 'Stale' })).status, 409);
+  assert.match(await read(current), /Replacement<\/textarea>/);
+  await save('Private <original>');
+  assert.match(await read(await previous()), /Replacement<\/textarea>/);
+  const published = await (await guest('/read/prologue')).text();
+  assert.match(published, /Reader copy/);
+  assert.doesNotMatch(published, /Private|Replacement/);
+});
+
 test('private plans survive restart, become drafts and cannot replace prose or publish empty', async t => {
   const { post, restart, guest, read: studioPage } = await privateDraftFixture(t);
   const read = () => studioPage('/studio?chapter=prologue');

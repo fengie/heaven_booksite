@@ -701,12 +701,12 @@ function nextChapter(records) {
   return { number, slug };
 }
 
-export function studio(records, selected, links, message = '', { loadedAlternative, recoveredDraft, rejected } = {}) {
+export function studio(records, selected, links, message = '', { loadedAlternative, recoveredDraft, previousDraft, rejected } = {}) {
   const novel = links.novel;
   const editor = studioUrl(novel);
   const chapter = selected?.draft;
-  const fields = rejected?.chapter ?? recoveredDraft ?? chapter;
-  const unsavedCopy = loadedAlternative || recoveredDraft;
+  const fields = rejected?.chapter ?? recoveredDraft ?? previousDraft ?? chapter;
+  const unsavedCopy = loadedAlternative || recoveredDraft || previousDraft;
   const draftReview = selected && chapterReviewSnapshot(selected, novel?.slug ?? '.original', 'draft');
   const editorText = loadedAlternative?.body ?? (isChapterPlan(fields) ? '' : fields?.body ?? '');
   const canPlan = !chapter || isChapterPlan(chapter);
@@ -735,6 +735,14 @@ ${novel ? `<h2>${safe(novel.title)}</h2>` : ''}<p class="actions">${novel?.owner
   <a href="${editor}?view=draft-export">Download preferred versions</a>` : ''}${novel?.importedManuscript ? ` <a href="${editor}?view=import-source">Download imported source</a>` : ''}${novel?.importedSources && !novel.owner ? ` <a href="${editor}?view=bulk-import-sources">Imported documents and references</a>` : ''}</p>
 ${message ? `<p role="status" class="notice">${safe(message)}</p>` : ''}
 ${records.some(record => record.draft.planned) ? '<p>Manuscript downloads skip empty chapters. A preferred version with text is included in the preferred download.</p>' : ''}
+${previousDraft ? `<section class="notice"><h2>Previous draft</h2>
+<p>The earlier version is in the editor. Save draft to restore it privately. Readers will see no change.</p>
+<p>Currently saved: ${chapterName(chapter)} · ${safe(chapter.title)} · ${safe(chapter.opening ?? 'automatic')} opening${chapter.illustration ? ' · illustration space reserved' : ''}</p>
+${chapterDifferences(chapter, previousDraft, { summary: 'Compare with current draft',
+  leftLabel: 'Current saved text', rightLabel: 'Previous saved text', matchText: 'The paragraphs match.' })}
+<form method="get" action="${editor}" data-discard-draft-copy>
+<input type="hidden" name="chapter" value="${chapter.slug}">
+<button class="button" type="submit">Keep current draft</button></form></section>` : ''}
 ${recoveredDraft ? `<section class="notice" data-chapter-conflict><h2>Chapter changed in another session</h2>
 <p>Your edits are in the editor below. Saving replaces the private draft. The published chapter stays as it is.</p>
 <p>Latest saved: ${chapterName(chapter)} · ${safe(chapter.title)} · ${safe(chapter.opening ?? 'automatic')} opening${chapter.illustration ? ' · illustration space reserved' : ''}</p>
@@ -775,6 +783,7 @@ ${canPlan ? '<p id="plan-help">To plan a chapter, leave the text blank and choos
 <div class="actions"><button class="button" name="intent" value="draft">${recoveredDraft ? 'Save recovered draft' : 'Save draft'}</button>
 <button class="button" name="intent" value="preview" formtarget="_blank">Preview unsaved chapter</button>
 ${unsavedCopy ? '' : '<button class="button primary" name="intent" value="publish">Publish chapter</button>'}
+${selected?.previousDraft && !unsavedCopy && !rejected ? `<a href="${editor}?chapter=${chapter.slug}&amp;view=previous-draft&amp;revision=${encodeURIComponent(selected.revision)}">Review previous draft</a>` : ''}
 ${chapter ? `<a href="${editor}?chapter=${chapter.slug}&amp;view=preview">Preview saved draft</a>
 <a href="${editor}?chapter=${chapter.slug}&amp;view=alternatives">Chapter alternatives</a>` : ''}
 ${selected?.sourceDigest ? `<a href="${editor}?chapter=${chapter.slug}&amp;view=fork-base">Preview edition base</a>` : ''}
