@@ -89,6 +89,12 @@ test('chapter alternatives are private, editable independently and survive a res
   const first = await createAlternative('First <private>', 'saved');
   const second = await createAlternative('Second private', 'empty');
   assert.notEqual(first, second);
+  const binder = await openPrivate('/studio');
+  assert.ok(binder.includes('view=alternatives&amp;left=draft&amp;right=' + first));
+  assert.match(binder, /First &lt;private&gt;/);
+  assert.match(binder, /Second private<\/span> · Empty/);
+  assert.doesNotMatch(binder, /Published river checkpoint/);
+  assert.doesNotMatch(await (await fetch(url + '/')).text(), /First &lt;private&gt;|Second private/);
   const compare = chapterPath + '&view=alternatives&left=' + first + '&right=' + second;
   const page = await openPrivate(compare);
   const createFromComparison = page.match(/action="([^"]+&amp;alternative=fork)"/)[1].replaceAll('&amp;', '&');
