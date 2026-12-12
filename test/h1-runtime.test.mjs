@@ -40,7 +40,9 @@ test('H1 apply prints one Toolbox receipt for a pending release, replacement, or
   stub('docker', `
 case "$5" in
   *BOOKSITE_ACCESS_MODE*) printf '%s\\n' "\${FIXTURE_ACCESS_SETTING:-}";;
-  *Config.Env*) printf 'BOOKSITE_ORIGIN=https://localhost:14443\\n';;
+  *BOOKSITE_DIRECT_INGRESS*) printf '%s\\n' "\${FIXTURE_DIRECT_SETTING:-}";;
+  *BOOKSITE_OWNER_ORIGIN*) printf '%s\\n' "\${FIXTURE_OWNER_SETTING:-}";;
+  *Config.Env*) printf 'BOOKSITE_ORIGIN=%s\\n' "\${FIXTURE_ORIGIN:-https://localhost:14443}";;
   *)
     id='${'2'.repeat(64)}'
     mount='volume:heaven-booksite-local-chapters'
@@ -62,6 +64,8 @@ case "$1" in
 
     test "$6" = --managed-cache
     test "$BOOKSITE_ACCESS_MODE" = "\${FIXTURE_EXPECT_ACCESS_MODE:-public}"
+    test "\${BOOKSITE_DIRECT_INGRESS:-false}" = "\${FIXTURE_EXPECT_DIRECT:-false}"
+    test "\${BOOKSITE_OWNER_ORIGIN:-}" = "\${FIXTURE_EXPECT_OWNER:-}"
     if [[ "$FIXTURE_PENDING" == true ]]; then exit 75; fi
     if [[ "$3" == --expected-main ]]; then
       printf '%s' "$4" > installed
@@ -112,6 +116,33 @@ esac
   });
   assert.equal(privateRollout.status, 0, privateRollout.stderr);
   assert.equal(JSON.parse(privateRollout.stdout).status, 'RELEASE_PENDING');
+  for (const pending of ['true', 'false']) {
+    writeFileSync(join(directory, 'installed'), previous);
+    const direct = spawnSync('/bin/bash', [script, 'apply', revision], {
+      cwd: directory, encoding: 'utf8', env: { ...process.env, FIXTURE_HOST: directory,
+        FIXTURE_PENDING: pending, FIXTURE_READBACK_FAIL: 'false', FIXTURE_ORIGIN: 'https://203.0.113.1',
+        FIXTURE_ACCESS_SETTING: 'BOOKSITE_ACCESS_MODE=guest', FIXTURE_EXPECT_ACCESS_MODE: 'guest',
+        FIXTURE_DIRECT_SETTING: 'BOOKSITE_DIRECT_INGRESS=true', FIXTURE_EXPECT_DIRECT: 'true',
+        FIXTURE_OWNER_SETTING: 'BOOKSITE_OWNER_ORIGIN=https://localhost:14443',
+        FIXTURE_EXPECT_OWNER: 'https://localhost:14443' }
+    });
+    assert.equal(direct.status, 0, direct.stderr);
+    assert.equal(JSON.parse(direct.stdout).status, pending === 'true' ? 'RELEASE_PENDING' : 'DEPLOYED');
+  }
+  for (const overrides of [
+    { FIXTURE_DIRECT_SETTING: 'BOOKSITE_DIRECT_INGRESS=unexpected' },
+    { FIXTURE_DIRECT_SETTING: 'BOOKSITE_DIRECT_INGRESS=true' },
+    { FIXTURE_DIRECT_SETTING: 'BOOKSITE_DIRECT_INGRESS=true',
+      FIXTURE_OWNER_SETTING: 'BOOKSITE_OWNER_ORIGIN=https://remote.example.test' },
+    { FIXTURE_OWNER_SETTING: 'BOOKSITE_OWNER_ORIGIN=https://localhost:14443' },
+    { FIXTURE_DIRECT_SETTING: 'BOOKSITE_DIRECT_INGRESS=true\nBOOKSITE_DIRECT_INGRESS=true' }
+  ]) {
+    const rejected = spawnSync('/bin/bash', [script, 'apply', revision], {
+      cwd: directory, encoding: 'utf8', env: { ...process.env, FIXTURE_HOST: directory, ...overrides }
+    });
+    assert.equal(rejected.status, 1, rejected.stderr);
+    assert.equal(rejected.stdout, '');
+  }
   writeFileSync(join(directory, 'installed'), previous);
   const unhealthy = spawnSync('/bin/bash', [script, 'apply', revision], {
     cwd: directory, encoding: 'utf8', env: { ...process.env, FIXTURE_HOST: directory,

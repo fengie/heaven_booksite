@@ -83,6 +83,13 @@ esac
   stub('docker', `
 case "$1 $2" in
   "compose -f")
+    if [[ "\${BOOKSITE_DIRECT_INGRESS:-false}" == true ]]; then
+      test "$4" = -f
+      test "$5" = "$(dirname "$3")/deploy/compose.direct-ipv4.yaml"
+      set -- "$1" "$2" "$3" "\${@:6}"
+    else
+      test "$4" = -p
+    fi
     case "$6" in
       ps)
           if [[ -s "$FIXTURE_STATE" && ( ( "$FIXTURE_STOPPED" != true && ! -e "$FIXTURE_BACKUP_STOPPED" ) || "$7" == --all ) ]]; then
@@ -110,6 +117,12 @@ case "$1 $2" in
   "inspect --format")
     case "$3" in
       '{{.Image}}') cat "$FIXTURE_STATE";;
+      *BOOKSITE_DIRECT_INGRESS*) printf 'BOOKSITE_DIRECT_INGRESS=%s\\n' "\${BOOKSITE_DIRECT_INGRESS:-false}";;
+      *BOOKSITE_OWNER_ORIGIN*) printf 'BOOKSITE_OWNER_ORIGIN=%s\\n' "\${BOOKSITE_OWNER_ORIGIN:-}";;
+      *NetworkSettings.Ports*)
+        if [[ "$(cat "$FIXTURE_STATE")" == 'heaven-booksite:sha-${newSha}' ]]; then
+          printf '%s\\n' "\${FIXTURE_DIRECT_BINDING:-127.0.0.1:14174}"
+        else printf '127.0.0.1:14174\\n'; fi;;
       *Config.Env*) printf 'BOOKSITE_ORIGIN=%s\\n' "$(cat "$FIXTURE_ORIGIN")";;
       *) printf '%s\\n' "$FIXTURE_MOUNT";;
     esac;;
@@ -159,6 +172,30 @@ test('managed retirement runs under both locks only after the candidate is healt
   const verified = rollout.run();
   assert.equal(verified.status, 0, verified.stderr);
   assert.equal(existsSync(rollout.retiredArchive), false);
+});
+
+test('direct ingress overlay survives update and recovery, and refuses a public backend binding', { skip: process.platform !== 'linux' }, t => {
+  const direct = { BOOKSITE_DIRECT_INGRESS: 'true', BOOKSITE_OWNER_ORIGIN: localOrigin, BOOKSITE_ACCESS_MODE: 'guest' };
+  const updated = fixture(t);
+  const success = updated.run(direct);
+  assert.equal(success.status, 0, success.stderr);
+  assert.deepEqual(updated.operations(), ['heaven-booksite:sha-' + newSha]);
+  for (const failure of [
+    { FIXTURE_DIRECT_BINDING: '0.0.0.0:14174' },
+    { FIXTURE_UNHEALTHY_IMAGE: 'heaven-booksite:sha-' + newSha }
+  ]) {
+    const recovery = fixture(t);
+    const result = recovery.run({ ...direct, ...failure });
+    assert.equal(result.status, 1, result.stderr);
+    assert.match(result.stderr, /Restored and verified Booksite release/);
+    assert.deepEqual(recovery.operations(), [newSha, oldSha].map(sha => 'heaven-booksite:sha-' + sha));
+  }
+  for (const invalid of [ { BOOKSITE_DIRECT_INGRESS: 'unexpected' },
+    { ...direct, BOOKSITE_ACCESS_MODE: 'public' }, { ...direct, BOOKSITE_OWNER_ORIGIN: '' } ]) {
+    const rejected = fixture(t);
+    assert.notEqual(rejected.run(invalid).status, 0);
+    assert.deepEqual(rejected.operations(), []);
+  }
 });
 
 test('direct Compose rollout refuses another deployment’s archive directory', { skip: process.platform !== 'linux' }, t => {

@@ -10,6 +10,7 @@ export DOCKER_HOST=unix:///var/run/docker.sock
 export BOOKSITE_PORT=14173
 local_origin=https://localhost:14443
 export BOOKSITE_COMPOSE_PROJECT=heaven-booksite-local BOOKSITE_CHAPTER_VOLUME=heaven-booksite-local-chapters
+unset BOOKSITE_DIRECT_INGRESS BOOKSITE_OWNER_ORIGIN
 export NODE_EXTRA_CA_CERTS="$host/local-ca.crt"
 
 if ! [[ -O "$host" && ! -L "$host" && -f "$NODE_EXTRA_CA_CERTS" && ! -L "$NODE_EXTRA_CA_CERTS" ]] ||
@@ -35,12 +36,31 @@ case "$access_setting" in
   *) printf 'The installed Booksite has an invalid access mode.\n' >&2; exit 1 ;;
 esac
 
+# Recover installed settings, never enable ingress from the caller's environment.
+direct_setting=$(docker inspect --type container --format '{{range .Config.Env}}{{if eq (index (split . "=") 0) "BOOKSITE_DIRECT_INGRESS"}}{{println .}}{{end}}{{end}}' "$container")
+owner_setting=$(docker inspect --type container --format '{{range .Config.Env}}{{if eq (index (split . "=") 0) "BOOKSITE_OWNER_ORIGIN"}}{{println .}}{{end}}{{end}}' "$container")
+case "$direct_setting" in
+  ''|BOOKSITE_DIRECT_INGRESS=false)
+    if [[ -n "$owner_setting" && "$owner_setting" != BOOKSITE_OWNER_ORIGIN= ]]; then
+      printf 'The installed Booksite owner route requires explicit reconciliation.\n' >&2
+      exit 1
+    fi ;;
+  BOOKSITE_DIRECT_INGRESS=true)
+    if [[ "$owner_setting" != "BOOKSITE_OWNER_ORIGIN=$local_origin" ||
+          "$configured_origin" == "$local_origin" || "$BOOKSITE_ACCESS_MODE" == public ]]; then
+      printf 'The installed direct ingress must retain its private local Studio and app access mode.\n' >&2
+      exit 1
+    fi
+    export BOOKSITE_DIRECT_INGRESS=true BOOKSITE_OWNER_ORIGIN="$local_origin" ;;
+  *) printf 'The installed Booksite has an invalid direct ingress mode.\n' >&2; exit 1 ;;
+esac
+
 fingerprint() {
   local identity
   identity=$(docker inspect --type container --format '{{.State.Running}} {{.Image}} {{.Id}} {{range .Mounts}}{{if eq .Destination "/data"}}{{if .RW}}{{.Type}}:{{.Name}}{{else}}readonly{{end}}{{end}}{{end}}' \
     "$container") || return 1
   [[ "$identity" =~ ^true\ sha256:[a-f0-9]{64}\ [a-f0-9]{64}\ volume:heaven-booksite-local-chapters$ ]] || return 1
-  printf '%s %s %s\n' "$revision" "$configured_origin" "$identity"
+  printf '%s %s %s %s %s\n' "$revision" "$configured_origin" "$identity" "${BOOKSITE_DIRECT_INGRESS:-false}" "${BOOKSITE_OWNER_ORIGIN:-}"
 }
 
 readback() {

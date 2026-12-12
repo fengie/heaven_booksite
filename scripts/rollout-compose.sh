@@ -63,6 +63,18 @@ fi
 : "${BOOKSITE_ORIGIN:?Set the configured public HTTPS origin}"
 : "${BOOKSITE_OWNER_TOKEN:?Load the existing studio credential from the host secret store}"
 candidate_origin=$BOOKSITE_ORIGIN
+compose_files=(-f "$root/compose.yaml")
+case "${BOOKSITE_DIRECT_INGRESS:-false}" in
+  false) ;;
+  true)
+    if [[ "${BOOKSITE_ACCESS_MODE:-public}" != guest && "${BOOKSITE_ACCESS_MODE:-public}" != invite-only ]]; then
+      printf 'Direct ingress requires guest or invite-only mode.\n' >&2
+      exit 2
+    fi
+    : "${BOOKSITE_OWNER_ORIGIN:?Direct ingress requires the private loopback HTTPS Studio origin}"
+    compose_files+=(-f "$root/deploy/compose.direct-ipv4.yaml") ;;
+  *) printf 'Set a valid direct ingress mode.\n' >&2; exit 2 ;;
+esac
 if "$change_origin"; then
   previous_origin=$3
   if [[ "$previous_origin" == "$candidate_origin" ]]; then
@@ -104,7 +116,7 @@ candidate=$(node "$root/scripts/import-verified-image.mjs" "$1" "$candidate_sha"
 compose() {
   local image=$1
   shift
-  BOOKSITE_IMAGE="$image" docker compose -f "$root/compose.yaml" -p "$project" "$@"
+  BOOKSITE_IMAGE="$image" docker compose "${compose_files[@]}" -p "$project" "$@"
 }
 
 check_volume_owner() {
@@ -128,6 +140,15 @@ verify_backend() {
     test "$mount" = "volume:$BOOKSITE_CHAPTER_VOLUME" || return 1
   configured_origin=$(docker inspect --format '{{range .Config.Env}}{{if eq (index (split . "=") 0) "BOOKSITE_ORIGIN"}}{{.}}{{end}}{{end}}' "$container") &&
     test "$configured_origin" = "BOOKSITE_ORIGIN=$BOOKSITE_ORIGIN" || return 1
+  if [[ "${BOOKSITE_DIRECT_INGRESS:-false}" == true ]]; then
+    local direct owner binding
+    direct=$(docker inspect --format '{{range .Config.Env}}{{if eq (index (split . "=") 0) "BOOKSITE_DIRECT_INGRESS"}}{{.}}{{end}}{{end}}' "$container") &&
+      test "$direct" = BOOKSITE_DIRECT_INGRESS=true &&
+      owner=$(docker inspect --format '{{range .Config.Env}}{{if eq (index (split . "=") 0) "BOOKSITE_OWNER_ORIGIN"}}{{.}}{{end}}{{end}}' "$container") &&
+      test "$owner" = "BOOKSITE_OWNER_ORIGIN=$BOOKSITE_OWNER_ORIGIN" &&
+      binding=$(docker inspect --format '{{range index .NetworkSettings.Ports "4174/tcp"}}{{.HostIp}}:{{.HostPort}}{{println}}{{end}}' "$container") &&
+      test "$binding" = 127.0.0.1:14174 || return 1
+  fi
   node "$root/scripts/check-deployed-revision.mjs" "$backend" "$revision" --check-backend
 }
 
