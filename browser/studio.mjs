@@ -467,7 +467,7 @@ test('the owner can upload, preview, publish and withdraw a chapter from a real 
   assert.equal(await themePicker.inputValue(), 'device');
   await page.emulateMedia({ colorScheme: 'dark' });
   assert.equal(await colorScheme(), 'dark');
-  assert.equal(await pageColor(), 'rgb(24, 34, 28)');
+  assert.equal(await pageColor(), 'rgb(17, 15, 13)');
   await themePicker.selectOption('paper');
   assert.equal(await colorScheme(), 'light');
   assert.equal(await pageColor(), 'rgb(244, 238, 226)');
@@ -563,7 +563,7 @@ test('the owner can upload, preview, publish and withdraw a chapter from a real 
     await page.setViewportSize({ width, height: 840 });
     await page.goto('/chapters');
     assert.equal(await colorScheme(), 'dark');
-    assert.equal(await pageColor(), 'rgb(24, 34, 28)');
+    assert.equal(await pageColor(), 'rgb(17, 15, 13)');
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
     const list = page.locator('[data-chapter-index]');
     const search = page.getByRole('searchbox', { name: 'Find a chapter' });

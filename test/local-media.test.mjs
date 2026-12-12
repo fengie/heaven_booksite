@@ -124,3 +124,44 @@ test('shorts are playable, filtered, described and withdrawn with their post', {
   assert.equal((await request(clip)).status, 404);
   assert.equal((await request(path + '/image.webp')).status, 404);
 });
+
+async function checkInk(page) {
+  for (const width of [1280, 360]) {
+    await page.setViewportSize({ width, height: 800 });
+    for (const path of ['/', '/studio', '/profile', '/studio/profile']) {
+      await page.goto(path);
+      await page.evaluate(() => document.fonts.ready);
+      assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), path + ' ' + width);
+    }
+  }
+  await page.goto('/');
+  const primary = page.locator('.hero .button.primary');
+  await primary.hover();
+  await page.waitForFunction(() => getComputedStyle(document.querySelector('.hero .button.primary')).translate === '0px -2px');
+  await page.mouse.down();
+  await page.waitForFunction(() => getComputedStyle(document.querySelector('.hero .button.primary')).translate === '0px 1px');
+  await page.mouse.move(0, 0);
+  await page.mouse.up();
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await primary.hover();
+  assert.equal(await primary.evaluate(el => getComputedStyle(el).transitionDuration), '0s');
+  assert.equal(await primary.evaluate(el => getComputedStyle(el).translate), 'none');
+  await page.keyboard.press('Tab');
+  assert(await page.evaluate(() => document.activeElement.matches(':focus-visible') && getComputedStyle(document.activeElement).outlineStyle !== 'none'));
+}
+
+test('ink design fits phone and desktop and honors reduced motion', {
+  skip: !process.env.BOOKSITE_TEST_INK && 'Set BOOKSITE_TEST_INK=1 with Chromium installed'
+}, async t => {
+  const { chromium } = await import('playwright');
+  const root = await mkdtemp(join(tmpdir(), 'booksite-ink-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const key = randomBytes(32).toString('hex');
+  const app = await startLocal(root, key, 0);
+  t.after(() => app.server.close());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ baseURL: app.origin, extraHTTPHeaders: { 'x-booksite-device': key } });
+  page.setDefaultTimeout(7000);
+  await checkInk(page);
+});
