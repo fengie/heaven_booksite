@@ -141,6 +141,26 @@ test('edition comparison wraps long chapter titles on narrow screens', { timeout
   await loading.getByText(/File loaded into the editor/).waitFor({ timeout: 5000 });
   assert.equal(await loading.getByLabel('Chapter text').inputValue(), 'Late manuscript.');
   await loading.close();
+  const recovery = await context.newPage();
+  await recovery.goto('/studio?chapter=interrupted');
+  for (const width of [320, 1280]) {
+    await recovery.setViewportSize({ width, height: 800 });
+    await recovery.getByText('Review previous draft', { exact: true }).click();
+    await recovery.getByText('Compare with current draft', { exact: true }).click();
+    assert.match(await recovery.getByLabel('Chapter text').inputValue(), /Sent text/);
+    assert.equal(await recovery.getByRole('button', { name: 'Publish chapter' }).count(), 0);
+    assert.ok(await recovery.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    if (width === 320) {
+      await recovery.getByRole('button', { name: 'Keep current draft' }).click();
+      assert.equal(await recovery.getByLabel('Chapter text').inputValue(), 'Confirmed once.');
+    }
+  }
+  await recovery.getByRole('button', { name: 'Save draft', exact: true }).click();
+  await recovery.getByText('Draft saved.', { exact: true }).waitFor({ timeout: 5000 });
+  await recovery.getByText('Review previous draft', { exact: true }).click();
+  assert.equal(await recovery.getByLabel('Chapter text').inputValue(), 'Confirmed once.');
+  await recovery.close();
+
   const title = 'W'.repeat(160);
   assert.equal(await page.getByLabel('Chapter number').inputValue(), '1');
   assert.equal(await page.getByLabel('Chapter URL slug').inputValue(), 'chapter-1');

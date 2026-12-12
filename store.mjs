@@ -376,15 +376,15 @@ const chapterMetadata = chapter => chapter ? {
   ...(isChapterPlan(chapter) ? { planned: true } : {}),
   slug: chapter.slug, number: chapter.number, title: chapter.title, opening: chapter.opening
 } : null;
+const chapterChanged = (a, b) => (a.number !== b.number ||
+      a.title !== b.title ||
+      (a.untitled === true) !== (b.untitled === true) ||
+      a.body !== b.body ||
+      (a.illustration === true) !== (b.illustration === true) ||
+      (a.opening ?? '') !== (b.opening ?? ''));
 const recordMetadata = record => ({
   draft: chapterMetadata(record.draft), published: chapterMetadata(record.published),
-  hasUnpublishedChanges: Boolean(record.published &&
-    (record.draft.number !== record.published.number ||
-      record.draft.title !== record.published.title ||
-      (record.draft.untitled === true) !== (record.published.untitled === true) ||
-      record.draft.body !== record.published.body ||
-      (record.draft.illustration === true) !== (record.published.illustration === true) ||
-      (record.draft.opening ?? '') !== (record.published.opening ?? '')))
+  hasUnpublishedChanges: Boolean(record.published && chapterChanged(record.draft, record.published))
 });
 
 export function createLibrary(directory, baseDirectory) {
@@ -403,7 +403,9 @@ export function createLibrary(directory, baseDirectory) {
     if (!validSlug(slug)) return null;
     try {
       const record = JSON.parse(await readFile(join(location, slug + '.json'), 'utf8'));
-      if (!validStoredChapter(record?.draft, slug) || (record.published != null && !validStoredChapter(record.published, slug)))
+      if (!validStoredChapter(record?.draft, slug) ||
+          (record.previousDraft !== undefined && (!validStoredChapter(record.previousDraft, slug) || isChapterPlan(record.previousDraft))) ||
+          (record.published != null && !validStoredChapter(record.published, slug)))
         throw new Error('Invalid saved chapter record.');
       if (record.alternatives !== undefined && (!Array.isArray(record.alternatives) ||
           record.alternatives.length > maxAlternatives || !record.alternatives.every(alternative =>
@@ -534,6 +536,9 @@ export function createLibrary(directory, baseDirectory) {
       const previous = await read(slug);
       const next = await update(previous);
       if (!next) return false;
+      // Keep a single written predecessor in the same atomic write as its replacement.
+      if (previous && !isChapterPlan(previous.draft) && chapterChanged(previous.draft, next.draft))
+        next.previousDraft = previous.draft;
       const entries = await index();
       const temp = join(directory, '.' + randomUUID() + '.tmp');
       try {

@@ -586,6 +586,13 @@ export function createBooksite({ directory, origin, ownerToken, allowLoopbackPre
         const message = status === 'draft' && isChapterPlan(selected?.draft)
           ? 'Chapter planned. Add text when you are ready.' : studioMessages.get(status);
         const records = (await active.list()).sort((a, b) => a.draft.number - b.draft.number);
+        if (selected && url.searchParams.get('view') === 'previous-draft') {
+          if (selected.revision !== url.searchParams.get('revision'))
+            return failure(409, 'Draft changed', 'Open the saved chapter again to review its previous draft.');
+          if (!selected.previousDraft)
+            return failure(404, 'No previous draft', 'This chapter has no earlier saved text.');
+          return send(200, studio(records, selected, scopedNavigation, '', { previousDraft: selected.previousDraft }), editorHeaders);
+        }
         return send(200, studio(records, selected, scopedNavigation, message), editorHeaders);
       };
       const novelEditor = async (prefix, person) => {
