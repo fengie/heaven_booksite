@@ -1,6 +1,8 @@
 import { lstat, mkdtemp, open, readFile, readdir, realpath, rename, rm, rmdir, unlink, writeFile } from 'node:fs/promises';
 import { basename, dirname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 
 const name = 'managed-images';
 const revisionPattern = /^[a-f0-9]{40}$/;
@@ -131,8 +133,29 @@ async function checkDeployment(directory, scope) {
     throw new Error('The managed image cache belongs to another deployment or lacks a valid deployment binding.');
 }
 
+const imageId = /^sha256:[a-f0-9]{64}$/;
+const exec = promisify(execFile);
+async function runDocker(args) {
+  const { stdout } = await exec('docker', args, { timeout: 15000 });
+  return stdout.trim();
+}
+
+async function retireLoadedImage(revision, id, docker) {
+  const tag = 'heaven-booksite:sha-' + revision;
+  const observed = await docker(['image', 'ls', '--no-trunc', '--quiet', '--filter', 'reference=' + tag]);
+  if (!observed) return true; // Also resumes a crash after removal, before unlink.
+  if (observed !== id) return false;
+  const tags = JSON.parse(await docker(['image', 'inspect', '--format', '{{json .RepoTags}}', id]));
+  if (!Array.isArray(tags) || tags.length !== 1 || tags[0] !== tag) return false;
+  if (await docker(['container', 'ls', '--all', '--quiet', '--filter', 'ancestor=' + id])) return false;
+  // Never follow a mutable tag or force removal if another consumer raced us.
+  await docker(['image', 'rm', '--no-prune', id]);
+  return true;
+}
+
 // The caller holds both Compose locks and has just verified the replacement.
-export async function retireSupersededImages(directory, current, previous, scope, previousIdentity) {
+export async function retireSupersededImages(directory, current, previous, scope, previousIdentity,
+  previousImage = '', docker = runDocker) {
   if (!directory || !revisionPattern.test(current ?? '') || !revisionPattern.test(previous ?? '') ||
       current === previous || typeof scope !== 'string' || scope.length > 1024 ||
       !deploymentPattern.test(scope)) {
@@ -147,7 +170,8 @@ export async function retireSupersededImages(directory, current, previous, scope
   // selected before import and verified while still serving.
   if (previousIdentity && await managedArchiveIdentity(directory, imageArchive(dirname(directory), previous), previous) === previousIdentity) {
     try {
-      await writeFile(join(directory, previous + '.served'), previousIdentity, { flag: 'wx', mode: 0o600, flush: true });
+      const receipt = imageId.test(previousImage) ? previousIdentity + '\n' + previousImage : previousIdentity;
+      await writeFile(join(directory, previous + '.served'), receipt, { flag: 'wx', mode: 0o600, flush: true });
       await syncArchivePath(directory);
     } catch (error) {
       if (error.code !== 'EEXIST') throw error;
@@ -158,14 +182,27 @@ export async function retireSupersededImages(directory, current, previous, scope
     const match = retired.exec(entry);
     if (!match || match[1] === current || match[1] === previous) continue;
     const marker = join(directory, entry);
-    const verifiedIdentity = await ownedMetadata(marker);
-    if (!verifiedIdentity) continue;
+    const receipt = await ownedMetadata(marker);
+    if (!receipt) continue;
+    const [verifiedIdentity, id, extra] = receipt.split('\n');
+    if (!verifiedIdentity || extra !== undefined || (id !== undefined && !imageId.test(id))) continue;
     const archive = imageArchive(dirname(directory), match[1]);
     let enrollment;
     if (await managedArchiveIdentity(directory, archive, match[1]) === verifiedIdentity) {
       enrollment = await findEnrollment(directory, match[1], 2n,
         stat => stableIdentity(stat) + ':' + stat.ctimeNs === verifiedIdentity);
       if (!enrollment) continue;
+      // Old archive-only receipts never authorize a Docker operation.
+      if (id) {
+        try {
+          if (!await retireLoadedImage(match[1], id, docker)) continue;
+        } catch {
+          console.error('Booksite image retirement deferred. Retaining the archive for retry.');
+          continue;
+        }
+        if (await managedArchiveIdentity(directory, archive, match[1]) !== verifiedIdentity ||
+            await ownedMetadata(marker) !== receipt) continue;
+      }
       await unlink(archive);
     } else {
       // If cleanup stopped after removing the root name, unlink changed ctime.
@@ -205,6 +242,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     } else if (action === '--identity' && args.length === 3) {
       process.stdout.write(await managedArchiveIdentity(...args));
     } else {
+      if (args.length > 5) throw new Error('Unexpected retirement arguments.');
       await retireSupersededImages(action, ...args);
     }
   } catch {

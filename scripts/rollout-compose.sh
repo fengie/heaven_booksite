@@ -154,7 +154,8 @@ verify_backend() {
   else
     [[ ( -z "$direct" || "$direct" == BOOKSITE_DIRECT_INGRESS=false ) && -z "$binding" ]] || return 1
   fi
-  node "$root/scripts/check-deployed-revision.mjs" "$backend" "$revision" --check-backend
+  node "$root/scripts/check-deployed-revision.mjs" "$backend" "$revision" --check-backend || return 1
+  verified_image_id=$running_image
 }
 
 verify_release() {
@@ -274,6 +275,7 @@ if ! BOOKSITE_ORIGIN="$previous_origin" verify_release "$previous" "$previous_sh
   printf 'The running Booksite failed previous-release verification. No replacement was attempted.\n' >&2
   exit 1
 fi
+previous_image_id=$verified_image_id
 check_volume_owner "$previous" || exit 1
 origin_check=()
 if "$change_origin"; then
@@ -296,7 +298,7 @@ if replace_release "$candidate" "$candidate_sha" "${origin_check[@]}"; then
   if [[ -n "$managed_cache" ]]; then
     # A cache problem cannot undo a verified deployment. Later replacements retry retirement.
     node "$root/scripts/managed-image-cache.mjs" "$managed_cache" "$candidate_sha" "$previous_sha" \
-      "$project:$BOOKSITE_CHAPTER_VOLUME" "$previous_identity" || :
+      "$project:$BOOKSITE_CHAPTER_VOLUME" "$previous_identity" "$previous_image_id" || :
   fi
   printf 'Verified Booksite release %s on the existing chapter volume.\n' "$candidate_sha"
 else

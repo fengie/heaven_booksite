@@ -30,8 +30,13 @@ function fixture(t, { initial = false, stopped = false, verifyHttps = false, cha
   const restartState = join(directory, 'stopped');
   const cache = join(directory, 'managed-images');
   const retiredArchive = join(directory, 'booksite-image-' + retiredSha + '.tar.gz');
+  const previousArchive = join(directory, 'booksite-image-' + oldSha + '.tar.gz');
   if (managedCache) {
     mkdirSync(cache, { mode: 0o700 });
+    writeFileSync(previousArchive, 'previous synthetic image');
+    const previousEnrollment = managedImageArchive(cache, oldSha);
+    mkdirSync(dirname(previousEnrollment), { mode: 0o700 });
+    linkSync(previousArchive, previousEnrollment);
     writeFileSync(retiredArchive, 'retired synthetic image');
     const enrollment = managedImageArchive(cache, retiredSha);
     mkdirSync(dirname(enrollment), { mode: 0o700 });
@@ -81,6 +86,13 @@ case "$1" in
 esac
 `);
   stub('docker', `
+fixture_identity() {
+  case "$1" in
+    heaven-booksite:sha-${oldSha}) echo sha256:${'1'.repeat(64)};;
+    heaven-booksite:sha-${newSha}) echo sha256:${'2'.repeat(64)};;
+    *) echo "$1";;
+  esac
+}
 case "$1 $2" in
   "compose -f")
     if [[ "\${BOOKSITE_DIRECT_INGRESS:-false}" == true ]]; then
@@ -103,7 +115,7 @@ case "$1 $2" in
       start) printf 'start\\n' >> "$FIXTURE_OPERATIONS"; rm "$FIXTURE_BACKUP_STOPPED";;
       *) exit 2;;
     esac;;
-  "image inspect") printf '%s\\n' "${"$"}{!#}";;
+  "image inspect") fixture_identity "${"$"}{!#}";;
   "volume inspect") test "$3" = "$BOOKSITE_CHAPTER_VOLUME" && [[ "$FIXTURE_VOLUME_EXISTS" == true ]];;
   "ps --no-trunc")
     test "$5" = "volume=$BOOKSITE_CHAPTER_VOLUME"
@@ -116,7 +128,7 @@ case "$1 $2" in
     tar -czf - -C "$FIXTURE_DIRECTORY" synthetic-record;;
   "inspect --format")
     case "$3" in
-      '{{.Image}}') cat "$FIXTURE_STATE";;
+      '{{.Image}}') fixture_identity "$(cat "$FIXTURE_STATE")";;
       *BOOKSITE_DIRECT_INGRESS*) printf 'BOOKSITE_DIRECT_INGRESS=%s\\n' "\${FIXTURE_INSTALLED_DIRECT-\${BOOKSITE_DIRECT_INGRESS:-false}}";;
       *BOOKSITE_OWNER_ORIGIN*) printf 'BOOKSITE_OWNER_ORIGIN=%s\\n' "\${FIXTURE_INSTALLED_OWNER-\${BOOKSITE_OWNER_ORIGIN:-}}";;
       *BOOKSITE_ACCESS_MODE*) printf 'BOOKSITE_ACCESS_MODE=%s\\n' "\${FIXTURE_INSTALLED_ACCESS-\${BOOKSITE_ACCESS_MODE:-public}}";;
@@ -139,7 +151,7 @@ esac
         ...(backup ? ['--backup', 'previous.tar.gz', oldSha, backupPath] :
         verifyCurrent ? ['--verify-current', 'previous.tar.gz', oldSha] :
         changeOrigin ? ['--change-origin', 'previous.tar.gz', oldSha, previousOrigin] : initial ? ['--initial', 'next.tar.gz', newSha] :
-        managedCache ? [join(directory, 'next.tar.gz'), newSha, join(directory, 'previous.tar.gz'), oldSha] :
+        managedCache ? [join(directory, 'next.tar.gz'), newSha, previousArchive, oldSha] :
         ['next.tar.gz', newSha, 'previous.tar.gz', oldSha])];
       const invocation = heldLock ? ['flock', join(lockDir, heldLock), ...args] : args;
       return spawnSync(invocation[0], invocation.slice(1), {
@@ -162,7 +174,7 @@ esac
     operations: () => readFileSync(operations, 'utf8').trim().split('\n').filter(Boolean),
     appliedOrigins: () => readFileSync(appliedOrigins, 'utf8').trim().split('\n').filter(Boolean),
     httpsChecks: () => readFileSync(httpsChecks, 'utf8').trim().split('\n').filter(Boolean),
-    backupPath, retiredArchive
+    backupPath, retiredArchive, previousMarker: join(cache, oldSha + '.served')
   };
 }
 
@@ -171,8 +183,10 @@ test('managed retirement runs under both locks only after the candidate is healt
   const failed = rollout.run({ FIXTURE_UNHEALTHY_HTTPS_SHA: newSha });
   assert.equal(failed.status, 1);
   assert.equal(existsSync(rollout.retiredArchive), true);
+  assert.equal(existsSync(rollout.previousMarker), false);
   const verified = rollout.run();
   assert.equal(verified.status, 0, verified.stderr);
+  assert.equal(readFileSync(rollout.previousMarker, 'utf8').split('\n')[1], 'sha256:' + '1'.repeat(64));
   assert.equal(existsSync(rollout.retiredArchive), false);
 });
 
