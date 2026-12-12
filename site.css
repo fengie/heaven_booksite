@@ -337,3 +337,6 @@ h2{font-size:2rem;margin:.3em 0}
   }
   .button:not(:disabled):active,.post-grid a:active{translate:0 1px;transition-duration:60ms}
 }
+
+.local-shelf .shelf-meta{color:var(--muted);font-size:.9rem;margin-top:.25rem}
+.local-shelf form{margin-top:2.5rem}

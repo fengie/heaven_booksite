@@ -121,24 +121,41 @@ export async function startLocal(root, key, port = 0, { ffmpeg, fetchImpl } = {}
         return send(200, id);
       }
       if (route === '/local' && req.method === 'GET') {
-        const rows = [];
-        for (const name of await readdir(shelf)) {
+        const local = await app.localShelf();
+        const downloads = [];
+        for (const name of (await readdir(shelf)).sort()) {
           if (!/^[a-f0-9]{64}\.booksite$/.test(name)) continue;
           const id = name.slice(0, 64);
           try {
             const book = await load(id);
-            rows.push('<li><a href="/novels/~' + id + '">' + safe(book.title) + '</a> · ' + safe(book.author) +
-              ' · ' + book.chapters.length + ' chapters · ' + id.slice(0, 8) + '</li>');
-          } catch { rows.push('<li>Damaged copy · ' + id.slice(0, 8) + ' · Download again from the original source.</li>'); }
+            downloads.push({ title: book.title, author: book.author, slug: '~' + id,
+              chapters: book.chapters.map(ch => ch.slug) });
+          } catch { downloads.push({ damaged: id.slice(0, 8) }); }
         }
-        return send(200, layout('On this device', '<section class="catalog"><p class="edition">Heaven Booksite · Local edition</p>' +
-          '<h1>On this device</h1><p>Writing, posts and comments stay on this PC. Publish makes chapters visible only in this local reader.</p>' +
-          '<p class="actions"><a class="button primary" href="/studio/novels">Write a novel</a><a href="/studio">Chapter studio</a>' +
-          '<a href="/studio/profile">Post text, photos or shorts</a><a href="/profile">My profile</a><a href="/novels">Read local novels</a></p>' +
-          '<form action="/studio/local-owner" method="post"><button class="button">Comment as owner</button> ' +
-          '<a href="/studio/accounts">Invite a local reader</a></form><h2>Downloaded novels</h2>' +
-          (rows.length ? '<ul>' + rows.join('') + '</ul>' : '<p>Choose Download novel on a chapter index, then Open book in the toolbar. Copies stay readable offline.</p>') +
-          '<p><a href="/studio/novels?view=import-manuscript">Import your own manuscript</a></p></section>', links, true));
+        const available = [...local, ...downloads].filter(book => !book.damaged);
+        const resume = available.flatMap(book =>
+          book.chapters.map(slug => book.slug ? book.slug + '/' + slug : slug));
+        const editions = new Map();
+        const identity = book => JSON.stringify([book.title, book.author]);
+        for (const book of downloads) editions.set(identity(book), (editions.get(identity(book)) ?? 0) + 1);
+        const shelfList = (label, books) => !books.length ? '' :
+          '<h2>' + label + '</h2><ul class="novel-shelf">' + books.map(book => {
+            if (book.damaged) return '<li>Damaged copy · ' + book.damaged + ' · Download again</li>';
+            const href = book.slug ? '/novels/' + book.slug : '/chapters';
+            const version = book.slug?.startsWith('~') && editions.get(identity(book)) > 1
+              ? ' · ' + book.slug.slice(1, 9) : '';
+            return '<li><a href="' + href + '"><strong>' + safe(book.title) + '</strong></a>' +
+              '<div class="shelf-meta">' + (book.author ? safe(book.author) + ' · ' : '') +
+              book.chapters.length + (book.chapters.length === 1 ? ' chapter' : ' chapters') + version + '</div></li>';
+          }).join('') + '</ul>';
+        return send(200, layout('My library', '<section class="catalog local-shelf"><h1>My library</h1>' +
+          '<p class="actions">' + (resume.length ? '<a class="button primary" data-resume="' +
+            resume.join(' ') + '" hidden>Continue reading</a>' : '') +
+          '<a class="button" href="/studio/novels">Write</a><a href="/studio/novels?view=import-manuscript">Import</a>' +
+          '<a href="/studio">Chapters</a><a href="/studio/profile">New post</a><a href="/profile">My profile</a></p>' +
+          shelfList('Published on this device', local) + shelfList('Downloads', downloads) +
+          '<form class="actions" action="/studio/local-owner" method="post"><button class="button">Comment as owner</button>' +
+          '<a href="/studio/accounts">Invite reader</a></form></section>', links, true));
       }
       const match = /^\/novels\/~([a-f0-9]{64})(?:\/read\/([a-z0-9-]+))?$/.exec(route);
       if (match) {

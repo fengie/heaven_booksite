@@ -1005,6 +1005,15 @@ export function createBooksite({ directory, origin, ownerToken, allowLoopbackPre
     }
   }
   const site = createServer(serve);
+  // The desktop shelf uses the reader's publication and member visibility checks.
+  if (localEdition) site.localShelf = async () => {
+    const books = (await publishedNovels()).map(({ novel, chapters }) => ({
+      title: novel.title, author: novel.authorName, slug: novel.slug, chapters: chapters.map(ch => ch.slug)
+    }));
+    const primary = await publishedChapters(library);
+    if (primary.length) books.unshift({ title, chapters: primary.map(ch => ch.slug) });
+    return books;
+  };
   // Keep a single app state while making the public socket unavailable to older images.
   if (directIngress) site.directListener = createServer((request, response) => serve(request, response, true));
   return site;

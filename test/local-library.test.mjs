@@ -57,7 +57,11 @@ test('local edition keeps writing across restarts and downloads only the publish
   site = await startLocal(root, key);
   assert.equal((await get('/studio', { 'x-booksite-device': old })).status, 403);
   assert.match(await (await get(editor + '?chapter=first')).text(), /Later private edit/);
-  assert.match(await (await get('/local')).text(), new RegExp(id));
+  const shelf = await (await get('/local')).text();
+  assert.match(shelf, /href="\/novels\/book"><strong>Local book/);
+  assert.match(shelf, new RegExp('href="/novels/~' + id + '"'));
+  assert.match(shelf, /data-resume="book\/first book\/second /);
+  assert.doesNotMatch(shelf, /book\/third|Later private edit|Entirely private chapter|Choose Download novel/);
   const path = '/novels/~' + id;
   assert.match(await (await get(path)).text(), /Offline copy/);
   const first = await (await get(path + '/read/first')).text();
@@ -65,6 +69,30 @@ test('local edition keeps writing across restarts and downloads only the publish
   assert.ok(first.includes(path + '/read/second'));
   assert.match(await (await get(path + '/read/second')).text(), /Second chapter/);
   assert.equal((await get(path + '/read/third')).status, 404);
+  if (process.env.BOOKSITE_TEST_INK) {
+    const { chromium } = await import('playwright');
+    const browser = await chromium.launch();
+    try {
+      const context = await browser.newContext({ baseURL: site.origin, extraHTTPHeaders: { 'x-booksite-device': key } });
+      for (const [width, chapter] of [[1280, '/novels/book/read/first'], [360, path + '/read/second']]) {
+        const reader = await context.newPage();
+        await reader.goto(chapter);
+        await reader.close();
+        const page = await context.newPage();
+        page.setDefaultTimeout(5000);
+        await page.setViewportSize({ width, height: 800 });
+        await page.goto('/local');
+        assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+        await page.getByRole('link', { name: 'Continue reading' }).click();
+        assert.equal(new URL(page.url()).pathname, chapter);
+        await page.evaluate(() => localStorage.setItem('sdh-last-chapter', 'book/third'));
+        await page.goto('/local');
+        assert(await page.locator('[data-resume]').isHidden());
+        assert.equal(await page.locator('[data-resume]').getAttribute('href'), null);
+        await page.close();
+      }
+    } finally { await browser.close(); }
+  }
 });
 
 test('offline files reject invalid paths, duplicate identities and executable fields', () => {
