@@ -24,7 +24,9 @@ test('installation metadata, icons and instructions work across configured origi
       assert.equal(instructions.status, 200);
       const installHtml = await instructions.text();
       assert.match(installHtml, /Add to Home Screen/);
-      assert.match(installHtml, /href="https:\/\/github\.com\/fengie\/heaven_booksite\/releases"[^>]*>Download Windows preview/);
+      assert.ok(installHtml.includes('href="https://github.com/fengie/heaven_booksite/releases/download/v0.1.0/HeavenBooksite-v0.1.0-win-x64.zip"'));
+      assert.ok(installHtml.includes('<code id="preview-digest">620b31e320bd24d76d98afe0c7575e57a0256a6debea7912472bbff2dfb84f53</code>'));
+      assert.match(installHtml, /data-archive-bytes="46393649"/);
       assert.match(installHtml, /SHA256SUMS\.txt/);
       assert.match(installHtml, /reachable Booksite HTTPS address trusted by Windows/);
       const response = await fetch(origin + '/app.webmanifest');

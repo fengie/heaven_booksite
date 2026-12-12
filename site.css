@@ -60,6 +60,10 @@ figcaption{font-size:.82rem;margin-top:.7rem}
 .button.quiet{border-color:transparent}
 .catalog,.studio{max-width:74rem;margin:auto;padding:clamp(2.3rem,7vw,5rem) clamp(1.1rem,5vw,3.5rem);min-height:18rem}
 .catalog.recent{border-top:1px solid var(--line);padding-top:2rem}
+#preview-check{border-inline-start:2px solid var(--line);padding-inline-start:1rem;margin-block:1.5rem}
+#preview-check p{margin-block:.5rem}
+#preview-zip{max-width:100%}
+.catalog details code{overflow-wrap:anywhere}
 .section-head{display:flex;justify-content:space-between;align-items:baseline;gap:1rem}
 h2{font-size:2rem;margin:.3em 0}
 .empty{color:var(--muted);border-top:1px solid var(--line);padding-top:1rem}
