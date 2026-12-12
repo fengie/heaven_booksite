@@ -29,8 +29,9 @@ sealed class LibraryWindow : Form
     readonly string root;
     readonly bool test;
     string key = "";
-    bool closing;
+    bool closing, checking;
     int pages;
+    readonly TaskCompletionSource<bool> cancelledDraftClose = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
     public LibraryWindow(bool testing)
     {
@@ -46,6 +47,7 @@ sealed class LibraryWindow : Form
             bar.BackColor = Paper;
             bar.ForeColor = Color.FromArgb(48, 44, 39);
         }
+        ProtectEdits(this);
         Controls.Add(web);
         Controls.Add(bar);
         bar.Items.Add("← Back", null, (_, _) => { if (web.CanGoBack) web.GoBack(); });
@@ -65,6 +67,56 @@ sealed class LibraryWindow : Form
             backend.Dispose();
         };
     }
+    // WinForms disposal bypasses page navigation. Ask the same editor guards
+    // used by Back, without navigating, saving, or reading any manuscript text.
+    void ProtectEdits(Form window)
+    {
+        bool approved = false;
+        window.FormClosing += async (_, e) => {
+            if (approved || closing || e.CloseReason != CloseReason.UserClosing || e.Cancel) return;
+            e.Cancel = true;
+            if (checking) return;
+            checking = true;
+            // Complete the first close event before any retry, even during startup.
+            await Task.Yield();
+            if (window.IsDisposed) { checking = false; return; }
+            var windows = window.OwnedForms.Append(window).Where(f => !f.IsDisposed).ToArray();
+            var enabled = windows.Where(f => f.Enabled).ToArray();
+            foreach (var form in enabled) form.Enabled = false;
+            bool pending = false, unknown = false;
+            try {
+                foreach (var view in windows.SelectMany(f => f.Controls.OfType<WebView2>())) {
+                    if (view.CoreWebView2 is not { } core) continue;
+                    var clean = await core.ExecuteScriptAsync(
+                        "window.dispatchEvent(new Event('beforeunload', { cancelable: true }))"
+                    ).WaitAsync(TimeSpan.FromSeconds(3));
+                    if (clean == "false") pending = true;
+                    else if (clean != "true") unknown = true;
+                }
+            } catch (Exception) { unknown = true; }
+            finally {
+                foreach (var form in enabled) if (!form.IsDisposed) form.Enabled = true;
+            }
+            if (window.IsDisposed) { checking = false; return; }
+            if (pending || unknown) {
+                if (test) {
+                    if (unknown || pages != 4) { checking = false; Fail("Unexpected editor state."); return; }
+                    cancelledDraftClose.TrySetResult(true);
+                    checking = false;
+                    return;
+                }
+                string warning = unknown ? "Could not check for unsaved edits. Close anyway?" : "Discard unsaved edits and close?";
+                if (MessageBox.Show(window, warning, "Booksite", MessageBoxButtons.YesNo,
+                    MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes) {
+                    checking = false;
+                    return;
+                }
+            }
+            approved = true;
+            try { window.Close(); }
+            finally { checking = false; approved = false; }
+        };
+    }
     void Go(string path) => web.CoreWebView2.Navigate(Origin + path);
     static bool Here(string url) => Uri.TryCreate(url, UriKind.Absolute, out var u) &&
         u.GetLeftPart(UriPartial.Authority) == Origin && u.UserInfo == "";
@@ -73,6 +125,7 @@ sealed class LibraryWindow : Form
         if (closing) return;
         Environment.ExitCode = 1;
         if (!test) MessageBox.Show(this, reason, "Booksite Local");
+        if (test) closing = true;
         Close();
     }
     async Task Start()
@@ -120,13 +173,15 @@ sealed class LibraryWindow : Form
         };
         core.NewWindowRequested += async (_, e) => {
             e.Handled = true;
-            if (!e.IsUserInitiated || (!Here(e.Uri) && e.Uri != "about:blank")) return;
+            if (checking || !e.IsUserInitiated || (!Here(e.Uri) && e.Uri != "about:blank")) return;
             using var deferral = e.GetDeferral();
             var preview = new Form { Text = "Booksite preview", Size = new Size(890, 740) };
             var child = new WebView2 { Dock = DockStyle.Fill, DefaultBackgroundColor = Paper };
+            ProtectEdits(preview);
             preview.Controls.Add(child);
             try {
                 await child.EnsureCoreWebView2Async(core.Environment);
+                if (checking || closing) { preview.Dispose(); return; }
                 Configure(child.CoreWebView2);
                 e.NewWindow = child.CoreWebView2;
                 preview.Show(this);
@@ -141,13 +196,26 @@ sealed class LibraryWindow : Form
                     0 => "document.querySelector(\"form[action='/studio/local-owner'] button\").click()",
                     1 => "if(!document.querySelector(\"form[action='/account/sign-out']\")) throw Error();document.querySelector(\"a[href='/studio/novels']\").click()",
                     2 => "const f=document.querySelector('form'); f.elements.slug.value='demo'; f.elements.title.value='Offline story'; f.requestSubmit()",
-                    3 => "const f=document.querySelector('[data-chapter-editor]'); f.elements.slug.value='first'; f.elements.title.value='Opening'; f.elements.body.value='Saved offline'; f.requestSubmit(f.querySelector('[value=publish]'))",
+                    3 => "const f=document.querySelector('[data-chapter-editor]'); f.elements.slug.value='first'; f.elements.title.value='Opening'; f.elements.body.value='Saved offline'; f.elements.body.dispatchEvent(new Event('input',{bubbles:true}))",
                     4 => "if(!document.querySelector('[data-reader]')?.innerText.includes('Saved offline')) throw Error()",
                     _ => throw new IOException()
                 };
                 var result = await core.ExecuteScriptAsync("(()=>{" + script + ";return true})()");
                 if (result != "true") throw new IOException();
                 if (step == 3) {
+                    // Closing the native window must leave a cancelled edit intact.
+                    Environment.ExitCode = 1;
+                    Close();
+                    if (!await cancelledDraftClose.Task.WaitAsync(TimeSpan.FromSeconds(6))) throw new IOException();
+                    var publish = await core.ExecuteScriptAsync("""
+                        (() => {
+                          const f = document.querySelector('[data-chapter-editor]');
+                          if (f.elements.body.value !== 'Saved offline') return false;
+                          f.requestSubmit(f.querySelector('[value=publish]'));
+                          return true;
+                        })()
+                        """);
+                    if (publish != "true") throw new IOException();
                     for (int i = 0; i < 100; i++) {
                         if (await core.ExecuteScriptAsync("!!document.querySelector(\"a[href='/novels/demo/read/first']\")") == "true") {
                             Go("/novels/demo/read/first");
@@ -157,7 +225,7 @@ sealed class LibraryWindow : Form
                     }
                     throw new IOException();
                 }
-                if (step == 4) Close();
+                if (step == 4) { Environment.ExitCode = 0; Close(); }
             } catch { Fail("Self-test failed."); }
         };
     }
