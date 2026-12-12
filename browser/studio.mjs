@@ -929,6 +929,24 @@ test('the owner can upload, preview, publish and withdraw a chapter from a real 
   await page.getByText('Preferred version', { exact: true }).waitFor();
   const compareUrl = page.url();
   await page.goto(studio);
+  const comparisonViewport = page.viewportSize();
+  const binderVersions = page.locator('[data-chapter-versions]');
+  const versionSearch = page.getByLabel('Find a draft or chapter');
+  for (const width of [320, 1200]) {
+    await page.setViewportSize({ width, height: 800 });
+    await versionSearch.fill('alternate OPENING');
+    assert.match(await binderVersions.locator('summary').innerText(), /Preferred: Alternate opening/);
+    assert.ok(await binderVersions.getByRole('link', { name: 'Alternate opening · Preferred' }).isVisible());
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    await versionSearch.clear();
+    assert.equal(await binderVersions.evaluate(node => node.open), false);
+  }
+  await versionSearch.fill('alternate opening');
+  await binderVersions.getByRole('link', { name: 'Alternate opening · Preferred' }).click();
+  assert.equal(await rightEditor.inputValue(), alternativeText);
+  assert.match(await leftEditor.inputValue(), /Synthetic text/);
+  await page.setViewportSize(comparisonViewport);
+  await page.goto(studio);
   const [preferredDownload] = await Promise.all([
     page.waitForEvent('download'),
     page.getByRole('link', { name: 'Download preferred versions', exact: true }).click()
@@ -947,6 +965,9 @@ test('the owner can upload, preview, publish and withdraw a chapter from a real 
   await page.goto(compareUrl);
   await page.getByRole('button', { name: 'Prefer left' }).click();
   await page.getByRole('button', { name: 'Archive right' }).click();
+  const afterArchive = await page.request.get(studio);
+  assert.equal(afterArchive.status(), 200);
+  assert.doesNotMatch(await afterArchive.text(), /data-chapter-versions/);
   await page.getByText('Archived alternatives (1)').click();
   await page.getByRole('button', { name: 'Restore Alternate opening' }).click();
   assert.equal(await rightEditor.inputValue(), alternativeText);

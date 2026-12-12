@@ -384,6 +384,10 @@ const chapterChanged = (a, b) => (a.number !== b.number ||
       (a.opening ?? '') !== (b.opening ?? ''));
 const recordMetadata = record => ({
   draft: chapterMetadata(record.draft), published: chapterMetadata(record.published),
+  // Keep prose, notes and revision history out of the chapter index.
+  versions: (record.alternatives ?? []).filter(item => !item.archived).map(item => ({
+    id: item.id, name: item.name, preferred: item.id === record.preferredAlternative, empty: isChapterPlan(item)
+  })),
   hasUnpublishedChanges: Boolean(record.published && chapterChanged(record.draft, record.published))
 });
 

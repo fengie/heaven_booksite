@@ -539,13 +539,25 @@ function enableChapterSearch(list, controls, status, describe) {
   if (!list) return;
   const search = controls.querySelector('input');
   const normalize = value => value.normalize('NFKC').toLowerCase().trim().replace(/\s+/g, ' ');
-  const entries = Array.from(list.children, row => ({ row, label: normalize(describe(row)) }));
+  const entries = Array.from(list.children, row => ({
+    row, label: normalize(describe(row)),
+    versions: row.querySelector('[data-chapter-versions]'),
+    names: Array.from(row.querySelectorAll('[data-version-name]'), node => normalize(node.textContent))
+  }));
   const filter = () => {
     const query = normalize(search.value);
     const chapterNumber = /^\d+$/.test(query) ? String(Number(query)) : null;
     let matches = 0;
-    for (const { row, label } of entries) {
-      row.hidden = chapterNumber === null ? !label.includes(query) : row.dataset.chapterNumber !== chapterNumber;
+    for (const { row, label, versions, names } of entries) {
+      const versionMatch = Boolean(query) && names.some(name => chapterNumber === null ? name.includes(query) : name === query);
+      row.hidden = !versionMatch && (chapterNumber === null ? !label.includes(query) : row.dataset.chapterNumber !== chapterNumber);
+      if (versionMatch && !versions.open) {
+        versions.open = true;
+        versions.dataset.openedBySearch = '';
+      } else if (!versionMatch && versions?.hasAttribute('data-opened-by-search')) {
+        versions.open = false;
+        delete versions.dataset.openedBySearch;
+      }
       if (!row.hidden) matches++;
     }
     list.hidden = matches === 0;

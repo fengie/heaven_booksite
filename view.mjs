@@ -719,12 +719,23 @@ export function studio(records, selected, links, message = '', { loadedAlternati
     `<section class="opening-example"><div class="opening-example-label"><h2>${openingLabel(opening)}</h2>
 <button type="button" class="button" data-choose-opening="${opening}" aria-pressed="${fields?.opening === opening}" hidden>Use ${openingLabel(opening)}</button></div>
 ${chapterHeading(sample, opening, 'h3')}</section>`).join('');
+  function versionsFor({ draft, versions }) {
+    if (!versions?.length) return '';
+    const preferred = versions.find(version => version.preferred);
+    const preferredName = preferred ? safe(preferred.name) : 'Current saved draft';
+    return `<details data-chapter-versions>
+<summary>${versions.length} alternative${versions.length === 1 ? '' : 's'} · Preferred: ${preferredName}${(preferred ? preferred.empty : draft.planned) ? ' (empty)' : ''}</summary>
+<small>Compare with the saved draft</small>
+<ul>${versions.map(version =>
+    `<li><a href="${editor}?chapter=${draft.slug}&amp;view=alternatives&amp;left=draft&amp;right=${version.id}"><span data-version-name>${safe(version.name)}</span>${version.empty ? ' · Empty' : ''}${version.preferred ? ' · Preferred' : ''}</a></li>`
+  ).join('')}</ul></details>`;
+  }
   const chapterList = records.map(record => {
     const current = record.draft.slug === chapter?.slug ? ' aria-current="page"' : '';
     const state = record.hasUnpublishedChanges ? 'Published · unpublished changes' :
       record.published ? 'Published' : record.draft.planned ? 'Planned' : 'Private draft';
     return `<li data-chapter-number="${record.draft.number}" data-studio-chapter="${safe(record.draft.slug)}"><a href="${editor}?chapter=${record.draft.slug}"${current}>${safe(record.draft.title)}</a>
-<small class="publication-state">${state}</small></li>`;
+<small class="publication-state">${state}</small>${versionsFor(record)}</li>`;
   }).join('');
   return layout('Author studio', `<section class="studio"><a href="${bookUrl(novel)}">← Chapter index</a><h1>Author studio</h1>
 ${novel ? `<h2>${safe(novel.title)}</h2>` : ''}<p class="actions">${novel?.owner ?
@@ -760,7 +771,7 @@ ${loadedAlternative ? `<div class="notice"><p role="status">Unsaved text from ${
 ${records.length && !chapter ? '<p><a data-resume-studio hidden></a></p>' : ''}
 ${records.length ? `<div class="index-search" data-studio-chapter-search hidden>
 <label for="studio-chapter-search">Find a draft or chapter</label>
-<input type="search" id="studio-chapter-search" placeholder="Title or chapter number" autocomplete="off">
+<input type="search" id="studio-chapter-search" placeholder="Title, number or alternative" autocomplete="off">
 </div><p class="index-status" role="status" data-studio-chapter-status></p>
 <ul data-studio-chapter-list>${chapterList}</ul>` : '<p>No chapters yet.</p>'}</aside>
 <div><form method="post" action="${editor}" rel="noopener" data-chapter-editor${unsavedCopy || rejected ? ' data-unsaved-draft-copy' : ''}>
