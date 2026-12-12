@@ -4,7 +4,22 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { createBooksite } from '../server.mjs';
+import { studio } from '../view.mjs';
 import { combineManuscriptFiles, maxManuscriptChapters, maxManuscriptLength, planManuscript } from '../manuscript-import.mjs';
+
+test('new chapter defaults follow both edition numbers and avoid occupied addresses', () => {
+  const fields = records => {
+    const html = studio(records, null, {});
+    return ['number', 'slug'].map(name => html.match(new RegExp('name="' + name + '"[^>]*value="([^"]*)"'))[1]);
+  };
+  assert.deepEqual(fields([]), ['1', 'chapter-1']);
+  const records = [
+    { draft: { number: 3, slug: 'chapter-9' }, published: { number: 8, slug: 'chapter-9' } },
+    { draft: { number: 0, slug: 'chapter-9-2' } }
+  ];
+  assert.deepEqual(fields(records), ['9', 'chapter-9-3']);
+  assert.deepEqual(fields([{ draft: { number: 10000, slug: 'last' } }]), ['', '']);
+});
 
 test('author studio HTTP is available only as an explicitly selected loopback preview', () => {
   const ownerToken = 'synthetic-owner-token-for-test-only-1234';

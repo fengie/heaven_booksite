@@ -687,6 +687,20 @@ ${safe(checkpoint.body)}</textarea></label>
   </section>`, links, true);
 }
 
+function nextChapter(records) {
+  let number = 1;
+  const slugs = new Set();
+  for (const { draft, published } of records) {
+    number = Math.max(number, draft.number + 1, (published?.number ?? 0) + 1);
+    slugs.add(draft.slug);
+  }
+  if (number > 10000) return {};
+  const base = 'chapter-' + number;
+  let slug = base;
+  for (let suffix = 2; slugs.has(slug); suffix++) slug = base + '-' + suffix;
+  return { number, slug };
+}
+
 export function studio(records, selected, links, message = '', { loadedAlternative, recoveredDraft } = {}) {
   const novel = links.novel;
   const editor = studioUrl(novel);
@@ -695,7 +709,8 @@ export function studio(records, selected, links, message = '', { loadedAlternati
   const unsavedCopy = loadedAlternative || recoveredDraft;
   const draftReview = selected && chapterReviewSnapshot(selected, novel?.slug ?? '.original', 'draft');
   const editorText = loadedAlternative?.body ?? fields?.body ?? '';
-  const sample = fields ?? { number: null, title: 'Chapter title' };
+  const address = chapter ?? nextChapter(records);
+  const sample = fields ?? { number: address.number ?? null, title: 'Chapter title' };
   const openingLabel = opening => opening[0].toUpperCase() + opening.slice(1);
   const openingOptions = Object.keys(chapterOpenings).map(opening =>
     `<option value="${opening}"${fields?.opening === opening ? ' selected' : ''}>${openingLabel(opening)}</option>`).join('');
@@ -740,8 +755,9 @@ ${records.length ? `<div class="index-search" data-studio-chapter-search hidden>
 <ul data-studio-chapter-list>${chapterList}</ul>` : '<p>No chapters yet.</p>'}</aside>
 <div><form method="post" action="${editor}" rel="noopener"${unsavedCopy ? ' data-unsaved-draft-copy' : ''}>
 <input type="hidden" name="revision" value="${safe(selected?.revision)}">
-<div class="fields"><label>Chapter number<input name="number" type="number" min="0" max="10000" required value="${safe(fields?.number)}"></label>
-<label>Chapter URL slug<input name="slug" required maxlength="96" pattern="[a-z0-9]+(-[a-z0-9]+)*" ${chapter ? 'readonly' : ''} value="${safe(chapter?.slug)}"></label></div>
+${chapter ? '' : '<p>You can change the number and URL below. The URL stays fixed after the first save.</p>'}
+<div class="fields"><label>Chapter number<input name="number" type="number" min="0" max="10000" required value="${safe(fields?.number ?? address.number)}"></label>
+<label>Chapter URL slug<input name="slug" required maxlength="96" pattern="[a-z0-9]+(-[a-z0-9]+)*" ${chapter ? 'readonly' : ''} value="${safe(address.slug)}"></label></div>
 <label>Title<input name="title" required maxlength="160" value="${safe(fields?.title)}"></label>
 <label>Chapter opening<select name="opening"><option value="">Automatic</option>${openingOptions}</select></label>
 <details class="opening-comparison" data-opening-comparison>
