@@ -5,7 +5,7 @@ import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, readdir, rm } from 'node:fs/promises';
+import { cp, mkdtemp, readdir, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { randomBytes } from 'node:crypto';
@@ -67,6 +67,38 @@ test('local edition keeps writing across restarts and downloads only the publish
   site = await startLocal(root, key);
   assert.equal((await get('/studio', { 'x-booksite-device': old })).status, 403);
   assert.match(await (await get(editor + '?chapter=first')).text(), /Later private edit/);
+  const current = (await (await get(editor + '?chapter=first')).text()).match(/name="revision" value="([^"]+)"/)[1];
+  await save('first', '1', 'Private after restart', 'draft', current);
+  const form = new FormData();
+  form.set('body', 'Saved photo');
+  form.set('alt', 'Book icon');
+  const icon = await (await get('/app-icon-192.png')).blob();
+  form.set('image', icon, 'icon.png');
+  const upload = await fetch(site.origin + '/studio/profile/posts', { method: 'POST', redirect: 'manual',
+    headers: { 'x-booksite-device': key, origin: site.origin }, body: form });
+  assert.equal(upload.status, 303);
+  const photo = (await (await get('/profile')).text()).match(/href="(\/profile\/posts\/[^"]+)"/)[1] + '/image.webp';
+  const image = await get(photo);
+  assert.equal(image.headers.get('content-type'), 'image/webp');
+  const bytes = Buffer.from(await image.arrayBuffer());
+  assert.ok(bytes.length > 0);
+
+  // Restore only the two documented folders to a new home, with a fresh device key.
+  await close();
+  const restored = await mkdtemp(join(tmpdir(), 'booksite-restore-'));
+  t.after(() => rm(restored, { recursive: true, force: true }));
+  for (const name of ['Library', 'Downloads']) {
+    await cp(join(root, name), join(restored, name), { recursive: true, force: false, errorOnExist: true });
+  }
+  const previous = key;
+  key = randomBytes(32).toString('hex');
+  site = await startLocal(restored, key);
+  assert.equal((await get('/studio', { 'x-booksite-device': previous })).status, 403);
+  assert.match(await (await get(editor + '?chapter=first')).text(), /Private after restart/);
+  assert.deepEqual(Buffer.from(await (await get(photo)).arrayBuffer()), bytes);
+  const publicChapter = await (await get('/novels/book/read/first')).text();
+  assert.match(publicChapter, /Reader copy &lt;script&gt;/);
+  assert.doesNotMatch(publicChapter, /Private after restart/);
   const shelf = await (await get('/local')).text();
   assert.match(shelf, /href="\/novels\/book"><strong>Local book/);
   assert.match(shelf, new RegExp('href="/novels/~' + id + '"'));

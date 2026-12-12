@@ -4,6 +4,8 @@ This is an on-demand playtest build. No domain, LAN share, cloud login, schedule
 
 ## Start and play
 
+For a one-off Windows check after installing the prerequisites below, run `.\local-app\Build.ps1 -TestOnly`. It builds and runs the packaged test in temporary storage, then removes the test package, profile and compiler output. Use `-Output` only for an app you will keep. Both modes clean their own intermediate files when the build returns or throws. A forced process termination can leave temporary files behind.
+
 Run `BooksiteLocal.exe --self-test` alongside an open library. The test uses temporary storage, an OS-assigned loopback port and a separate device key. A second simultaneous test exits with failure. Normal launches still use port 41873.
 
 1. On a Windows x64 development machine with Node 22+, .NET 10 SDK, the Edge WebView2 Runtime and an up-to-date trusted FFmpeg executable on PATH (VP9, Opus and WebP support), run `npm ci` at the repository root. Run `.\local-app\Build.ps1 -Output "$env:LOCALAPPDATA\Heaven\BooksiteLocalApp\trial-1"` from PowerShell. Choose an unused output folder for each build. Keep the runtime directory beside BooksiteLocal.exe. The app packages the local Node executable and dependencies for personal testing. This is not a signed or redistributable installer.
