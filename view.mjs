@@ -3,7 +3,7 @@ import { coverDesigns, publishedCover } from './cover-design.mjs';
 import { chapterOpenings, chapterSeal, selectChapterOpening } from './chapter-design.mjs';
 import { compareChapterParagraphs } from './chapter-differences.mjs';
 import { maxManuscriptBytes, maxManuscriptLength } from './manuscript-import.mjs';
-import { chapterReviewSnapshot, editionDigest, worldbuildingKinds } from './store.mjs';
+import { chapterReviewSnapshot, isChapterPlan, editionDigest, worldbuildingKinds } from './store.mjs';
 
 export const title = 'Shattered Dao Heart';
 const author = 'YouHui WuGui';
@@ -708,7 +708,8 @@ export function studio(records, selected, links, message = '', { loadedAlternati
   const fields = rejected?.chapter ?? recoveredDraft ?? chapter;
   const unsavedCopy = loadedAlternative || recoveredDraft;
   const draftReview = selected && chapterReviewSnapshot(selected, novel?.slug ?? '.original', 'draft');
-  const editorText = loadedAlternative?.body ?? fields?.body ?? '';
+  const editorText = loadedAlternative?.body ?? (isChapterPlan(fields) ? '' : fields?.body ?? '');
+  const canPlan = !chapter || isChapterPlan(chapter);
   const address = rejected?.chapter ?? chapter ?? nextChapter(records);
   const sample = fields ?? { number: address.number ?? null, title: 'Chapter title' };
   const openingLabel = opening => opening[0].toUpperCase() + opening.slice(1);
@@ -721,7 +722,7 @@ ${chapterHeading(sample, opening, 'h3')}</section>`).join('');
   const chapterList = records.map(record => {
     const current = record.draft.slug === chapter?.slug ? ' aria-current="page"' : '';
     const state = record.hasUnpublishedChanges ? 'Published · unpublished changes' :
-      record.published ? 'Published' : 'Private draft';
+      record.published ? 'Published' : record.draft.planned ? 'Planned' : 'Private draft';
     return `<li data-chapter-number="${record.draft.number}" data-studio-chapter="${safe(record.draft.slug)}"><a href="${editor}?chapter=${record.draft.slug}"${current}>${safe(record.draft.title)}</a>
 <small class="publication-state">${state}</small></li>`;
   }).join('');
@@ -766,7 +767,8 @@ ${chapter ? '' : '<p>You can change the number and URL below. The URL stays fixe
 <label class="illustration-option"><input type="checkbox" name="illustration" value="yes"${fields?.illustration === true ? ' checked' : ''}> Reserve space for a chapter illustration</label>
 <label>Load manuscript file<input type="file" accept=".txt,.md,text/plain,text/markdown" data-import="body"></label>
 <p data-file-status role="status"></p>
-<label>Chapter text<textarea name="body" rows="16" required maxlength="180000">${editorText.startsWith('\n') ? '\n' : ''}${safe(editorText)}</textarea></label>
+${canPlan ? '<p id="plan-help">To plan a chapter, leave the text blank and choose Save draft. Planned chapters are private.</p>' : ''}
+<label>Chapter text<textarea name="body" rows="16" ${canPlan ? 'aria-describedby="plan-help"' : 'required'} maxlength="180000">${editorText.startsWith('\n') ? '\n' : ''}${safe(editorText)}</textarea></label>
 <p>Use blank lines between paragraphs. A line of three asterisks makes a scene break.</p>
 <div class="actions"><button class="button" name="intent" value="draft">${recoveredDraft ? 'Save recovered draft' : 'Save draft'}</button>
 <button class="button" name="intent" value="preview" formtarget="_blank">Preview unsaved chapter</button>

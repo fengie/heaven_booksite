@@ -720,7 +720,7 @@ test('owner novels preserve existing chapters and give each novel a private draf
   assert.equal((await fetch(url + '/novels/second-edition/read/first')).status, 404);
 });
 
-test('untitled drafts survive restart and require an explicit title before publication', async t => {
+async function privateDraftFixture(t) {
   const directory = await mkdtemp(join(tmpdir(), 'heaven-booksite-test-'));
   const token = 'synthetic-owner-token-for-test-only-1234';
   const authorization = 'Basic ' + Buffer.from('owner:' + token).toString('base64');
@@ -742,13 +742,54 @@ test('untitled drafts survive restart and require an explicit title before publi
     method: 'POST', redirect: 'manual', headers: { authorization, origin: sentOrigin },
     body: new URLSearchParams({ ...chapter, ...changes })
   });
+  return { post, read: path => fetch(url + path, { headers: { authorization } }).then(r => r.text()),
+    guest: path => fetch(url + path),
+    async restart() {
+      await new Promise(resolve => server.close(resolve));
+      url = await start();
+    } };
+}
 
+test('private plans survive restart, become drafts and cannot replace prose or publish empty', async t => {
+  const { post, restart, guest, read: studioPage } = await privateDraftFixture(t);
+  const read = () => studioPage('/studio?chapter=prologue');
+  const plan = { title: '', body: '   ', intent: 'draft' };
+  assert.equal((await post(plan)).status, 303);
+  await restart();
+  const version = html => html.match(/name="revision" value="([^"]+)"/)[1];
+  const page = await read();
+  assert.match(page, /Untitled chapter 0/);
+  assert.match(page, /class="publication-state">Planned</);
+  assert.match(page, /name="body"[^>]*><\/textarea>/);
+  const first = version(page);
+  const renamed = { ...plan, title: 'Opening', revision: first };
+  assert.equal((await post(renamed)).status, 303);
+  const updated = await read();
+  const revision = version(updated);
+  assert.notEqual(first, revision);
+  const refused = await post({ ...renamed, revision, intent: 'publish' });
+  assert.equal(refused.status, 400);
+  assert.match(await refused.text(), /Add chapter text before publishing/);
+  assert.equal((await guest('/read/prologue')).status, 404);
+  assert.doesNotMatch(await (await guest('/chapters')).text(), /Opening/);
+  assert.equal((await post({ ...renamed, revision, body: 'First paragraph.' })).status, 303);
+  const written = await read();
+  assert.match(written, /class="publication-state">Private draft</);
+  assert.match(written, /First paragraph\./);
+  assert.equal((await post({ ...renamed, revision })).status, 409);
+  assert.equal((await post({ ...renamed, revision: version(written) })).status, 409);
+  assert.equal(version(await read()), version(written));
+  assert.equal((await post({ ...renamed, revision: version(written), body: 'First paragraph.', intent: 'publish' })).status, 303);
+  assert.match(await (await guest('/read/prologue')).text(), /First paragraph\./);
+});
+
+test('untitled drafts survive restart and require an explicit title before publication', async t => {
+  const { post, restart, guest, read: studioPage } = await privateDraftFixture(t);
+  const read = () => studioPage('/studio?chapter=prologue');
   const untitled = { title: '   ', body: 'Private opening.' };
   assert.equal((await post({ ...untitled, intent: 'preview' })).status, 200);
   assert.equal((await post({ ...untitled, intent: 'draft' })).status, 303);
-  await new Promise(resolve => server.close(resolve));
-  url = await start();
-  const read = async () => (await fetch(url + '/studio?chapter=prologue', { headers: { authorization } })).text();
+  await restart();
   const page = await read();
   assert.match(page, /Untitled chapter 0/);
   assert.match(page, /name="title"[^>]*value=""/);
@@ -764,7 +805,7 @@ test('untitled drafts survive restart and require an explicit title before publi
     assert.ok(retry.includes('name="revision" value="' + version + '"'));
     assert.ok(retry.includes('value="' + (version ? 'prologue' : 'new-copy') + '"'));
   }
-  assert.equal((await fetch(url + '/read/prologue')).status, 404);
+  assert.equal((await guest('/read/prologue')).status, 404);
   assert.match(await read(), /Private opening\./);
   const conflict = await post({ ...untitled, intent: 'draft', revision: '0'.repeat(36), body: 'Other tab.' });
   assert.equal(conflict.status, 409);
@@ -778,7 +819,7 @@ test('untitled drafts survive restart and require an explicit title before publi
   const latest = published.match(/name="revision" value="([^"]+)"/)[1];
   assert.equal((await post({ ...untitled, revision: latest, intent: 'draft' })).status, 303);
   assert.match(await read(), /Published · unpublished changes/);
-  assert.match(await (await fetch(url + '/read/prologue')).text(), /Untitled chapter 0/);
+  assert.match(await (await guest('/read/prologue')).text(), /Untitled chapter 0/);
 });
 
 test('drafts are private, explicit publication persists, and stale edits cannot replace it', async t => {

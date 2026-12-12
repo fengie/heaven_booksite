@@ -51,11 +51,16 @@ test('edition comparison wraps long chapter titles on narrow screens', { timeout
   const title = 'W'.repeat(160);
   assert.equal(await page.getByLabel('Chapter number').inputValue(), '1');
   assert.equal(await page.getByLabel('Chapter URL slug').inputValue(), 'chapter-1');
+  await page.getByRole('button', { name: 'Save draft', exact: true }).click();
+  await page.waitForURL('/studio/novels/comparison-edition?chapter=chapter-1&status=draft');
+  await page.getByText('Planned', { exact: true }).waitFor();
+  assert.equal(await page.getByLabel('Chapter text').inputValue(), '');
   await page.getByLabel('Chapter text').fill('Private first paragraph.');
   await page.getByRole('button', { name: 'Publish chapter', exact: true }).click();
   assert.equal(await page.getByLabel('Title').evaluate(input => document.activeElement === input), true);
   await page.getByRole('button', { name: 'Save draft', exact: true }).click();
   await page.waitForURL('/studio/novels/comparison-edition?chapter=chapter-1&status=draft');
+  await page.getByText('Private draft', { exact: true }).waitFor();
   await page.reload();
   await page.getByRole('link', { name: 'Untitled chapter 1' }).waitFor();
   assert.equal(await page.getByLabel('Title').inputValue(), '');
