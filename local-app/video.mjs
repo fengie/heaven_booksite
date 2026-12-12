@@ -1,0 +1,37 @@
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import { mkdtemp, readFile, rm, rmdir, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+const run = promisify(execFile);
+
+// Only trust the installed encoder path supplied by the host. Never pass a
+// user-controlled path, playlist, external stream or filename to the encoder.
+export async function encodeShort(file, ffmpeg) {
+  if (!(file instanceof File) || !file.size || file.size > 32 * 1024 * 1024) return null;
+  const bytes = Buffer.from(await file.arrayBuffer());
+  const mp4 = bytes.toString('ascii', 4, 8) === 'ftyp';
+  if (!mp4 && bytes.subarray(0, 4).toString('hex') !== '1a45dfa3') return null;
+  const cwd = await mkdtemp(join(tmpdir(), 'booksite-short-'));
+  try {
+    await writeFile(join(cwd, 'input'), bytes, { flag: 'wx', mode: 0o600 });
+    const opts = { cwd, windowsHide: true, timeout: 90000, maxBuffer: 131072 };
+    const base = ['-nostdin', '-v', 'error', '-protocol_whitelist', 'file', '-threads', '2', '-max_pixels', '17000000'];
+    await run(ffmpeg, [...base, ...(mp4 ? ['-f', 'mov', '-enable_drefs', '0'] : ['-f', 'matroska']),
+      '-i', 'input', '-t', '60', '-map', '0:V:0', '-map', '0:a:0?', '-map_metadata', '-1', '-map_chapters', '-1',
+      '-vf', 'fps=24,scale=720:720:force_original_aspect_ratio=decrease:force_divisible_by=2,setsar=1',
+      '-pix_fmt', 'yuv420p', '-c:v', 'libvpx-vp9', '-threads', '2', '-deadline', 'realtime', '-cpu-used', '6',
+      '-b:v', '900k', '-maxrate', '1300k', '-bufsize', '1800k', '-c:a', 'libopus', '-ac', '2', '-b:a', '80k',
+      '-fs', '12000000', 'clip.webm'], opts);
+    const data = await readFile(join(cwd, 'clip.webm'));
+    if (!data.length || data.length >= 12000000) return null;
+    const { stdout } = await run(ffmpeg, [...base, '-i', 'clip.webm', '-frames:v', '1', '-vf', 'scale=320:-2',
+      '-map_metadata', '-1', '-c:v', 'libwebp', '-f', 'image2pipe', 'pipe:1'], { ...opts, encoding: 'buffer' });
+    if (!stdout.length) return null;
+    return { bytes: data, poster: stdout.toString('base64') };
+  } catch { return null; }
+  finally {
+    for (const name of ['input', 'clip.webm']) await rm(join(cwd, name), { force: true });
+    await rmdir(cwd);
+  }
+}

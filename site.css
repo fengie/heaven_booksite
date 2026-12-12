@@ -83,6 +83,7 @@ h2{font-size:2rem;margin:.3em 0}
 .novel-frontispiece img{display:block;inline-size:100%;block-size:auto}
 .profile{max-width:64rem}
 .post-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,14rem),1fr));gap:1.1rem;list-style:none;padding:0}
+.profile video{display:block;inline-size:100%;max-block-size:72vh;background:#101411;border-radius:.5rem;object-fit:contain}
 .profile-views{display:flex;flex-wrap:wrap;gap:1.2rem;margin-block:2rem 1rem;border-block-end:1px solid var(--line)}
 .profile-views a{padding-block:.35rem;border-block-end:2px solid transparent}
 .profile-views a[aria-current="page"]{border-color:currentColor;font-weight:700}

@@ -1,0 +1,86 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { randomBytes, createHash } from 'node:crypto';
+import { execFileSync } from 'node:child_process';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { startLocal } from '../local-app/local.mjs';
+import { DRIVE_READONLY } from '../document-sources/google-authorization.mjs';
+
+async function fixture(t, options) {
+  const key = randomBytes(32).toString('hex');
+  const root = await mkdtemp(join(tmpdir(), 'booksite-media-'));
+  const { server, origin } = await startLocal(root, key, 0, options);
+  t.after(async () => {
+    await new Promise(resolve => server.close(resolve));
+    await rm(root, { recursive: true, force: true });
+  });
+  return (path, body, headers) => fetch(origin + path, { method: body ? 'POST' : 'GET', redirect: 'manual',
+    body, headers: { origin, 'x-booksite-device': key, ...headers } });
+}
+
+test('desktop Drive connects via isolated one-time PKCE callback and forgets the grant on disconnect', async t => {
+  let challenge;
+  const request = await fixture(t, { fetchImpl: async (url, { body }) => {
+    assert.equal(String(url), 'https://oauth2.googleapis.com/token');
+    assert.equal(createHash('sha256').update(body.get('code_verifier')).digest('base64url'), challenge);
+    return Response.json({ access_token: 'synthetic-token', expires_in: 300, token_type: 'Bearer', scope: DRIVE_READONLY });
+  } });
+  const form = new FormData();
+  const client = data => new File([JSON.stringify(data)], 'client.json');
+  form.set('client', client({ web: {} }));
+  assert.equal((await request('/local/drive', form)).status, 400);
+  form.set('client', client({ installed: { client_id: 'fixture.apps.googleusercontent.com', client_secret: 'synthetic-private' } }));
+  const html = await (await request('/local/drive', form)).text();
+  assert.doesNotMatch(html, /synthetic-private/);
+  const auth = new URL(html.match(/<textarea[^>]*>([^<]+)<\/textarea>/)[1].replaceAll('&amp;', '&'));
+  assert.equal(auth.origin, 'https://accounts.google.com');
+  assert.equal(auth.searchParams.get('scope'), DRIVE_READONLY);
+  assert.equal(auth.searchParams.get('code_challenge_method'), 'S256');
+  challenge = auth.searchParams.get('code_challenge');
+  const callback = new URL(auth.searchParams.get('redirect_uri'));
+  assert.equal(callback.hostname, '127.0.0.1');
+  callback.searchParams.set('code', 'synthetic');
+  assert.equal((await fetch(callback)).status, 403);
+  callback.searchParams.set('state', auth.searchParams.get('state'));
+  assert.equal((await fetch(callback)).status, 200);
+  await assert.rejects(fetch(callback));
+  const page = async () => (await request('/studio/novels?view=bulk-sources')).text();
+  const connected = await page();
+  assert.match(connected, /Browse Google Drive/);
+  assert.doesNotMatch(connected, /synthetic-token/);
+  assert.equal((await request('/studio/novels?view=drive-disconnect', new URLSearchParams())).status, 303);
+  assert.doesNotMatch(await page(), /Browse Google Drive/);
+});
+
+test('shorts are playable, filtered, described and withdrawn with their post', {
+  skip: !process.env.BOOKSITE_TEST_FFMPEG && 'Set BOOKSITE_TEST_FFMPEG to the local FFmpeg executable'
+}, async t => {
+  const ffmpeg = process.env.BOOKSITE_TEST_FFMPEG;
+  const request = await fixture(t, { ffmpeg });
+  const bytes = execFileSync(ffmpeg, ['-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=180x320:rate=15',
+    '-t', '1', '-c:v', 'libx264', '-movflags', 'frag_keyframe+empty_moov', '-f', 'mp4', 'pipe:1'], { windowsHide: true });
+  const form = new FormData();
+  form.set('body', 'Synthetic short');
+  form.set('alt', 'Animated test pattern');
+  form.set('image', '');
+  form.set('video', new File(['invalid'], 'clip.mp4'));
+  const publish = () => request('/studio/profile/posts', form);
+  assert.equal((await publish()).status, 400);
+  form.set('video', new File([bytes], 'clip.mp4', { type: 'video/mp4' }));
+  assert.equal((await publish()).status, 303);
+  const feed = await (await request('/profile?view=shorts')).text();
+  assert.match(feed, /Synthetic short/);
+  const path = feed.match(/href="(\/profile\/posts\/[a-f0-9-]+)"/)[1];
+  for (const tab of ['photos', 'text']) assert.doesNotMatch(await (await request('/profile?view=' + tab)).text(), /Synthetic short/);
+  assert.match(await (await request(path)).text(), /<video controls playsinline/);
+  const clip = path + '/clip.webm';
+  const partial = await request(clip, null, { range: 'bytes=0-3' });
+  assert.equal(partial.status, 206);
+  assert.equal(Buffer.from(await partial.arrayBuffer()).toString('hex'), '1a45dfa3');
+  assert.equal((await request(clip, null, { range: 'bytes=999999999-' })).status, 416);
+  assert.equal((await request('/studio/profile/withdraw', new URLSearchParams({ id: path.split('/').pop() }))).status, 303);
+  assert.equal((await request(clip)).status, 404);
+  assert.equal((await request(path + '/image.webp')).status, 404);
+});

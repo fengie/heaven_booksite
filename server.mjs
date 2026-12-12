@@ -32,7 +32,7 @@ const assets = new Map([
 ]);
 const digest = text => createHash('sha256').update(text).digest();
 const fixedHeaders = {
-  'Content-Security-Policy': "default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self'; font-src 'self'; manifest-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
+  'Content-Security-Policy': "default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self'; media-src 'self'; font-src 'self'; manifest-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
   'X-Content-Type-Options': 'nosniff',
   // Native same-site form navigation must send its Origin for the studio check.
   'Referrer-Policy': 'same-origin'
@@ -97,10 +97,10 @@ async function readFields(request, limit = maxBodyBytes) {
   return bytes ? new URLSearchParams(bytes.toString('utf8')) : null;
 }
 
-async function readPost(request) {
+async function readPost(request, encodeVideo) {
   const contentType = request.headers['content-type'];
   if (contentType?.split(';')[0] !== 'multipart/form-data') return null;
-  const bytes = await readBytes(request, maxImageBytes + 32 * 1024);
+  const bytes = await readBytes(request, (encodeVideo ? 32 * 1024 * 1024 : maxImageBytes) + 32 * 1024);
   if (!bytes) return null;
   const form = await new Response(bytes, { headers: { 'Content-Type': contentType } }).formData().catch(() => null);
   if (!form || ['body', 'alt', 'image'].some(field => form.getAll(field).length !== 1) ||
@@ -114,6 +114,14 @@ async function readPost(request) {
       (!(image instanceof File) && image !== '')) return null;
   const text = body.trim();
   const description = alt.trim();
+  const video = form.get('video');
+  if (form.getAll('video').length > 1 || (video && !(video instanceof File))) return null;
+  if (video?.size) {
+    if (!encodeVideo || image.size || !description) return null;
+    const clip = await encodeVideo(video);
+    return clip ? { body: text, alt: description, novelPath, video: clip.bytes,
+      media: { bytes: clip.poster } } : null;
+  }
   if (image === '' || !image.size) return text ? { body: text, alt: '', media: null, novelPath } : null;
   if (!description) return null;
   const media = await imageForPost(image);
@@ -189,7 +197,7 @@ export async function readOwnerToken(environment = process.env) {
 }
 
 export function createBooksite({ directory, origin, ownerToken, allowLoopbackPreview = false, links = {}, sourceSha = null,
-  googleDrive = {}, accessMode = 'public', ownerOrigin, directIngress = false, localEdition = false }) {
+  googleDrive = {}, accessMode = 'public', ownerOrigin, directIngress = false, localEdition = false, encodeVideo }) {
   if (localEdition && (!allowLoopbackPreview || !ownerToken || !/^http:\/\/127\.0\.0\.1:\d+$/.test(origin)))
     throw Error('Local edition requires a private loopback listener.');
   if (!['public', 'guest', 'invite-only'].includes(accessMode)) throw Error('Invalid Booksite access mode.');
@@ -203,7 +211,7 @@ export function createBooksite({ directory, origin, ownerToken, allowLoopbackPre
   const profileFor = owner => owner ? memberProfile(owner) : profile;
   async function publishedPhoto(active, id) {
     const post = await active.summary(id);
-    return post?.published && post.media ? post : null;
+    return post?.published && post.media && !post.short ? post : null;
   }
   async function coverOptions(active, selectedId) {
     const { items } = await active.list({ photosOnly: true });
@@ -213,7 +221,7 @@ export function createBooksite({ directory, origin, ownerToken, allowLoopbackPre
     }
     return items;
   }
-  const navigation = { author: urlLink(links.author), patreon: urlLink(links.patreon), accounts: Boolean(ownerToken),
+  const navigation = { shorts: Boolean(encodeVideo), author: urlLink(links.author), patreon: urlLink(links.patreon), accounts: Boolean(ownerToken),
     guestBrowsing: accessMode === 'guest' };
   if (ownerToken && !/^[a-zA-Z0-9_-]{32,128}$/.test(ownerToken))
     throw Error('The owner token must contain 32–128 URL-safe characters.');
@@ -363,10 +371,10 @@ export function createBooksite({ directory, origin, ownerToken, allowLoopbackPre
             return failure(503, 'Uploads are busy', 'Try publishing again when the current uploads finish.', { Connection: 'close' });
           activePostUploads++;
           try {
-            const post = await readPost(request);
-            if (!post) return failure(400, 'Check your post', 'Enter a caption or choose a JPEG, PNG, or WebP image up to 5 MB and describe it.');
+            const post = await readPost(request, encodeVideo);
+            if (!post) return failure(400, 'Check your post', encodeVideo ? 'Write a text post or add one described photo (5 MB) or MP4/WebM short (32 MB). Check that the file plays and try again.' : 'Enter a caption or choose a JPEG, PNG, or WebP image up to 5 MB and describe it.');
             if (post.novelPath && !(await works()).some(work => work.path === post.novelPath)) return linkUnavailable();
-            await active.publish(post.body, post.alt, post.media, post.novelPath || undefined);
+            await active.publish(post.body, post.alt, post.media, post.novelPath || undefined, post.video);
             return send(303, '', { ...noStore, Location: prefix + '?status=post' });
           } finally {
             activePostUploads--;
@@ -892,7 +900,7 @@ export function createBooksite({ directory, origin, ownerToken, allowLoopbackPre
         return failure(401, 'Sign in to Booksite', 'Use your invited account to continue.');
       }
 
-      const profileRoute = /^\/(?:profile|people\/([^/]+))(?:\/posts\/([^/]+)(\/image\.webp)?)?$/.exec(route);
+      const profileRoute = /^\/(?:profile|people\/([^/]+))(?:\/posts\/([^/]+)(\/image\.webp|\/clip\.webm)?)?$/.exec(route);
       if (profileRoute) {
         const [, handle, id, image] = profileRoute;
         const person = handle && community.enabled && handle !== 'owner' ? await community.member(handle) : null;
@@ -901,14 +909,30 @@ export function createBooksite({ directory, origin, ownerToken, allowLoopbackPre
         if (!id) {
           if (!reading) return allowRead();
           const before = url.searchParams.get('before');
-          const photosOnly = url.searchParams.get('view') === 'photos';
-          const posts = await active.list({ before: postId.test(before) ? before : null, photosOnly });
+          const selected = url.searchParams.get('view');
+          const view = ['photos', 'shorts', 'text'].includes(selected) ? selected : '';
+          const posts = await active.list({ before: postId.test(before) ? before : null, photosOnly: view === 'photos', view });
           return send(200, profilePage(await active.bio(), posts, navigation, person,
-            await publishedNovels(person?.handle ?? 'owner'), photosOnly), noStore);
+            await publishedNovels(person?.handle ?? 'owner'), view), noStore);
         }
         const post = await active.get(id);
         if (!post?.published || (image && !post.media))
           return failure(404, 'Post not found', 'The profile lists published posts.');
+        if (image === '/clip.webm') {
+          if (!post.short) return send(404, '', noStore);
+          if (!reading) return allowRead();
+          const data = await active.clip(id);
+          const headers = { ...noStore, 'Content-Type': 'video/webm', 'Accept-Ranges': 'bytes' };
+          const range = request.headers.range;
+          if (!range) return send(200, data, { ...headers, 'Content-Length': data.length });
+          const match = /^bytes=(\d*)-(\d*)$/.exec(range);
+          const start = match?.[1] ? Number(match[1]) : Math.max(0, data.length - Number(match?.[2]));
+          const end = match?.[1] && match[2] ? Math.min(data.length - 1, Number(match[2])) : data.length - 1;
+          if (!match || !Number.isSafeInteger(start) || start > end)
+            return send(416, '', { ...headers, 'Content-Range': 'bytes */' + data.length });
+          return send(206, data.subarray(start, end + 1), { ...headers, 'Content-Length': end - start + 1,
+            'Content-Range': 'bytes ' + start + '-' + end + '/' + data.length });
+        }
         if (image) return reading ? send(200, Buffer.from(post.media.bytes, 'base64'),
           { ...noStore, 'Content-Type': 'image/webp' }) : allowRead();
         const related = reading && post.novelPath

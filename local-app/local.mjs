@@ -2,7 +2,9 @@ import { createServer } from 'node:http';
 import { createHash, randomBytes } from 'node:crypto';
 import { mkdir, readFile, readdir, writeFile, link, unlink } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { desktopDrive } from './drive.mjs';
+import { encodeShort } from './video.mjs';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { once } from 'node:events';
 import { createBooksite } from '../server.mjs';
 import { layout, index, reader, ordered } from '../view.mjs';
@@ -29,7 +31,7 @@ export function parseBook(data) {
   return { format: book.format, title: book.title, author: book.author, chapters: ordered(chapters) };
 }
 
-export async function startLocal(root, key, port = 0) {
+export async function startLocal(root, key, port = 0, { ffmpeg, fetchImpl } = {}) {
   if (!/^[a-f0-9]{64}$/.test(key)) throw Error('Session');
   const shelf = join(root, 'Downloads');
   await mkdir(shelf, { recursive: true });
@@ -38,7 +40,10 @@ export async function startLocal(root, key, port = 0) {
   await once(server.listen(port, '127.0.0.1'), 'listening');
   const host = '127.0.0.1:' + server.address().port;
   const origin = 'http://' + host;
+  const drive = desktopDrive(fetchImpl);
+  server.on('close', () => drive.disconnect());
   const app = createBooksite({ directory: join(root, 'Library'), origin, ownerToken: token,
+    googleDrive: { deviceDrive: drive, fetchImpl }, encodeVideo: ffmpeg ? file => encodeShort(file, ffmpeg) : undefined,
     allowLoopbackPreview: true, localEdition: true });
   const serve = app.listeners('request')[0];
   const load = async id => {
@@ -62,6 +67,35 @@ export async function startLocal(root, key, port = 0) {
       if (url.origin !== origin) return send(403);
       const route = url.pathname;
       const links = { accounts: true };
+      if (route === '/local/drive') {
+        const page = content => layout('Google Drive', '<section class="studio"><h1>Google Drive</h1>' +
+          content + '<p><a href="/studio/novels?view=bulk-sources">Open document importer</a></p></section>', links, true);
+        if (drive.accessToken()) return send(303, '', { Location: '/studio/novels?view=bulk-sources' });
+        if (req.method === 'GET') return send(200, page(
+          '<p>Connect your Google account to browse and import documents. Google grants read and download access to all Drive files. Booksite keeps access in memory until disconnect, expiry or closing the app.</p>' +
+          '<details><summary>Desktop client setup</summary><p>In Google Cloud (console.cloud.google.com/auth/clients), enable Drive and Docs APIs. Configure your consent screen and create a Desktop app OAuth client. Download its JSON to this PC. Do not paste passwords or keys into Booksite.</p></details>' +
+          '<form method="post" enctype="multipart/form-data" action="/local/drive"><label>Google Desktop client JSON<input type="file" name="client" required accept=".json"></label><button class="button primary">Connect Google Drive</button></form>'));
+        if (req.method !== 'POST') return send(405);
+        const type = req.headers['content-type'];
+        if (!type?.startsWith('multipart/form-data;')) return send(415);
+        const chunks = [];
+        let size = 0;
+        for await (const chunk of req) {
+          size += chunk.length;
+          if (size > 65536) return send(413);
+          chunks.push(chunk);
+        }
+        try {
+          const form = await new Response(Buffer.concat(chunks), { headers: { 'Content-Type': type } }).formData();
+          const client = form.get('client');
+          if (!(client instanceof File) || client.size > 32768 || form.getAll('client').length !== 1) throw Error();
+          const link = await drive.start(await client.text());
+          return send(200, page('<h2>Sign in with Google</h2><p>Copy this private link into your regular browser. Finish Google sign-in, then open the importer below. This single-use link expires in 10 minutes.</p>' +
+            '<label>Google sign-in link<textarea readonly rows="4">' + safe(link) + '</textarea></label><p>Click inside the link, press Ctrl+A then Ctrl+C. In your browser press Ctrl+L, Ctrl+V then Enter.</p>'));
+        } catch {
+          return send(400, page('<p>Choose a Google Desktop client JSON file. Web application credentials are for the hosted site.</p><a href="/local/drive">Try again</a>'));
+        }
+      }
       if (route === '/local/import' && req.method === 'POST') {
         if (req.headers['content-type'] !== 'application/octet-stream') return send(415);
         const chunks = [];
@@ -100,7 +134,7 @@ export async function startLocal(root, key, port = 0) {
         return send(200, layout('On this device', '<section class="catalog"><p class="edition">Heaven Booksite · Local edition</p>' +
           '<h1>On this device</h1><p>Writing, posts and comments stay on this PC. Publish makes chapters visible only in this local reader.</p>' +
           '<p class="actions"><a class="button primary" href="/studio/novels">Write a novel</a><a href="/studio">Chapter studio</a>' +
-          '<a href="/studio/profile">Create a post</a><a href="/novels">Read local novels</a></p>' +
+          '<a href="/studio/profile">Post text, photos or shorts</a><a href="/profile">My profile</a><a href="/novels">Read local novels</a></p>' +
           '<form action="/studio/local-owner" method="post"><button class="button">Comment as owner</button> ' +
           '<a href="/studio/accounts">Invite a local reader</a></form><h2>Downloaded novels</h2>' +
           (rows.length ? '<ul>' + rows.join('') + '</ul>' : '<p>Choose Download novel on a chapter index, then Open book in the toolbar. Copies stay readable offline.</p>') +
@@ -130,7 +164,8 @@ export async function startLocal(root, key, port = 0) {
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
   const key = randomBytes(32).toString('hex');
-  const { server } = await startLocal(process.argv[2], key, 41873);
+  const ffmpeg = fileURLToPath(new URL('../ffmpeg.exe', import.meta.url));
+  const { server } = await startLocal(process.argv[2], key, 41873, { ffmpeg });
   process.stdin.resume();
   process.stdin.once('end', () => server.close(() => process.exit(0)));
   process.stdout.write(key + '\n');

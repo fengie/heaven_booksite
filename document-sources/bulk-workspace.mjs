@@ -221,6 +221,7 @@ function renderStart(navigation, auth, connected, { listing, folder = 'root', pr
     '<p>For an entire Drive folder, download it as a ZIP and upload that archive directly, without connecting an account. Folder paths and the original ZIP are retained.</p><button type="submit" class="button primary">Review uploaded files</button></form>' +
     '<h2>Google Drive</h2>' +
     (connectUrl ? '<p><a class="button primary" rel="noreferrer noopener" href="' + safe(connectUrl) + '">Continue to Google in this browser</a></p><p>Start and finish the connection in your ordinary system browser; imported editions appear in the desktop app too.</p>' :
+      auth.desktop && !connected ? '<p>Choose Google Drive in the desktop toolbar. Sign in through your system browser for read-only access.</p>' :
       !auth.enabled ? '<p>Google Drive connection is not configured on this server. Local uploads still work.</p>' + setup :
       connected ? '<p>Connected for this short-lived browser session. Drive is read-only.</p><p><a href="' + browseHref('root') + '">Browse Google Drive</a></p>' +
         '<form method="post" action="' + ROUTE + '&amp;action=stage-drive"><label>Paste one or more Google Docs / Drive file or folder links<textarea name="roots" rows="4" required></textarea></label>' +
@@ -248,9 +249,9 @@ export function renderImportedSources(novel, manifest, navigation) {
 // A bounded ephemeral preview is never persisted until an explicit author
 // commit uses the existing atomic novel import. Restart/cancel discards previews,
 // not original source files. No task, background sync or provider write occurs.
-export function createBulkWorkspace({ origin, clientId, clientSecret, fetchImpl = globalThis.fetch,
+export function createBulkWorkspace({ origin, clientId, clientSecret, deviceDrive, fetchImpl = globalThis.fetch,
   binaryExtractors = createNativeBinaryExtractors(), now = Date.now } = {}) {
-  const configuredAuth = createDriveAuthorization({ origin, clientId, clientSecret, fetchImpl, now });
+  const configuredAuth = deviceDrive ?? createDriveAuthorization({ origin, clientId, clientSecret, fetchImpl, now });
   const hostConfigured = Boolean(clientId || clientSecret);
   const callbackUri = googleCallbackUri(origin);
   let temporaryAuth = null;
@@ -385,6 +386,8 @@ export function createBulkWorkspace({ origin, clientId, clientSecret, fetchImpl 
     const view = url.searchParams.get('view');
     const action = url.searchParams.get('action');
     try {
+      if (deviceDrive && ['drive-setup', 'drive-connect', 'drive-clear-setup', 'drive-callback'].includes(view))
+        return startPage(400, { problem: 'Use Google Drive in the desktop toolbar.' });
       if (view === 'drive-setup') {
         if (!writing) return allowRead();
         if (hostConfigured || temporaryAuth || !callbackUri)

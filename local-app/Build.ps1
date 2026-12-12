@@ -12,7 +12,11 @@ if ($LASTEXITCODE) { throw 'Desktop build failed.' }
 $runtime = Join-Path $dest 'runtime'
 New-Item -ItemType Directory -Path "$runtime\local-app","$runtime\node_modules" | Out-Null
 Copy-Item -LiteralPath $node -Destination "$runtime\node.exe"
-Copy-Item -LiteralPath "$PSScriptRoot\local.mjs" -Destination "$runtime\local-app"
+$encoder = (Get-Command ffmpeg.exe -ErrorAction Stop).Source
+Copy-Item -LiteralPath $encoder -Destination "$runtime\ffmpeg.exe"
+foreach ($module in 'local.mjs','drive.mjs','video.mjs') {
+  Copy-Item -LiteralPath (Join-Path $PSScriptRoot $module) -Destination "$runtime\local-app"
+}
 foreach ($name in 'server.mjs','store.mjs','profile.mjs','community.mjs','sign-in-limit.mjs','view.mjs','cover-design.mjs','chapter-design.mjs','chapter-differences.mjs','manuscript-import.mjs','design-variants.mjs','site.css','site.js','app.webmanifest','app-icon-180.png','app-icon-192.png','app-icon-512.png','newsreader-16pt-regular.woff2','Newsreader-OFL.txt','document-sources') {
   Copy-Item -LiteralPath (Join-Path $repo $name) -Destination $runtime -Recurse
 }

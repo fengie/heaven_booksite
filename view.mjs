@@ -300,13 +300,15 @@ ${submitted ? `<a href="${settings}">Open latest saved details</a>` : '<button c
 const postUrl = (post, base) => base + '/posts/' + post.id;
 const postDate = post => `<time datetime="${safe(post.created)}">${safe(post.created.slice(0, 10))}</time>`;
 const postImage = (post, base) => post.media ? `<img src="${postUrl(post, base)}/image.webp" alt="${safe(post.alt)}"
- width="${post.media.width}" height="${post.media.height}" loading="lazy" decoding="async">` : '';
+${post.short ? '' : ` width="${post.media.width}" height="${post.media.height}"`} loading="lazy" decoding="async">` : '';
 const coverSelect = (photos, selectedId) => `<label>Cover artwork (optional)<select name="coverPostId">
 <option value="">No cover artwork</option>${photos.map(post =>
     `<option value="${safe(post.id)}"${post.id === selectedId ? ' selected' : ''}>${safe(post.alt)}</option>`).join('')}
 </select></label>`;
 
-export function profilePage(bio, posts, links, person, novels = [], photosOnly = false) {
+export function profilePage(bio, posts, links, person, novels = [], view = '') {
+  const photosOnly = view === 'photos';
+  const heading = view === 'shorts' ? 'Shorts' : view === 'text' ? 'Text posts' : photosOnly ? 'Photos' : 'Posts';
   const name = person?.name ?? author;
   const base = person ? memberUrl(person.handle) : '/profile';
   return layout(name, `<section class="catalog profile"><h1>${safe(name)}</h1>
@@ -315,20 +317,23 @@ ${bio ? `<p class="synopsis">${safe(bio)}</p>` : ''}
 ${novels.length ? `<h2>Novels</h2><ul>${novels.map(({ novel }) =>
     `<li><a href="${bookUrl(novel)}">${safe(novel.title)}</a></li>`).join('')}</ul>` : ''}
 <nav class="profile-views" aria-label="Profile posts">
-<a href="${base}"${photosOnly ? '' : ' aria-current="page"'}>All posts</a>
+<a href="${base}"${view ? '' : ' aria-current="page"'}>All posts</a>
 <a href="${base}?view=photos"${photosOnly ? ' aria-current="page"' : ''}>Photos</a>
+<a href="${base}?view=text"${view === 'text' ? ' aria-current="page"' : ''}>Text</a>
+<a href="${base}?view=shorts"${view === 'shorts' ? ' aria-current="page"' : ''}>Shorts</a>
 </nav>
-<h2>${photosOnly ? 'Photos' : 'Posts'}</h2>${posts.items.length ? `<ol class="post-grid${photosOnly ? ' photo-grid' : ''}">${posts.items.map(post =>
+<h2>${heading}</h2>${posts.items.length ? `<ol class="post-grid${photosOnly ? ' photo-grid' : ''}">${posts.items.map(post =>
     `<li><a href="${postUrl(post, base)}" aria-label="${safe((post.body || post.alt).slice(0, 120))}">${postImage(post, base)}
-<span>${safe((post.body || post.alt).slice(0, 160))}</span></a>${postDate(post)}</li>`).join('')}</ol>` :
+<span>${post.short ? '▶ Short · ' : ''}${safe((post.body || post.alt).slice(0, 160))}</span></a>${postDate(post)}</li>`).join('')}</ol>` :
     `<p class="empty">${photosOnly ? 'No photos published yet.' : 'Posts will appear here when published.'}</p>`}
-${posts.next ? `<a href="${base}?${photosOnly ? 'view=photos&amp;' : ''}before=${posts.next}">${photosOnly ? 'Older photos' : 'Older posts'}</a>` : ''}</section>`, links);
+${posts.next ? `<a href="${base}?${view ? 'view=' + view + '&amp;' : ''}before=${posts.next}">Older ${heading.toLowerCase()}</a>` : ''}</section>`, links);
 }
 
 export function profilePost(post, links, person, related) {
   const base = person ? memberUrl(person.handle) : '/profile';
   return layout((post.body || post.alt).slice(0, 100), `<article class="catalog profile"><p><a href="${base}">← ${safe(person?.name ?? author)}’s profile</a></p>
-<h1>Post</h1><p>${postDate(post)}</p>${postImage(post, base)}
+<h1>${post.short ? 'Short' : 'Post'}</h1><p>${postDate(post)}</p>${post.short ?
+  `<video controls playsinline preload="metadata" aria-label="${safe(post.alt)}" poster="${postUrl(post, base)}/image.webp" src="${postUrl(post, base)}/clip.webm"></video><p>${safe(post.alt)}</p>` : postImage(post, base)}
 ${post.body ? `<p class="post-caption">${safe(post.body)}</p>` : ''}
 ${related ? `<p>Related novel <a href="${safe(related.path)}">${safe(related.title)}</a></p>` : ''}
 ${discussionView(links.discussion)}</article>`, links);
@@ -408,8 +413,9 @@ ${frontCover && (frontCover.photos.length || frontCover.selectedId) ? `<form met
 <form method="post" action="${editor}/posts" enctype="multipart/form-data"><h2>New post</h2>
 <label>Caption<textarea name="body" rows="5" maxlength="2000"></textarea></label>
 <label>Photo or artwork<input type="file" name="image" accept="image/jpeg,image/png,image/webp"></label>
-<label>Image description<input name="alt" maxlength="300"></label>
-<p>Add an image description if you upload a photo or illustration.</p>
+${links.shorts ? '<label>Short video<input type="file" name="video" accept="video/mp4,video/webm"></label><p>Choose one photo or one short. MP4 or WebM up to 32 MB. Only the first 60 seconds are saved.</p>' : ''}
+<label>${links.shorts ? 'Image description or video description' : 'Image description'}<input name="alt" maxlength="300"></label>
+<p>Describe the media for readers, or leave both files empty for a text post.</p>
 ${postWorkSelect(works)}
 <button class="button primary" type="submit">Publish post</button></form>
 ${posts.items.length ? `<h2>Published posts</h2><ol>${posts.items.map(post =>
@@ -433,7 +439,7 @@ ${submitted ? '<p>This post has a newer saved version. Copy your changes before 
 <form method="post" action="${path}">
 <input type="hidden" name="revision" value="${safe(post.revision ?? '')}">
 <label>Caption<textarea name="body" rows="5" maxlength="2000"${submitted ? ' readonly' : ''}>${safe(fields.body)}</textarea></label>
-${post.media ? `<label>Image description<input name="alt" maxlength="300" value="${safe(fields.alt)}" ${submitted ? 'readonly' : 'required'}></label>` : '<input type="hidden" name="alt" value="">'}
+${post.media ? `<label>${post.short ? 'Video description' : 'Image description'}<input name="alt" maxlength="300" value="${safe(fields.alt)}" ${submitted ? 'readonly' : 'required'}></label>` : '<input type="hidden" name="alt" value="">'}
 ${submitted ? relatedNote : postWorkSelect(works, fields.novelPath)}
 ${submitted ? `<a href="${path}">Open latest saved post</a>` : '<button class="button primary" type="submit">Save post</button>'}
 </form></section>`, links, true);

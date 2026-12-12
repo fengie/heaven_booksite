@@ -111,7 +111,11 @@ export function createProfile(directory, handle) {
     saveFrontCover: id => save(root, 'front-cover.json', { id }),
     get,
     summary: id => postId.test(id) ? readSummary(id) : null,
-    async list({ before, includeWithdrawn = false, photosOnly = false } = {}) {
+    async clip(id) {
+      if (!postId.test(id)) return null;
+      return readFile(join(posts, id + '.webm'));
+    },
+    async list({ before, includeWithdrawn = false, photosOnly = false, view = '' } = {}) {
       const files = await readdir(posts).catch(error => {
         if (error.code === 'ENOENT') return [];
         throw error;
@@ -121,16 +125,22 @@ export function createProfile(directory, handle) {
       const items = [];
       for (const id of ids) {
         const post = await readSummary(id);
-        if (!post || (!includeWithdrawn && !post.published) || (photosOnly && !post.media)) continue;
+        if (!post || (!includeWithdrawn && !post.published) || (photosOnly && (!post.media || post.short)) ||
+            (view === 'shorts' && !post.short) || (view === 'text' && post.media)) continue;
         items.push(post);
         if (items.length > pageSize) break;
       }
       return { items: items.slice(0, pageSize), next: items.length > pageSize ? items[pageSize - 1].id : null };
     },
-    async publish(body, alt, media, novelPath) {
+    async publish(body, alt, media, novelPath, video) {
       const now = new Date();
       const id = String(now.getTime()).padStart(13, '0') + '-' + randomBytes(8).toString('hex');
-      await save(posts, id + '.json', { id, body, alt, media, novelPath, created: now.toISOString(), published: true });
+      if (video) {
+        await mkdir(posts, { recursive: true, mode: 0o700 });
+        await writeFile(join(posts, id + '.webm'), video, { flag: 'wx', mode: 0o600, flush: true });
+      }
+      await save(posts, id + '.json', { id, body, alt, media, novelPath,
+        ...(video ? { short: true } : {}), created: now.toISOString(), published: true });
       return id;
     },
     edit(id, { body, alt, revision, novelPath }) {
