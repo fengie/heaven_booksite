@@ -140,14 +140,19 @@ verify_backend() {
     test "$mount" = "volume:$BOOKSITE_CHAPTER_VOLUME" || return 1
   configured_origin=$(docker inspect --format '{{range .Config.Env}}{{if eq (index (split . "=") 0) "BOOKSITE_ORIGIN"}}{{.}}{{end}}{{end}}' "$container") &&
     test "$configured_origin" = "BOOKSITE_ORIGIN=$BOOKSITE_ORIGIN" || return 1
+  local direct owner binding access
+  direct=$(docker inspect --format '{{range .Config.Env}}{{if eq (index (split . "=") 0) "BOOKSITE_DIRECT_INGRESS"}}{{.}}{{end}}{{end}}' "$container") &&
+    owner=$(docker inspect --format '{{range .Config.Env}}{{if eq (index (split . "=") 0) "BOOKSITE_OWNER_ORIGIN"}}{{.}}{{end}}{{end}}' "$container") &&
+    access=$(docker inspect --format '{{range .Config.Env}}{{if eq (index (split . "=") 0) "BOOKSITE_ACCESS_MODE"}}{{.}}{{end}}{{end}}' "$container") &&
+    binding=$(docker inspect --format '{{range index .NetworkSettings.Ports "4174/tcp"}}{{.HostIp}}:{{.HostPort}}{{println}}{{end}}' "$container") || return 1
+  [[ "$access" == "BOOKSITE_ACCESS_MODE=${BOOKSITE_ACCESS_MODE:-public}" ||
+     ( -z "$access" && "${BOOKSITE_ACCESS_MODE:-public}" == public ) ]] || return 1
+  [[ "$owner" == "BOOKSITE_OWNER_ORIGIN=${BOOKSITE_OWNER_ORIGIN:-}" ||
+     ( -z "$owner" && -z "${BOOKSITE_OWNER_ORIGIN:-}" ) ]] || return 1
   if [[ "${BOOKSITE_DIRECT_INGRESS:-false}" == true ]]; then
-    local direct owner binding
-    direct=$(docker inspect --format '{{range .Config.Env}}{{if eq (index (split . "=") 0) "BOOKSITE_DIRECT_INGRESS"}}{{.}}{{end}}{{end}}' "$container") &&
-      test "$direct" = BOOKSITE_DIRECT_INGRESS=true &&
-      owner=$(docker inspect --format '{{range .Config.Env}}{{if eq (index (split . "=") 0) "BOOKSITE_OWNER_ORIGIN"}}{{.}}{{end}}{{end}}' "$container") &&
-      test "$owner" = "BOOKSITE_OWNER_ORIGIN=$BOOKSITE_OWNER_ORIGIN" &&
-      binding=$(docker inspect --format '{{range index .NetworkSettings.Ports "4174/tcp"}}{{.HostIp}}:{{.HostPort}}{{println}}{{end}}' "$container") &&
-      test "$binding" = 127.0.0.1:14174 || return 1
+    [[ "$direct" == BOOKSITE_DIRECT_INGRESS=true && "$binding" == 127.0.0.1:14174 ]] || return 1
+  else
+    [[ ( -z "$direct" || "$direct" == BOOKSITE_DIRECT_INGRESS=false ) && -z "$binding" ]] || return 1
   fi
   node "$root/scripts/check-deployed-revision.mjs" "$backend" "$revision" --check-backend
 }

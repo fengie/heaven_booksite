@@ -37,6 +37,8 @@ Use the existing receiving acceptance below before routing a live library, inclu
 
 ### H1 delivery evidence and remaining boundary (December 11, 2026)
 
+H1's existing runtime supports its ordinary local-only deployment, or a direct deployment with the private Studio at `https://localhost:14443`. A private owner origin without direct ingress, or a different private owner address, requires explicit reconciliation before this host updater replaces the service. The generic Compose deployment supports those configurations separately; the H1 adapter does not silently migrate them.
+
 The direct-IP route already exists in this repository; no tunnel provider or purchased domain is inherently required. Let's Encrypt supports publicly trusted short-lived IPv4 and IPv6 certificates, with automated renewal required. Keep the existing Caddy profile and certificate storage rather than installing a development CA on receiving devices. The Windows origin policy already accepts an HTTPS IP origin and retains normal platform certificate validation.
 
 Read-only H1 inspection found the local backend and HTTPS listener, with neither the direct backend binding nor TCP 443 listening on Windows. WSL uses NAT. These observations do not establish an external route or Windows client trust. The router browser redirected to HTTPS and stopped at an invalid-certificate warning; no warning bypass, router login or configuration change occurred. Public ingress and ordinary installed H2 access remain unverified.

@@ -42,6 +42,7 @@ case "$5" in
   *BOOKSITE_ACCESS_MODE*) printf '%s\\n' "\${FIXTURE_ACCESS_SETTING:-}";;
   *BOOKSITE_DIRECT_INGRESS*) printf '%s\\n' "\${FIXTURE_DIRECT_SETTING:-}";;
   *BOOKSITE_OWNER_ORIGIN*) printf '%s\\n' "\${FIXTURE_OWNER_SETTING:-}";;
+  *NetworkSettings.Ports*) printf '%s\\n' "\${FIXTURE_BINDING:-}";;
   *Config.Env*) printf 'BOOKSITE_ORIGIN=%s\\n' "\${FIXTURE_ORIGIN:-https://localhost:14443}";;
   *)
     id='${'2'.repeat(64)}'
@@ -123,11 +124,22 @@ esac
         FIXTURE_PENDING: pending, FIXTURE_READBACK_FAIL: 'false', FIXTURE_ORIGIN: 'https://203.0.113.1',
         FIXTURE_ACCESS_SETTING: 'BOOKSITE_ACCESS_MODE=guest', FIXTURE_EXPECT_ACCESS_MODE: 'guest',
         FIXTURE_DIRECT_SETTING: 'BOOKSITE_DIRECT_INGRESS=true', FIXTURE_EXPECT_DIRECT: 'true',
+        FIXTURE_BINDING: '127.0.0.1:14174',
         FIXTURE_OWNER_SETTING: 'BOOKSITE_OWNER_ORIGIN=https://localhost:14443',
         FIXTURE_EXPECT_OWNER: 'https://localhost:14443' }
     });
     assert.equal(direct.status, 0, direct.stderr);
     assert.equal(JSON.parse(direct.stdout).status, pending === 'true' ? 'RELEASE_PENDING' : 'DEPLOYED');
+  }
+  for (const binding of ['0.0.0.0:14174', '127.0.0.1:14174\n0.0.0.0:14174', '']) {
+    const rejected = spawnSync('/bin/bash', [script, 'verify', revision], {
+      cwd: directory, encoding: 'utf8', env: { ...process.env, FIXTURE_HOST: directory,
+        FIXTURE_ORIGIN: 'https://203.0.113.1', FIXTURE_BINDING: binding,
+        FIXTURE_ACCESS_SETTING: 'BOOKSITE_ACCESS_MODE=guest', FIXTURE_DIRECT_SETTING: 'BOOKSITE_DIRECT_INGRESS=true',
+        FIXTURE_OWNER_SETTING: 'BOOKSITE_OWNER_ORIGIN=https://localhost:14443' }
+    });
+    assert.equal(rejected.status, 1, rejected.stderr);
+    assert.equal(rejected.stdout, '');
   }
   for (const overrides of [
     { FIXTURE_DIRECT_SETTING: 'BOOKSITE_DIRECT_INGRESS=unexpected' },

@@ -56,10 +56,22 @@ case "$direct_setting" in
 esac
 
 fingerprint() {
-  local identity
+  local identity observed_direct observed_owner observed_access binding
   identity=$(docker inspect --type container --format '{{.State.Running}} {{.Image}} {{.Id}} {{range .Mounts}}{{if eq .Destination "/data"}}{{if .RW}}{{.Type}}:{{.Name}}{{else}}readonly{{end}}{{end}}{{end}}' \
     "$container") || return 1
   [[ "$identity" =~ ^true\ sha256:[a-f0-9]{64}\ [a-f0-9]{64}\ volume:heaven-booksite-local-chapters$ ]] || return 1
+  observed_direct=$(docker inspect --type container --format '{{range .Config.Env}}{{if eq (index (split . "=") 0) "BOOKSITE_DIRECT_INGRESS"}}{{println .}}{{end}}{{end}}' "$container") &&
+    test "$observed_direct" = "$direct_setting" &&
+    observed_owner=$(docker inspect --type container --format '{{range .Config.Env}}{{if eq (index (split . "=") 0) "BOOKSITE_OWNER_ORIGIN"}}{{println .}}{{end}}{{end}}' "$container") &&
+    test "$observed_owner" = "$owner_setting" &&
+    observed_access=$(docker inspect --type container --format '{{range .Config.Env}}{{if eq (index (split . "=") 0) "BOOKSITE_ACCESS_MODE"}}{{println .}}{{end}}{{end}}' "$container") &&
+    test "$observed_access" = "$access_setting" &&
+    binding=$(docker inspect --type container --format '{{range index .NetworkSettings.Ports "4174/tcp"}}{{.HostIp}}:{{.HostPort}}{{println}}{{end}}' "$container") || return 1
+  if [[ "${BOOKSITE_DIRECT_INGRESS:-false}" == true ]]; then
+    test "$binding" = 127.0.0.1:14174 || return 1
+  else
+    test -z "$binding" || return 1
+  fi
   printf '%s %s %s %s %s\n' "$revision" "$configured_origin" "$identity" "${BOOKSITE_DIRECT_INGRESS:-false}" "${BOOKSITE_OWNER_ORIGIN:-}"
 }
 
