@@ -141,8 +141,10 @@ async function readForm(request) {
   const illustration = form.get('illustration');
   if (form.getAll('illustration').length > 1 || (illustration !== null && illustration !== 'yes')) return null;
   if (!/^\d{1,5}$/.test(number) || Number(number) > 10000 ||
-      !title || title.length > 160 || !body || body.length > 180000) return null;
-  return { slug, chapter: { slug, number: Number(number), title, body,
+      (!title && intent !== 'draft' && intent !== 'preview') || title.length > 160 || !body || body.length > 180000) return null;
+  return { slug, chapter: { slug, number: Number(number), body,
+    // Older readers require a nonempty label. Never infer placeholder status from author text.
+    ...(title ? { title } : { title: 'Untitled chapter ' + Number(number), untitled: true }),
     ...(opening ? { opening } : {}), ...(illustration === 'yes' ? { illustration: true } : {}) }, intent, revision };
 }
 

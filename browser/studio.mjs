@@ -51,10 +51,23 @@ test('edition comparison wraps long chapter titles on narrow screens', { timeout
   const title = 'W'.repeat(160);
   assert.equal(await page.getByLabel('Chapter number').inputValue(), '1');
   assert.equal(await page.getByLabel('Chapter URL slug').inputValue(), 'chapter-1');
+  await page.getByLabel('Chapter text').fill('Private first paragraph.');
+  await page.getByRole('button', { name: 'Publish chapter', exact: true }).click();
+  assert.equal(await page.getByLabel('Title').evaluate(input => document.activeElement === input), true);
+  await page.getByRole('button', { name: 'Save draft', exact: true }).click();
+  await page.waitForURL('/studio/novels/comparison-edition?chapter=chapter-1&status=draft');
+  await page.reload();
+  await page.getByRole('link', { name: 'Untitled chapter 1' }).waitFor();
+  assert.equal(await page.getByLabel('Title').inputValue(), '');
+  assert.equal(await page.getByLabel('Chapter text').inputValue(), 'Private first paragraph.');
   await page.getByLabel('Title').fill(title);
+  const renamed = page.waitForResponse(response =>
+    response.request().method() === 'POST' && response.url() === origin + '/studio/novels/comparison-edition');
   await page.getByLabel('Chapter text').fill('The same private draft text appears in the comparison.');
   await page.getByRole('button', { name: 'Save draft', exact: true }).click();
   await page.waitForURL('/studio/novels/comparison-edition?chapter=chapter-1&status=draft');
+  assert.equal((await renamed).status(), 303);
+  await page.getByRole('link', { name: title, exact: true }).waitFor();
   assert.equal(await page.getByLabel('Chapter URL slug').isEditable(), false);
   await page.getByRole('link', { name: 'New chapter', exact: true }).click();
   await page.waitForURL('/studio/novels/comparison-edition');

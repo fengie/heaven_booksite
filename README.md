@@ -1,5 +1,7 @@
 # Shattered Dao Heart
 
+You can save or preview chapter text without a title. Studio shows a numbered working label and leaves the title field blank until you name the chapter. Publishing requires a title.
+
 **New chapter** suggests the next number after the highest draft or published chapter in this novel and an unused URL slug. You can edit both before saving. The URL stays fixed when you later change the number or title. If the highest number is 10,000, choose a number and address manually.
 
 The author’s chapter site. Readers can browse chapters, read with adjustable text size and color, and find the author’s links. The owner studio accepts pasted text or a local `.txt` or `.md` file. Save a draft privately and use **Preview saved draft** to check its reader layout. Choose **Publish chapter** to put it online. To withdraw it, open **Take the chapter offline** and choose **Unpublish chapter**. The saved draft remains editable and can be published again. Files are read as plain text, with blank lines between paragraphs and a line of three asterisks for scene breaks.

@@ -758,7 +758,8 @@ ${records.length ? `<div class="index-search" data-studio-chapter-search hidden>
 ${chapter ? '' : '<p>You can change the number and URL below. The URL stays fixed after the first save.</p>'}
 <div class="fields"><label>Chapter number<input name="number" type="number" min="0" max="10000" required value="${safe(fields?.number ?? address.number)}"></label>
 <label>Chapter URL slug<input name="slug" required maxlength="96" pattern="[a-z0-9]+(-[a-z0-9]+)*" ${chapter ? 'readonly' : ''} value="${safe(address.slug)}"></label></div>
-<label>Title<input name="title" required maxlength="160" value="${safe(fields?.title)}"></label>
+<label>Title<input name="title" maxlength="160" aria-describedby="title-help" value="${safe(fields?.untitled ? '' : fields?.title)}"></label>
+<small id="title-help">Optional for drafts. Add a title before publishing.</small>
 <label>Chapter opening<select name="opening"><option value="">Automatic</option>${openingOptions}</select></label>
 <details class="opening-comparison" data-opening-comparison>
 <summary>Compare chapter openings</summary>${openingExamples}</details>
