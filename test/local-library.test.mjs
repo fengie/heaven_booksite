@@ -22,6 +22,7 @@ test('local edition keeps writing across restarts and downloads only the publish
   assert.equal((await get('/local', { origin: 'https://example.invalid' })).status, 403);
   assert.equal((await fetch(site.origin + '/studio/local-owner', { method: 'POST', headers: { 'x-booksite-device': key } })).status, 403);
   assert.equal((await get('/studio/novels')).status, 200);
+  assert.equal((await get('/local')).headers.get('referrer-policy'), 'same-origin');
   const login = await post('/studio/local-owner', {});
   assert.equal(login.status, 303);
   assert.match(login.headers.get('set-cookie'), /HttpOnly/);

@@ -129,15 +129,16 @@ sealed class LibraryWindow : Form
                 // The self-test always uses a fresh directory. Exercise real forms and HTTP writes.
                 int step = pages++;
                 string script = step switch {
-                    0 => "document.querySelector(\"a[href='/studio/novels']\").click()",
-                    1 => "const f=document.querySelector('form'); f.elements.slug.value='demo'; f.elements.title.value='Offline story'; f.requestSubmit()",
-                    2 => "const f=document.querySelector('[data-chapter-editor]'); f.elements.slug.value='first'; f.elements.title.value='Opening'; f.elements.body.value='Saved offline'; f.requestSubmit(f.querySelector('[value=publish]'))",
-                    3 => "if(!document.querySelector('[data-reader]')?.innerText.includes('Saved offline')) throw Error()",
+                    0 => "document.querySelector(\"form[action='/studio/local-owner'] button\").click()",
+                    1 => "if(!document.querySelector(\"form[action='/account/sign-out']\")) throw Error();document.querySelector(\"a[href='/studio/novels']\").click()",
+                    2 => "const f=document.querySelector('form'); f.elements.slug.value='demo'; f.elements.title.value='Offline story'; f.requestSubmit()",
+                    3 => "const f=document.querySelector('[data-chapter-editor]'); f.elements.slug.value='first'; f.elements.title.value='Opening'; f.elements.body.value='Saved offline'; f.requestSubmit(f.querySelector('[value=publish]'))",
+                    4 => "if(!document.querySelector('[data-reader]')?.innerText.includes('Saved offline')) throw Error()",
                     _ => throw new IOException()
                 };
                 var result = await core.ExecuteScriptAsync("(()=>{" + script + ";return true})()");
                 if (result != "true") throw new IOException();
-                if (step == 2) {
+                if (step == 3) {
                     for (int i = 0; i < 100; i++) {
                         if (await core.ExecuteScriptAsync("!!document.querySelector(\"a[href='/novels/demo/read/first']\")") == "true") {
                             Go("/novels/demo/read/first");
@@ -147,7 +148,7 @@ sealed class LibraryWindow : Form
                     }
                     throw new IOException();
                 }
-                if (step == 3) Close();
+                if (step == 4) Close();
             } catch { Fail("Self-test failed."); }
         };
     }

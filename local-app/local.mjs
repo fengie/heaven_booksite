@@ -50,7 +50,7 @@ export async function startLocal(root, key, port = 0) {
     const send = (status, html = '', extra = {}) => {
       res.writeHead(status, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store',
         'Content-Security-Policy': "default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
-        'Referrer-Policy': 'no-referrer', ...extra });
+        'Referrer-Policy': 'same-origin', ...extra });
       res.end(html);
     };
     if (req.headers.host !== host || req.headers['x-booksite-device'] !== key ||
