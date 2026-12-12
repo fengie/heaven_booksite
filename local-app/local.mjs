@@ -182,8 +182,10 @@ export async function startLocal(root, key, port = 0, { ffmpeg, fetchImpl } = {}
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
   const key = randomBytes(32).toString('hex');
   const ffmpeg = fileURLToPath(new URL('../ffmpeg.exe', import.meta.url));
-  const { server } = await startLocal(process.argv[2], key, 41873, { ffmpeg });
+  const testing = process.argv[3] === '--self-test';
+  const { server } = await startLocal(process.argv[2], key, testing ? 0 : 41873, { ffmpeg });
   process.stdin.resume();
   process.stdin.once('end', () => server.close(() => process.exit(0)));
   process.stdout.write(key + '\n');
+  if (testing) process.stdout.write(server.address().port + '\n');
 }

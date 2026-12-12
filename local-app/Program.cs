@@ -12,6 +12,7 @@ internal static class Program
         ApplicationConfiguration.Initialize();
         bool test = args.SequenceEqual(new[] { "--self-test" });
         using var instance = new Mutex(true, "Local\\HeavenBooksiteLocal" + (test ? "-test" : ""), out var first);
+        if (!first && test) { Environment.ExitCode = 1; return; }
         if (!first) { MessageBox.Show("Booksite Local is already open."); return; }
         using var window = new LibraryWindow(test);
         Application.Run(window);
@@ -20,7 +21,7 @@ internal static class Program
 
 sealed class LibraryWindow : Form
 {
-    const string Origin = "http://127.0.0.1:41873";
+    string Origin = "http://127.0.0.1:41873";
     const int Limit = 8388608;
     static readonly Color Paper = Color.FromArgb(238, 231, 218);
     readonly WebView2 web = new() { Dock = DockStyle.Fill, DefaultBackgroundColor = Paper };
@@ -118,7 +119,7 @@ sealed class LibraryWindow : Form
         };
     }
     void Go(string path) => web.CoreWebView2.Navigate(Origin + path);
-    static bool Here(string url) => Uri.TryCreate(url, UriKind.Absolute, out var u) &&
+    bool Here(string url) => Uri.TryCreate(url, UriKind.Absolute, out var u) &&
         u.GetLeftPart(UriPartial.Authority) == Origin && u.UserInfo == "";
     void Fail(string reason)
     {
@@ -142,6 +143,7 @@ sealed class LibraryWindow : Form
             info.Environment.Remove("NODE_PATH");
             info.ArgumentList.Add("local-app/local.mjs");
             info.ArgumentList.Add(root);
+            if (test) info.ArgumentList.Add("--self-test");
             backend.StartInfo = info;
             backend.EnableRaisingEvents = true;
             backend.Exited += (_, _) => {
@@ -150,6 +152,12 @@ sealed class LibraryWindow : Form
             backend.Start();
             key = await backend.StandardOutput.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(15)) ?? "";
             if (!Regex.IsMatch(key, "^[a-f0-9]{64}$")) throw new IOException();
+            if (test)
+            {
+                var line = await backend.StandardOutput.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(15));
+                if (!ushort.TryParse(line, out var port) || port == 0) throw new IOException();
+                Origin = $"http://127.0.0.1:{port}";
+            }
             await web.EnsureCoreWebView2Async(await CoreWebView2Environment.CreateAsync(null, Path.Combine(root, "Browser")));
             // The local origin survives upgrades. Drop only this app's cached
             // responses, preserving reading progress, browser storage and login.

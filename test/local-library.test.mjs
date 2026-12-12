@@ -1,3 +1,8 @@
+import { createServer } from 'node:net';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { createInterface } from 'node:readline';
+import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, readdir, rm } from 'node:fs/promises';
@@ -109,4 +114,34 @@ test('offline files reject invalid paths, duplicate identities and executable fi
   assert.throws(() => parse([{ ...chapter, body: 2 }]));
   assert.throws(() => parseBook(Buffer.alloc(8388609)));
   assert.equal(parse([chapter]).chapters[0].script, undefined);
+});
+
+test('native self-test uses a separate loopback listener and device key', { timeout: 15000 }, async t => {
+  const root = await mkdtemp(join(tmpdir(), 'booksite-port-'));
+  // Occupy the ordinary port when no desktop app is already listening.
+  const listener = createServer();
+  try {
+    await once(listener.listen(41873, '127.0.0.1'), 'listening');
+    t.after(() => listener.close());
+  } catch (error) {
+    if (error.code !== 'EADDRINUSE') throw error;
+  }
+  const child = spawn(process.execPath, [fileURLToPath(new URL('../local-app/local.mjs', import.meta.url)), root, '--self-test'],
+    { windowsHide: true, timeout: 12000, stdio: ['pipe', 'pipe', 'ignore'] });
+  const exited = once(child, 'exit');
+  t.after(async () => {
+    child.stdin.end();
+    await exited;
+    await rm(root, { recursive: true, force: true });
+  });
+  const lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]();
+  const key = (await lines.next()).value;
+  assert.ok(/^[a-f0-9]{64}$/.test(key), 'expected a private test key');
+  const port = Number((await lines.next()).value);
+  assert.ok(Number.isInteger(port) && port > 0 && port <= 65535 && port !== 41873);
+  const url = 'http://127.0.0.1:' + port + '/studio';
+  assert.equal((await fetch(url)).status, 403);
+  assert.equal((await fetch(url, { headers: { 'x-booksite-device': key } })).status, 200);
+  child.stdin.end();
+  assert.equal((await exited)[0], 0);
 });
