@@ -85,7 +85,7 @@ test('the owner publishes and withdraws a profile photo with public metadata rem
   assert.equal((await post('posts', textOnly)).status, 303);
   assert.match(await (await fetch(url + '/profile')).text(), /A text-only post/);
   const filtered = await (await fetch(url + '/profile?view=photos')).text();
-  assert.match(filtered, /No photos published yet/);
+  assert.match(filtered, /0 photos/);
   assert.doesNotMatch(filtered, /A text-only post|Corrected caption/);
 });
 

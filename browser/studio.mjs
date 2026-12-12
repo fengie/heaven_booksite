@@ -20,6 +20,60 @@ const dividerShape = locator => locator.evaluate(node => {
   return [mark.borderTopStyle, mark.borderLeftWidth, mark.transform];
 });
 
+test('profile edits survive cancelled navigation and competing form submissions', { timeout: 30000 }, async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'booksite-profile-edits-'));
+  const ownerToken = randomBytes(24).toString('base64url');
+  const listener = createServer();
+  let browser;
+  t.after(async () => {
+    await browser?.close();
+    if (listener.listening) await new Promise(resolve => listener.close(resolve));
+    await rm(directory, { recursive: true, force: true });
+  });
+  await once(listener.listen(0, '127.0.0.1'), 'listening');
+  const origin = 'http://127.0.0.1:' + listener.address().port;
+  const site = createBooksite({ directory, origin, ownerToken, allowLoopbackPreview: true });
+  listener.on('request', site.listeners('request')[0]);
+  browser = await chromium.launch();
+  const page = await browser.newPage({ baseURL: origin, httpCredentials: { username: 'owner', password: ownerToken, origin } });
+  page.setDefaultTimeout(4000);
+  await page.goto('/studio/profile');
+  const guarded = () => page.evaluate(() => !window.dispatchEvent(new Event('beforeunload', { cancelable: true })));
+  const caption = page.getByLabel('Caption');
+  const bio = page.getByLabel('Public bio');
+  const image = page.getByLabel('Photo or artwork');
+  assert.equal(await guarded(), false);
+  await image.setInputFiles({ name: 'image.png', mimeType: 'image/png', buffer: Buffer.from('fixture') });
+  assert.equal(await guarded(), true);
+  await image.setInputFiles([]);
+  assert.equal(await guarded(), false);
+  // A restored or accessibility-supplied value may arrive without an input event.
+  await caption.evaluate(el => { el.value = 'Restored caption'; });
+  assert.equal(await guarded(), true);
+  await caption.fill('Unsaved caption');
+  await bio.fill('Unsaved bio');
+  const dialogs = [];
+  page.on('dialog', async dialog => { dialogs.push(dialog.type()); await dialog.dismiss(); });
+  await page.getByRole('button', { name: 'Save bio' }).click();
+  assert.equal(await caption.inputValue(), 'Unsaved caption');
+  assert.equal(await bio.inputValue(), 'Unsaved bio');
+  assert.equal(await guarded(), true);
+  await bio.fill('');
+  await page.getByRole('link', { name: 'Novels', exact: true }).click();
+  assert.equal(await caption.inputValue(), 'Unsaved caption');
+  assert.deepEqual(dialogs, ['confirm', 'beforeunload']);
+  await page.getByRole('button', { name: 'Publish post' }).click();
+  await page.waitForURL('/studio/profile?status=post');
+  assert.equal(await guarded(), false);
+  await page.getByRole('link', { name: 'Edit post' }).click();
+  assert.equal(await guarded(), false);
+  await caption.fill('Corrected caption');
+  assert.equal(await guarded(), true);
+  await page.getByRole('button', { name: 'Save post' }).click();
+  await page.waitForURL('/studio/profile?status=edited');
+  assert.deepEqual(dialogs, ['confirm', 'beforeunload']);
+});
+
 test('edition comparison wraps long chapter titles on narrow screens', { timeout: 45000 }, async t => {
   const directory = await mkdtemp(join(tmpdir(), 'booksite-edition-title-'));
   const ownerToken = randomBytes(24).toString('base64url');
@@ -467,10 +521,10 @@ test('the owner can upload, preview, publish and withdraw a chapter from a real 
   assert.equal(await themePicker.inputValue(), 'device');
   await page.emulateMedia({ colorScheme: 'dark' });
   assert.equal(await colorScheme(), 'dark');
-  assert.equal(await pageColor(), 'rgb(24, 34, 28)');
+  assert.equal(await pageColor(), 'rgb(17, 15, 13)');
   await themePicker.selectOption('paper');
   assert.equal(await colorScheme(), 'light');
-  assert.equal(await pageColor(), 'rgb(244, 238, 226)');
+  assert.equal(await pageColor(), 'rgb(238, 231, 218)');
   await themePicker.selectOption('device');
   assert.equal(await colorScheme(), 'dark');
   await page.emulateMedia({ colorScheme: 'light' });
@@ -537,7 +591,7 @@ test('the owner can upload, preview, publish and withdraw a chapter from a real 
   await illustration.uncheck();
   await submit('Save draft', 'draft');
   assert.equal(await publicationState.textContent(), 'Published · unpublished changes');
-  assert.match(await (await fetch(origin + chapter)).text(), /Chapter illustration placeholder/);
+  assert.match(await (await fetch(origin + chapter)).text(), /class="chapter-illustration"/);
   await illustration.check();
   await submit('Save draft', 'draft');
   assert.equal(await publicationState.textContent(), 'Published');
@@ -563,7 +617,7 @@ test('the owner can upload, preview, publish and withdraw a chapter from a real 
     await page.setViewportSize({ width, height: 840 });
     await page.goto('/chapters');
     assert.equal(await colorScheme(), 'dark');
-    assert.equal(await pageColor(), 'rgb(24, 34, 28)');
+    assert.equal(await pageColor(), 'rgb(17, 15, 13)');
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
     const list = page.locator('[data-chapter-index]');
     const search = page.getByRole('searchbox', { name: 'Find a chapter' });

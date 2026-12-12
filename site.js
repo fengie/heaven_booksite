@@ -1,3 +1,40 @@
+// Studio and member profiles share one editor. Saving a bio must never
+// silently discard a post or a file selected in the neighboring form.
+const profileStudio = document.querySelector('.studio.profile');
+if (profileStudio) {
+  const forms = [...profileStudio.querySelectorAll('form')];
+  const dirty = form => [...form.elements].some(field => {
+    if (field instanceof HTMLSelectElement) {
+      const selected = [...field.options].findIndex(option => option.defaultSelected);
+      return field.selectedIndex !== (selected < 0 && field.length ? 0 : selected);
+    }
+    if (field instanceof HTMLTextAreaElement) return field.value !== field.defaultValue;
+    if (!(field instanceof HTMLInputElement)) return false;
+    if (field.type === 'file') return field.files.length > 0;
+    if (field.type === 'radio' || field.type === 'checkbox') return field.checked !== field.defaultChecked;
+    return field.value !== field.defaultValue;
+  });
+  const guard = event => {
+    if (!forms.some(dirty)) return;
+    event.preventDefault();
+    event.returnValue = true;
+  };
+  const sync = () => window.addEventListener('beforeunload', guard);
+  window.addEventListener('pageshow', sync);
+  profileStudio.addEventListener('submit', event => {
+    if (event.defaultPrevented) return;
+    const other = forms.find(form => form !== event.target && dirty(form));
+    if (other && !window.confirm('Discard unsaved changes in the other profile form?')) {
+      event.preventDefault();
+      return;
+    }
+    window.removeEventListener('beforeunload', guard);
+    // Restore protection if the navigation is interrupted.
+    setTimeout(sync, 1000);
+  });
+  sync();
+}
+
 const alternativeForms = Array.from(document.querySelectorAll('[data-alternative-editor]'));
 const compositionForm = document.querySelector('[data-compose-alternative]');
 const writingForms = compositionForm ? [...alternativeForms, compositionForm] : alternativeForms;

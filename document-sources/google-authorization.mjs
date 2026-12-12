@@ -69,16 +69,16 @@ export function parseGoogleWebClient(text, origin) {
 // Booksite sign-in: all callers, including callbacks, must already pass the
 // existing owner authentication boundary. Start and disconnect must be POST
 // and same-origin. Only the exact fixed owner callback is accepted.
-export function createDriveAuthorization({ clientId, clientSecret, origin,
+export function createDriveAuthorization({ clientId, clientSecret, origin, desktop = false,
   fetchImpl = globalThis.fetch, now = Date.now } = {}) {
   const enabled = Boolean(clientId && clientSecret);
   const redirect = enabled && URL.parse(origin);
   if (enabled && (typeof clientId !== 'string' || clientId.length > 512 ||
       typeof clientSecret !== 'string' || clientSecret.length > 1024 ||
-      !redirect || redirect.protocol !== 'https:' ||
+      !redirect || (desktop ? !/^http:\/\/127\.0\.0\.1:[1-9]\d{3,4}$/.test(origin) : redirect.protocol !== 'https:') ||
       redirect.href !== redirect.origin + '/' ||
       typeof fetchImpl !== 'function')) fail('DRIVE_CONFIG_INVALID');
-  const redirectUri = enabled ? googleCallbackUri(redirect.origin) : null;
+  const redirectUri = enabled ? (desktop ? redirect.href : googleCallbackUri(redirect.origin)) : null;
   const pending = new Map();
   const sessions = new Map();
 

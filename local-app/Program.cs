@@ -1,0 +1,297 @@
+using System.Diagnostics;
+using System.Text.RegularExpressions;
+using Microsoft.Web.WebView2.Core;
+using Microsoft.Web.WebView2.WinForms;
+using Microsoft.VisualBasic;
+
+internal static class Program
+{
+    [STAThread]
+    static void Main(string[] args)
+    {
+        ApplicationConfiguration.Initialize();
+        bool test = args.SequenceEqual(new[] { "--self-test" });
+        using var instance = new Mutex(true, "Local\\HeavenBooksiteLocal" + (test ? "-test" : ""), out var first);
+        if (!first && test) { Environment.ExitCode = 1; return; }
+        if (!first) { MessageBox.Show("Booksite Local is already open."); return; }
+        using var window = new LibraryWindow(test);
+        Application.Run(window);
+    }
+}
+
+sealed class LibraryWindow : Form
+{
+    string Origin = "http://127.0.0.1:41873";
+    const int Limit = 8388608;
+    static readonly Color Paper = Color.FromArgb(238, 231, 218);
+    readonly WebView2 web = new() { Dock = DockStyle.Fill, DefaultBackgroundColor = Paper };
+    readonly ToolStrip bar = new() { GripStyle = ToolStripGripStyle.Hidden, Padding = new Padding(8, 6, 8, 6), Enabled = false };
+    readonly Process backend = new();
+    readonly string root;
+    readonly bool test;
+    string key = "";
+    bool closing, checking;
+    int pages;
+    readonly TaskCompletionSource<bool> cancelledDraftClose = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    public LibraryWindow(bool testing)
+    {
+        test = testing;
+        root = test ? Directory.CreateTempSubdirectory("booksite-check-").FullName :
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Heaven", "BooksiteLocal");
+        Text = "Heaven Booksite  ·  On this device";
+        Size = new Size(1200, 840);
+        StartPosition = FormStartPosition.CenterScreen;
+        BackColor = Paper;
+        if (!SystemInformation.HighContrast) {
+            bar.RenderMode = ToolStripRenderMode.System;
+            bar.BackColor = Paper;
+            bar.ForeColor = Color.FromArgb(48, 44, 39);
+        }
+        ProtectEdits(this);
+        Controls.Add(web);
+        Controls.Add(bar);
+        bar.Items.Add("← Back", null, (_, _) => { if (web.CanGoBack) web.GoBack(); });
+        bar.Items.Add("My library", null, (_, _) => Go("/local"));
+        bar.Items.Add("Write", null, (_, _) => Go("/studio/novels"));
+        bar.Items.Add("Read", null, (_, _) => Go("/novels"));
+        bar.Items.Add("My profile", null, (_, _) => Go("/studio/profile"));
+        bar.Items.Add("Google Drive", null, (_, _) => Go("/local/drive"));
+        bar.Items.Add("Open book", null, async (_, _) => await Import(false));
+        bar.Items.Add("Download URL", null, async (_, _) => await Import(true));
+        bar.Items.Add("Online", null, (_, _) => OpenOnline());
+        bar.Items.Add("Storage", null, (_, _) => Process.Start(new ProcessStartInfo(root) { UseShellExecute = true }));
+        Shown += async (_, _) => await Start();
+        FormClosed += (_, _) => {
+            closing = true;
+            if (key.Length > 0 && !backend.HasExited) backend.StandardInput.Close();
+            backend.Dispose();
+        };
+    }
+    // WinForms disposal bypasses page navigation. Ask the same editor guards
+    // used by Back, without navigating, saving, or reading any manuscript text.
+    void ProtectEdits(Form window)
+    {
+        bool approved = false;
+        window.FormClosing += async (_, e) => {
+            if (approved || closing || e.CloseReason != CloseReason.UserClosing || e.Cancel) return;
+            e.Cancel = true;
+            if (checking) return;
+            checking = true;
+            // Complete the first close event before any retry, even during startup.
+            await Task.Yield();
+            if (window.IsDisposed) { checking = false; return; }
+            var windows = window.OwnedForms.Append(window).Where(f => !f.IsDisposed).ToArray();
+            var enabled = windows.Where(f => f.Enabled).ToArray();
+            foreach (var form in enabled) form.Enabled = false;
+            bool pending = false, unknown = false;
+            try {
+                foreach (var view in windows.SelectMany(f => f.Controls.OfType<WebView2>())) {
+                    if (view.CoreWebView2 is not { } core) continue;
+                    var clean = await core.ExecuteScriptAsync(
+                        "window.dispatchEvent(new Event('beforeunload', { cancelable: true }))"
+                    ).WaitAsync(TimeSpan.FromSeconds(3));
+                    if (clean == "false") pending = true;
+                    else if (clean != "true") unknown = true;
+                }
+            } catch (Exception) { unknown = true; }
+            finally {
+                foreach (var form in enabled) if (!form.IsDisposed) form.Enabled = true;
+            }
+            if (window.IsDisposed) { checking = false; return; }
+            if (pending || unknown) {
+                if (test) {
+                    if (unknown || pages != 4) { checking = false; Fail("Unexpected editor state."); return; }
+                    cancelledDraftClose.TrySetResult(true);
+                    checking = false;
+                    return;
+                }
+                string warning = unknown ? "Could not check for unsaved edits. Close anyway?" : "Discard unsaved edits and close?";
+                if (MessageBox.Show(window, warning, "Booksite", MessageBoxButtons.YesNo,
+                    MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes) {
+                    checking = false;
+                    return;
+                }
+            }
+            approved = true;
+            try { window.Close(); }
+            finally { checking = false; approved = false; }
+        };
+    }
+    void Go(string path) => web.CoreWebView2.Navigate(Origin + path);
+    bool Here(string url) => Uri.TryCreate(url, UriKind.Absolute, out var u) &&
+        u.GetLeftPart(UriPartial.Authority) == Origin && u.UserInfo == "";
+    void Fail(string reason)
+    {
+        if (closing) return;
+        Environment.ExitCode = 1;
+        if (!test) MessageBox.Show(this, reason, "Booksite Local");
+        if (test) closing = true;
+        Close();
+    }
+    async Task Start()
+    {
+        try
+        {
+            Directory.CreateDirectory(root);
+            var app = Path.Combine(AppContext.BaseDirectory, "runtime");
+            var info = new ProcessStartInfo(Path.Combine(app, "node.exe")) {
+                WorkingDirectory = app, UseShellExecute = false, RedirectStandardInput = true,
+                RedirectStandardOutput = true, CreateNoWindow = true
+            };
+            info.Environment.Remove("NODE_OPTIONS");
+            info.Environment.Remove("NODE_PATH");
+            info.ArgumentList.Add("local-app/local.mjs");
+            info.ArgumentList.Add(root);
+            if (test) info.ArgumentList.Add("--self-test");
+            backend.StartInfo = info;
+            backend.EnableRaisingEvents = true;
+            backend.Exited += (_, _) => {
+                if (!closing && IsHandleCreated) BeginInvoke(() => Fail("Local service stopped. Close any other local edition and reopen Booksite."));
+            };
+            backend.Start();
+            key = await backend.StandardOutput.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(15)) ?? "";
+            if (!Regex.IsMatch(key, "^[a-f0-9]{64}$")) throw new IOException();
+            if (test)
+            {
+                var line = await backend.StandardOutput.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(15));
+                if (!ushort.TryParse(line, out var port) || port == 0) throw new IOException();
+                Origin = $"http://127.0.0.1:{port}";
+            }
+            await web.EnsureCoreWebView2Async(await CoreWebView2Environment.CreateAsync(null, Path.Combine(root, "Browser")));
+            // The local origin survives upgrades. Drop only this app's cached
+            // responses, preserving reading progress, browser storage and login.
+            await web.CoreWebView2.Profile.ClearBrowsingDataAsync(CoreWebView2BrowsingDataKinds.DiskCache);
+            Configure(web.CoreWebView2);
+            bar.Enabled = true;
+            Go("/local");
+        }
+        catch { Fail("Could not start Booksite. Check the WebView2 runtime, local folder and availability of port 41873."); }
+    }
+    void Configure(CoreWebView2 core)
+    {
+        core.Settings.AreHostObjectsAllowed = false;
+        core.Settings.IsWebMessageEnabled = false;
+        core.Settings.AreDevToolsEnabled = false;
+        core.Settings.IsPasswordAutosaveEnabled = false;
+        core.Settings.IsGeneralAutofillEnabled = false;
+        core.PermissionRequested += (_, e) => e.State = CoreWebView2PermissionState.Deny;
+        core.NavigationStarting += (_, e) => { if (!Here(e.Uri) && e.Uri != "about:blank") e.Cancel = true; };
+        core.AddWebResourceRequestedFilter("*", CoreWebView2WebResourceContext.All, CoreWebView2WebResourceRequestSourceKinds.All);
+        core.WebResourceRequested += (_, e) => {
+            if (Here(e.Request.Uri)) e.Request.Headers.SetHeader("X-Booksite-Device", key);
+            else e.Response = core.Environment.CreateWebResourceResponse(null, 403, "Offline", "");
+        };
+        core.NewWindowRequested += async (_, e) => {
+            e.Handled = true;
+            if (checking || !e.IsUserInitiated || (!Here(e.Uri) && e.Uri != "about:blank")) return;
+            using var deferral = e.GetDeferral();
+            var preview = new Form { Text = "Booksite preview", Size = new Size(890, 740) };
+            var child = new WebView2 { Dock = DockStyle.Fill, DefaultBackgroundColor = Paper };
+            ProtectEdits(preview);
+            preview.Controls.Add(child);
+            try {
+                await child.EnsureCoreWebView2Async(core.Environment);
+                if (checking || closing) { preview.Dispose(); return; }
+                Configure(child.CoreWebView2);
+                e.NewWindow = child.CoreWebView2;
+                preview.Show(this);
+            } catch { preview.Dispose(); }
+        };
+        if (test) core.NavigationCompleted += async (_, e) => {
+            try {
+                if (!e.IsSuccess) throw new IOException();
+                // The self-test always uses a fresh directory. Exercise real forms and HTTP writes.
+                int step = pages++;
+                string script = step switch {
+                    0 => "document.querySelector(\"form[action='/studio/local-owner'] button\").click()",
+                    1 => "if(!document.querySelector(\"form[action='/account/sign-out']\")) throw Error();document.querySelector(\"a[href='/studio/novels']\").click()",
+                    2 => "const f=document.querySelector('form'); f.elements.slug.value='demo'; f.elements.title.value='Offline story'; f.requestSubmit()",
+                    3 => "const f=document.querySelector('[data-chapter-editor]'); f.elements.slug.value='first'; f.elements.title.value='Opening'; f.elements.body.value='Saved offline'; f.elements.body.dispatchEvent(new Event('input',{bubbles:true}))",
+                    4 => "if(!document.querySelector('[data-reader]')?.innerText.includes('Saved offline')) throw Error()",
+                    _ => throw new IOException()
+                };
+                var result = await core.ExecuteScriptAsync("(()=>{" + script + ";return true})()");
+                if (result != "true") throw new IOException();
+                if (step == 3) {
+                    // Closing the native window must leave a cancelled edit intact.
+                    Environment.ExitCode = 1;
+                    Close();
+                    if (!await cancelledDraftClose.Task.WaitAsync(TimeSpan.FromSeconds(6))) throw new IOException();
+                    var publish = await core.ExecuteScriptAsync("""
+                        (() => {
+                          const f = document.querySelector('[data-chapter-editor]');
+                          if (f.elements.body.value !== 'Saved offline') return false;
+                          f.requestSubmit(f.querySelector('[value=publish]'));
+                          return true;
+                        })()
+                        """);
+                    if (publish != "true") throw new IOException();
+                    for (int i = 0; i < 100; i++) {
+                        if (await core.ExecuteScriptAsync("!!document.querySelector(\"a[href='/novels/demo/read/first']\")") == "true") {
+                            Go("/novels/demo/read/first");
+                            return;
+                        }
+                        await Task.Delay(100);
+                    }
+                    throw new IOException();
+                }
+                if (step == 4) { Environment.ExitCode = 0; Close(); }
+            } catch { Fail("Self-test failed."); }
+        };
+    }
+    static Uri? Address(string message, string initial)
+    {
+        string text = Interaction.InputBox(message, "Booksite online · optional", initial).Trim();
+        if (text == "") return null;
+        if (Uri.TryCreate(text, UriKind.Absolute, out var uri) && uri.Scheme == "https" && uri.UserInfo == "" &&
+            !uri.IsLoopback && uri.Query == "" && uri.Fragment == "") return uri;
+        MessageBox.Show("Use a full HTTPS address without passwords, query or fragment.");
+        return null;
+    }
+    void OpenOnline()
+    {
+        try {
+            var path = Path.Combine(root, "online.txt");
+            var uri = Address("Open your Booksite server in your browser. Local files stay here. Enter the server address.",
+                File.Exists(path) ? File.ReadAllText(path) : "https://");
+            if (uri == null) return;
+            var site = uri.GetLeftPart(UriPartial.Authority);
+            Process.Start(new ProcessStartInfo(site + "/novels") { UseShellExecute = true });
+            File.WriteAllText(path, site);
+        } catch { MessageBox.Show("Online library unavailable. Local reading still works."); }
+    }
+    async Task Import(bool online)
+    {
+        try {
+            byte[] data;
+            if (online) {
+                var uri = Address("Paste a public Booksite novel address. Only published text is copied. For members-only books use Online, then Open book.", "https://");
+                if (uri == null) return;
+                if (!Regex.IsMatch(uri.AbsolutePath, "^/(chapters|novels/[a-z0-9-]+)$")) throw new IOException();
+                using var cloud = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false }) {
+                    Timeout = TimeSpan.FromSeconds(35), MaxResponseContentBufferSize = Limit };
+                using var download = await cloud.GetAsync(uri.AbsoluteUri + "?download=booksite");
+                if (download.StatusCode != System.Net.HttpStatusCode.OK || download.Content.Headers.ContentType?.MediaType != "application/octet-stream")
+                    throw new IOException();
+                data = await download.Content.ReadAsByteArrayAsync();
+            } else {
+                using var open = new OpenFileDialog { Filter = "Booksite novels|*.booksite", CheckFileExists = true };
+                if (open.ShowDialog(this) != DialogResult.OK) return;
+                using var file = File.OpenRead(open.FileName);
+                if (file.Length > Limit) throw new IOException();
+                data = new byte[file.Length];
+                await file.ReadExactlyAsync(data);
+            }
+            using var local = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false, UseProxy = false });
+            local.DefaultRequestHeaders.Add("Origin", Origin);
+            local.DefaultRequestHeaders.Add("X-Booksite-Device", key);
+            using var body = new ByteArrayContent(data);
+            body.Headers.ContentType = new("application/octet-stream");
+            using var result = await local.PostAsync(Origin + "/local/import", body);
+            var id = await result.EnsureSuccessStatusCode().Content.ReadAsStringAsync();
+            if (!Regex.IsMatch(id, "^[0-9a-f]{64}$")) throw new IOException();
+            Go("/novels/~" + id);
+        } catch { MessageBox.Show("Could not add this novel. Check the file or server, size (8 MiB maximum) and available space. Existing copies stay on this device."); }
+    }
+}

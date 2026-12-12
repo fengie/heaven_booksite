@@ -19,12 +19,12 @@ export function layout(page, content, links, studio = false) {
 ${studio ? '<meta name="robots" content="noindex,nofollow">' : ''}
 <title>${safe(page)} · ${title}</title><link rel="stylesheet" href="/site.css">
 <link rel="manifest" href="/app.webmanifest"><link rel="apple-touch-icon" href="/app-icon-180.png">
-<meta name="theme-color" content="#18221c"><script src="/site.js" defer></script></head>
+<meta name="theme-color" content="#eee7da"><script src="/site.js" defer></script></head>
 <body><a class="skip" href="#main">Skip to content</a>
 <header class="mast"><a class="brand" href="/" aria-label="Shattered Dao Heart home"><span lang="zh">心</span> Shattered Dao Heart</a>
 <nav aria-label="Main"><a href="/novels">Novels</a><a href="${bookUrl(links.novel)}">Chapters</a><a href="/profile">Profile</a>${links.accounts ? '<a href="/account">Account</a>' : ''}${link('Patreon', links.patreon)}${link('Author links', links.author)}</nav></header>
 <main id="main">${content}</main>
-<footer class="foot"><a href="/">Shattered Dao Heart</a><span>Written and illustrated by ${author}</span><a href="/install">Install app</a><a href="/studio">Author studio</a></footer>
+<footer class="foot"><a href="/">Shattered Dao Heart</a><a href="/install">Install app</a><a href="/studio">Author studio</a></footer>
 </body></html>`;
 }
 
@@ -85,16 +85,16 @@ export function home(chapters, links, cover = publishedCover) {
   const latest = chapters.at(-1);
   const artwork = links.coverArtwork;
   return layout('Home', `<section class="hero" data-cover="${cover}">
-<div class="hero-text"><p class="edition">A cultivation novel</p><h1>Shattered<br>Dao Heart</h1>
+<div class="hero-text"><h1>Shattered<br>Dao Heart</h1>
 <p class="byline">By ${author} <span lang="zh">有悔无归</span></p>
 <div class="actions"><a class="button primary" href="${first ? chapterUrl(first) : '/chapters'}">${first ? 'Start reading' : 'Browse chapters'} <span aria-hidden="true">→</span></a>
 ${first ? `<a class="button quiet" data-resume="${safe(chapters.map(chapter => chapter.slug).join(' '))}" hidden>Continue reading</a>` : ''}
 ${latest && latest !== first ? `<a class="button quiet" href="${chapterUrl(latest)}">Latest chapter</a>` : ''}</div>
 </div><figure class="art">
 <div class="paper"${artwork ? '' : ' aria-hidden="true"'}><div class="art-well">${artwork ? postImage(artwork, '/profile') : ''}</div><span class="cover-seal" lang="zh" aria-hidden="true">心</span></div>
-${artwork ? '' : '<figcaption>Space for the author’s cover illustration</figcaption>'}</figure>
+</figure>
 </section><section class="catalog recent"><div class="section-head"><h2>Chapters</h2><a href="/chapters">Chapter index →</a></div>
-${chapters.length ? `<ol class="chapter-list">${chapters.slice(-3).reverse().map(chapter => chapterCard(chapter)).join('')}</ol>` : '<p class="empty">Chapters will appear here as they’re published.</p>'}</section>`, links);
+${chapters.length ? `<ol class="chapter-list">${chapters.slice(-3).reverse().map(chapter => chapterCard(chapter)).join('')}</ol>` : '<p class="empty">0 chapters</p>'}</section>`, links);
 }
 
 export function index(chapters, links, cover) {
@@ -104,10 +104,11 @@ export function index(chapters, links, cover) {
 <div class="novel-introduction">
 ${cover ? `<figure class="novel-frontispiece">${postImage(cover, memberUrl(novel.owner ?? 'owner'))}</figure>` : ''}
 <div>
-<p>By <a href="${memberUrl(novel.owner ?? 'owner')}">${safe(novel.authorName ?? author)}</a></p>
+<p>By ${novel.offline ? safe(novel.authorName) : `<a href="${memberUrl(novel.owner ?? 'owner')}">${safe(novel.authorName ?? author)}</a>`}</p>
 <p class="synopsis">${safe(novel.synopsis)}</p></div></div><h2>Chapters</h2>` : '<h1>Chapters</h1>'}
 ${chapters.length ? `<div class="chapter-index-body">
 <aside class="chapter-index-tools" aria-label="Chapter tools">
+${novel?.offline ? '<a href="/local">Back to this device</a>' : `<a href="${bookUrl(novel)}?download=booksite" download>Download novel</a>`}
 <a class="chapter-turn index-resume" data-index-resume hidden>
 <span class="folio-mark" aria-hidden="true"></span><span class="chapter-turn-copy">
 <span class="edition">Continue reading</span><strong data-resume-title></strong></span></a>
@@ -118,7 +119,7 @@ ${chapters.length ? `<div class="chapter-index-body">
 <div class="chapter-index-results">
 <p class="index-status" role="status" data-index-status></p>
 <ol class="chapter-list" data-chapter-index>${chapters.map(chapter => chapterCard(chapter, novel)).join('')}</ol>
-</div></div>` : '<p class="empty">Chapters will appear here as they’re published.</p>'}</section>`, links);
+</div></div>` : '<p class="empty">0 chapters</p>'}</section>`, links);
 }
 
 export function novelShelf(novels, links) {
@@ -299,13 +300,15 @@ ${submitted ? `<a href="${settings}">Open latest saved details</a>` : '<button c
 const postUrl = (post, base) => base + '/posts/' + post.id;
 const postDate = post => `<time datetime="${safe(post.created)}">${safe(post.created.slice(0, 10))}</time>`;
 const postImage = (post, base) => post.media ? `<img src="${postUrl(post, base)}/image.webp" alt="${safe(post.alt)}"
- width="${post.media.width}" height="${post.media.height}" loading="lazy" decoding="async">` : '';
+${post.short ? '' : ` width="${post.media.width}" height="${post.media.height}"`} loading="lazy" decoding="async">` : '';
 const coverSelect = (photos, selectedId) => `<label>Cover artwork (optional)<select name="coverPostId">
 <option value="">No cover artwork</option>${photos.map(post =>
     `<option value="${safe(post.id)}"${post.id === selectedId ? ' selected' : ''}>${safe(post.alt)}</option>`).join('')}
 </select></label>`;
 
-export function profilePage(bio, posts, links, person, novels = [], photosOnly = false) {
+export function profilePage(bio, posts, links, person, novels = [], view = '') {
+  const photosOnly = view === 'photos';
+  const heading = view === 'shorts' ? 'Shorts' : view === 'text' ? 'Text posts' : photosOnly ? 'Photos' : 'Posts';
   const name = person?.name ?? author;
   const base = person ? memberUrl(person.handle) : '/profile';
   return layout(name, `<section class="catalog profile"><h1>${safe(name)}</h1>
@@ -314,20 +317,23 @@ ${bio ? `<p class="synopsis">${safe(bio)}</p>` : ''}
 ${novels.length ? `<h2>Novels</h2><ul>${novels.map(({ novel }) =>
     `<li><a href="${bookUrl(novel)}">${safe(novel.title)}</a></li>`).join('')}</ul>` : ''}
 <nav class="profile-views" aria-label="Profile posts">
-<a href="${base}"${photosOnly ? '' : ' aria-current="page"'}>All posts</a>
+<a href="${base}"${view ? '' : ' aria-current="page"'}>All posts</a>
 <a href="${base}?view=photos"${photosOnly ? ' aria-current="page"' : ''}>Photos</a>
+<a href="${base}?view=text"${view === 'text' ? ' aria-current="page"' : ''}>Text</a>
+<a href="${base}?view=shorts"${view === 'shorts' ? ' aria-current="page"' : ''}>Shorts</a>
 </nav>
-<h2>${photosOnly ? 'Photos' : 'Posts'}</h2>${posts.items.length ? `<ol class="post-grid${photosOnly ? ' photo-grid' : ''}">${posts.items.map(post =>
+${posts.items.length ? `<ol class="post-grid${photosOnly ? ' photo-grid' : ''}">${posts.items.map(post =>
     `<li><a href="${postUrl(post, base)}" aria-label="${safe((post.body || post.alt).slice(0, 120))}">${postImage(post, base)}
-<span>${safe((post.body || post.alt).slice(0, 160))}</span></a>${postDate(post)}</li>`).join('')}</ol>` :
-    `<p class="empty">${photosOnly ? 'No photos published yet.' : 'Posts will appear here when published.'}</p>`}
-${posts.next ? `<a href="${base}?${photosOnly ? 'view=photos&amp;' : ''}before=${posts.next}">${photosOnly ? 'Older photos' : 'Older posts'}</a>` : ''}</section>`, links);
+<span>${post.short ? '▶ Short · ' : ''}${safe((post.body || post.alt).slice(0, 160))}</span></a>${postDate(post)}</li>`).join('')}</ol>` :
+    `<p class="empty">0 ${heading.toLowerCase()}</p>`}
+${posts.next ? `<a href="${base}?${view ? 'view=' + view + '&amp;' : ''}before=${posts.next}">Older ${heading.toLowerCase()}</a>` : ''}</section>`, links);
 }
 
 export function profilePost(post, links, person, related) {
   const base = person ? memberUrl(person.handle) : '/profile';
   return layout((post.body || post.alt).slice(0, 100), `<article class="catalog profile"><p><a href="${base}">← ${safe(person?.name ?? author)}’s profile</a></p>
-<h1>Post</h1><p>${postDate(post)}</p>${postImage(post, base)}
+<h1>${post.short ? 'Short' : 'Post'}</h1><p>${postDate(post)}</p>${post.short ?
+  `<video controls playsinline preload="metadata" aria-label="${safe(post.alt)}" poster="${postUrl(post, base)}/image.webp" src="${postUrl(post, base)}/clip.webm"></video><p>${safe(post.alt)}</p>` : postImage(post, base)}
 ${post.body ? `<p class="post-caption">${safe(post.body)}</p>` : ''}
 ${related ? `<p>Related novel <a href="${safe(related.path)}">${safe(related.title)}</a></p>` : ''}
 ${discussionView(links.discussion)}</article>`, links);
@@ -407,8 +413,9 @@ ${frontCover && (frontCover.photos.length || frontCover.selectedId) ? `<form met
 <form method="post" action="${editor}/posts" enctype="multipart/form-data"><h2>New post</h2>
 <label>Caption<textarea name="body" rows="5" maxlength="2000"></textarea></label>
 <label>Photo or artwork<input type="file" name="image" accept="image/jpeg,image/png,image/webp"></label>
-<label>Image description<input name="alt" maxlength="300"></label>
-<p>Add an image description if you upload a photo or illustration.</p>
+${links.shorts ? '<label>Short video<input type="file" name="video" accept="video/mp4,video/webm"></label><p>MP4 / WebM · 32 MB max · First 60 seconds only</p>' : ''}
+<label>${links.shorts ? 'Image description or video description' : 'Image description'}<input name="alt" maxlength="300"></label>
+<p>One photo or video · Description required for media</p>
 ${postWorkSelect(works)}
 <button class="button primary" type="submit">Publish post</button></form>
 ${posts.items.length ? `<h2>Published posts</h2><ol>${posts.items.map(post =>
@@ -432,7 +439,7 @@ ${submitted ? '<p>This post has a newer saved version. Copy your changes before 
 <form method="post" action="${path}">
 <input type="hidden" name="revision" value="${safe(post.revision ?? '')}">
 <label>Caption<textarea name="body" rows="5" maxlength="2000"${submitted ? ' readonly' : ''}>${safe(fields.body)}</textarea></label>
-${post.media ? `<label>Image description<input name="alt" maxlength="300" value="${safe(fields.alt)}" ${submitted ? 'readonly' : 'required'}></label>` : '<input type="hidden" name="alt" value="">'}
+${post.media ? `<label>${post.short ? 'Video description' : 'Image description'}<input name="alt" maxlength="300" value="${safe(fields.alt)}" ${submitted ? 'readonly' : 'required'}></label>` : '<input type="hidden" name="alt" value="">'}
 ${submitted ? relatedNote : postWorkSelect(works, fields.novelPath)}
 ${submitted ? `<a href="${path}">Open latest saved post</a>` : '<button class="button primary" type="submit">Save post</button>'}
 </form></section>`, links, true);
@@ -482,7 +489,7 @@ const readingControls = `<div class="reading-controls" role="group" aria-label="
 function chapterIllustration(chapter, opening) {
   return chapter.illustration === true ? `<figure class="chapter-illustration">
 <div class="chapter-art-well" aria-hidden="true">${folioMark(opening)}</div>
-<figcaption>Chapter illustration placeholder</figcaption></figure>` : '';
+</figure>` : '';
 }
 
 function chapterTurn(chapter, direction, novel) {
@@ -776,7 +783,7 @@ ${records.length ? `<div class="index-search" data-studio-chapter-search hidden>
 <ul data-studio-chapter-list>${chapterList}</ul>` : '<p>No chapters yet.</p>'}</aside>
 <div><form method="post" action="${editor}" rel="noopener" data-chapter-editor${unsavedCopy || rejected ? ' data-unsaved-draft-copy' : ''}>
 <input type="hidden" name="revision" value="${safe(rejected?.revision ?? selected?.revision)}">
-${chapter ? '' : '<p>You can change the number and URL below. The URL stays fixed after the first save.</p>'}
+${chapter ? '' : '<p>URL locked after first save.</p>'}
 <div class="fields"><label>Chapter number<input name="number" type="number" min="0" max="10000" required value="${safe(fields?.number ?? address.number)}"></label>
 <label>Chapter URL slug<input name="slug" required maxlength="96" pattern="[a-z0-9]+(-[a-z0-9]+)*" ${chapter ? 'readonly' : ''} value="${safe(address.slug)}"></label></div>
 <label>Title<input name="title" maxlength="160" aria-describedby="title-help" value="${safe(fields?.untitled ? '' : fields?.title)}"></label>
@@ -789,7 +796,7 @@ ${chapter ? '' : '<p>You can change the number and URL below. The URL stays fixe
 <p data-file-status role="status"></p>
 ${canPlan ? '<p id="plan-help">To plan a chapter, leave the text blank and choose Save draft. Planned chapters are private.</p>' : ''}
 <label>Chapter text<textarea name="body" rows="16" ${canPlan ? 'aria-describedby="plan-help"' : 'required'} maxlength="180000">${editorText.startsWith('\n') ? '\n' : ''}${safe(editorText)}</textarea></label>
-<p>Use blank lines between paragraphs. A line of three asterisks makes a scene break.</p>
+<details><summary>Formatting</summary>Blank line between paragraphs · *** for scene breaks</details>
 <p role="status" data-save-status></p>
 <div class="actions"><button class="button" name="intent" value="draft">${recoveredDraft ? 'Save recovered draft' : 'Save draft'}</button>
 <button class="button" name="intent" value="preview" formtarget="_blank">Preview unsaved chapter</button>
