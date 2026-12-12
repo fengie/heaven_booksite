@@ -246,6 +246,16 @@ if (fileInput) {
   form.addEventListener('input', syncGuard);
   form.addEventListener('change', syncGuard);
   form.addEventListener('submit', event => {
+    if (editor.name === 'body' && event.submitter?.value === 'publish') {
+      const title = form.elements.namedItem('title');
+      if (!title.value.trim()) {
+        event.preventDefault();
+        title.setCustomValidity('Add a title before publishing.');
+        title.reportValidity();
+        title.setCustomValidity('');
+        return;
+      }
+    }
     if (event.submitter?.formTarget !== '_blank') window.removeEventListener('beforeunload', guard);
   });
   document.querySelector('[data-discard-draft-copy]')?.addEventListener('submit', () => {

@@ -141,8 +141,10 @@ async function readForm(request) {
   const illustration = form.get('illustration');
   if (form.getAll('illustration').length > 1 || (illustration !== null && illustration !== 'yes')) return null;
   if (!/^\d{1,5}$/.test(number) || Number(number) > 10000 ||
-      !title || title.length > 160 || !body || body.length > 180000) return null;
-  return { slug, chapter: { slug, number: Number(number), title, body,
+      title.length > 160 || !body || body.length > 180000) return null;
+  return { slug, chapter: { slug, number: Number(number), body,
+    // Older readers require a nonempty label. Never infer placeholder status from author text.
+    ...(title ? { title } : { title: 'Untitled chapter ' + Number(number), untitled: true }),
     ...(opening ? { opening } : {}), ...(illustration === 'yes' ? { illustration: true } : {}) }, intent, revision };
 }
 
@@ -538,6 +540,15 @@ export function createBooksite({ directory, origin, ownerToken, allowLoopbackPre
           const input = await readForm(request);
           if (!input) return failure(400, 'Check the chapter fields', 'Use a unique chapter slug, a title, and a text file within the upload limit.');
           if (input.intent === 'preview') return send(200, draftPreview(input.chapter, scopedNavigation, { unsaved: true }), noStore);
+          if (input.intent === 'publish' && input.chapter.untitled) {
+            const selected = input.revision ? await active.read(input.slug) : null;
+            if (input.revision && !selected) return send(409, studioConflict(input.slug, input.chapter, scopedNavigation), noStore);
+            const records = (await active.list()).sort((a, b) => a.draft.number - b.draft.number);
+            // Retain the submitted revision so retrying cannot overwrite a newer draft.
+            return send(400, studio(records, selected, scopedNavigation,
+              'Add a title before publishing. Your edits are still here and have not been saved.',
+              { rejected: input }), noStore);
+          }
           const saved = await active.save(input.slug, input.chapter, input.intent, input.revision);
           if (!saved) {
             const current = input.chapter && input.revision ? await active.read(input.slug) : null;

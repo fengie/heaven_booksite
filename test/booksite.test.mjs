@@ -720,6 +720,67 @@ test('owner novels preserve existing chapters and give each novel a private draf
   assert.equal((await fetch(url + '/novels/second-edition/read/first')).status, 404);
 });
 
+test('untitled drafts survive restart and require an explicit title before publication', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'heaven-booksite-test-'));
+  const token = 'synthetic-owner-token-for-test-only-1234';
+  const authorization = 'Basic ' + Buffer.from('owner:' + token).toString('base64');
+  let server;
+  t.after(async () => {
+    if (server?.listening) await new Promise(resolve => server.close(resolve));
+    await rm(directory, { recursive: true, force: true, maxRetries: 3 });
+  });
+  const origin = 'https://booksite.example.test';
+  async function start() {
+    server = createBooksite({ directory, origin, ownerToken: token,
+      links: { patreon: 'https://www.patreon.com/example' } });
+    await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+    return 'http://127.0.0.1:' + server.address().port;
+  }
+  let url = await start();
+  const chapter = { slug: 'prologue', number: '0', title: 'Synthetic prologue', body: '<script>draft text</script>', revision: '' };
+  const post = (changes, sentOrigin = origin) => fetch(url + '/studio', {
+    method: 'POST', redirect: 'manual', headers: { authorization, origin: sentOrigin },
+    body: new URLSearchParams({ ...chapter, ...changes })
+  });
+
+  const untitled = { title: '   ', body: 'Private opening.' };
+  assert.equal((await post({ ...untitled, intent: 'preview' })).status, 200);
+  assert.equal((await post({ ...untitled, intent: 'draft' })).status, 303);
+  await new Promise(resolve => server.close(resolve));
+  url = await start();
+  const read = async () => (await fetch(url + '/studio?chapter=prologue', { headers: { authorization } })).text();
+  const page = await read();
+  assert.match(page, /Untitled chapter 0/);
+  assert.match(page, /name="title"[^>]*value=""/);
+  const revision = page.match(/name="revision" value="([^"]+)"/)[1];
+  for (const version of ['', revision, '0'.repeat(36)]) {
+    const rejected = await post({ ...untitled, slug: version ? 'prologue' : 'new-copy',
+      body: 'Keep <my edits>', revision: version, intent: 'publish' });
+    assert.equal(rejected.status, 400);
+    assert.equal(rejected.headers.get('cache-control'), 'no-store');
+    const retry = await rejected.text();
+    assert.match(retry, /Add a title before publishing/);
+    assert.match(retry, /Keep &lt;my edits&gt;<\/textarea>/);
+    assert.ok(retry.includes('name="revision" value="' + version + '"'));
+    assert.ok(retry.includes('value="' + (version ? 'prologue' : 'new-copy') + '"'));
+  }
+  assert.equal((await fetch(url + '/read/prologue')).status, 404);
+  assert.match(await read(), /Private opening\./);
+  const conflict = await post({ ...untitled, intent: 'draft', revision: '0'.repeat(36), body: 'Other tab.' });
+  assert.equal(conflict.status, 409);
+  const recovered = await conflict.text();
+  assert.match(recovered, /Other tab\./);
+  assert.match(recovered, /name="title"[^>]*value=""/);
+  const named = { ...untitled, title: 'Untitled chapter 0', revision, intent: 'publish' };
+  assert.equal((await post(named)).status, 303);
+  const published = await read();
+  assert.match(published, /name="title"[^>]*value="Untitled chapter 0"/);
+  const latest = published.match(/name="revision" value="([^"]+)"/)[1];
+  assert.equal((await post({ ...untitled, revision: latest, intent: 'draft' })).status, 303);
+  assert.match(await read(), /Published · unpublished changes/);
+  assert.match(await (await fetch(url + '/read/prologue')).text(), /Untitled chapter 0/);
+});
+
 test('drafts are private, explicit publication persists, and stale edits cannot replace it', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'heaven-booksite-test-'));
   const token = 'synthetic-owner-token-for-test-only-1234';
