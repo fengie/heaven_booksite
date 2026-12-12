@@ -189,7 +189,9 @@ export async function readOwnerToken(environment = process.env) {
 }
 
 export function createBooksite({ directory, origin, ownerToken, allowLoopbackPreview = false, links = {}, sourceSha = null,
-  googleDrive = {}, accessMode = 'public', ownerOrigin, directIngress = false }) {
+  googleDrive = {}, accessMode = 'public', ownerOrigin, directIngress = false, localEdition = false }) {
+  if (localEdition && (!allowLoopbackPreview || !ownerToken || !/^http:\/\/127\.0\.0\.1:\d+$/.test(origin)))
+    throw Error('Local edition requires a private loopback listener.');
   if (!['public', 'guest', 'invite-only'].includes(accessMode)) throw Error('Invalid Booksite access mode.');
   const inviteOnly = accessMode === 'invite-only';
   const appOnly = accessMode !== 'public';
@@ -807,7 +809,7 @@ export function createBooksite({ directory, origin, ownerToken, allowLoopbackPre
       }
 
       const ownerProfileEditor = route === '/studio/profile' || route.startsWith('/studio/profile/');
-      if (route === '/studio' || route === '/studio/accounts' || route === '/studio/novels' ||
+      if ((localEdition && route === '/studio/local-owner') || route === '/studio' || route === '/studio/accounts' || route === '/studio/novels' ||
           route.startsWith('/studio/novels/') || ownerProfileEditor) {
         if (!expected) return failure(503, 'Author studio', 'Chapter publishing is unavailable on this instance.');
         const authorization = request.headers.authorization;
@@ -820,6 +822,11 @@ export function createBooksite({ directory, origin, ownerToken, allowLoopbackPre
           return failure(405, 'Method unavailable', 'Use the author studio to submit changes.', { Allow: 'GET, HEAD, POST' });
         if (writing && !ownerWrite)
           return failure(403, 'Request refused', 'Open the author studio from the main site before submitting.');
+        if (localEdition && route === '/studio/local-owner' && writing) {
+          const cookie = await community.authenticate('owner', ownerToken, request.headers.cookie);
+          return cookie ? send(303, '', { ...noStore, 'Set-Cookie': cookie, Location: '/account' })
+            : failure(409, 'Sign-in unavailable', 'Try again after signing out.');
+        }
         if (route === '/studio/accounts') {
           if (reading) return send(200, inviteStudio(navigation), noStore);
           const form = await readFields(request, 2048);
@@ -910,6 +917,26 @@ export function createBooksite({ directory, origin, ownerToken, allowLoopbackPre
       }
       if (route === '/install') return reading ? send(200, installApp(navigation), noStore) : allowRead();
       if (route === '/novels') return reading ? send(200, novelShelf(await publishedNovels(), navigation), noStore) : allowRead();
+      // Keep downloads behind the same account, visibility and publication checks as reading.
+      const download = async (active, novel) => {
+        const chapters = [];
+        let bytes = 0;
+        const complete = await active.snapshotEdition(({ published }) => {
+          if (!published) return;
+          const { slug, number, title, body } = published;
+          const chapter = { slug, number, title, body };
+          bytes += Buffer.byteLength(JSON.stringify(chapter));
+          if (bytes > maxDraftExportBytes || chapters.length >= 2000) return false;
+          chapters.push(chapter);
+        });
+        if (!complete) return failure(413, 'Book too large', 'Read this title online.');
+        if (!chapters.length) return failure(404, 'No published text', 'Check the novel shelf.');
+        const data = JSON.stringify({ format: 'heaven-booksite/1', title: novel?.title ?? title,
+          author: novel?.authorName ?? 'YouHui WuGui', chapters: ordered(chapters) });
+        if (Buffer.byteLength(data) > maxDraftExportBytes) return failure(413, 'Book too large', 'Read this title online.');
+        return send(200, data, { ...noStore, 'Content-Type': 'application/octet-stream',
+          'Content-Disposition': 'attachment; filename="' + (novel?.slug ?? 'chapters') + '.booksite"' });
+      };
       const novelRoute = /^\/novels\/([^/]+)(?:\/read\/([^/]+))?$/.exec(route);
       if (novelRoute) {
         const novel = await novels.read(novelRoute[1]);
@@ -919,6 +946,7 @@ export function createBooksite({ directory, origin, ownerToken, allowLoopbackPre
           const scopedNavigation = { ...navigation, novel };
           if (!novelRoute[2] && chapters.length) {
             if (!reading) return allowRead();
+            if (url.searchParams.get('download') === 'booksite') return await download(active, novel);
             const cover = novel.coverPostId ? await publishedPhoto(profileFor(novel.owner), novel.coverPostId) : null;
             return send(200, index(chapters, scopedNavigation, cover), noStore);
           }
@@ -940,6 +968,7 @@ export function createBooksite({ directory, origin, ownerToken, allowLoopbackPre
         const coverArtwork = await publishedPhoto(profile, await profile.frontCover());
         return send(200, home(chapters, { ...navigation, coverArtwork }), noStore);
       }
+      if (route === '/chapters' && url.searchParams.get('download') === 'booksite') return await download(library);
       if (route === '/chapters') return send(200, index(chapters, navigation), noStore);
       const slug = route.slice(6);
       const position = chapters.findIndex(chapter => chapter.slug === slug);

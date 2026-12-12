@@ -104,10 +104,11 @@ export function index(chapters, links, cover) {
 <div class="novel-introduction">
 ${cover ? `<figure class="novel-frontispiece">${postImage(cover, memberUrl(novel.owner ?? 'owner'))}</figure>` : ''}
 <div>
-<p>By <a href="${memberUrl(novel.owner ?? 'owner')}">${safe(novel.authorName ?? author)}</a></p>
+<p>By ${novel.offline ? safe(novel.authorName) : `<a href="${memberUrl(novel.owner ?? 'owner')}">${safe(novel.authorName ?? author)}</a>`}</p>
 <p class="synopsis">${safe(novel.synopsis)}</p></div></div><h2>Chapters</h2>` : '<h1>Chapters</h1>'}
 ${chapters.length ? `<div class="chapter-index-body">
 <aside class="chapter-index-tools" aria-label="Chapter tools">
+${novel?.offline ? '<a href="/local">Back to this device</a>' : `<a href="${bookUrl(novel)}?download=booksite" download>Download novel</a>`}
 <a class="chapter-turn index-resume" data-index-resume hidden>
 <span class="folio-mark" aria-hidden="true"></span><span class="chapter-turn-copy">
 <span class="edition">Continue reading</span><strong data-resume-title></strong></span></a>

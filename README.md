@@ -52,6 +52,10 @@ When creating a novel, use **Start from** to fork the saved drafts of another no
 
 Open **Worldbuilding** from the chapter studio to keep private lore, timeline notes and plot points. A fork inherits the saved notes and retains their original text when the author edits them. Select **Compare worldbuilding** in the edition comparison to see which inherited notes diverged or exist in only one edition.
 
+## Windows local edition
+
+[Build and play Booksite Local](local-app/README.md) for an offline owner library with novels, drafts, posts, accounts and reading copies. On Windows, **Publish** inside this edition means publish to this device only. On a hosted site, **Download novel** saves the currently published chapter text for **Open book**. A reader may retain that copy after withdrawal. A cloud connection is optional and never uploads local work automatically.
+
 ## Local preview
 
 Continue Reading saves your position in the current published chapter in this browser. When the author revises the chapter, it can follow a saved paragraph that still appears exactly once. If the paragraph is gone or repeated, Continue Reading resets to the chapter’s beginning.
