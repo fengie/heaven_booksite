@@ -220,12 +220,13 @@ if (comparison) {
   }
 }
 
-const fileInput = document.querySelector('[data-import]');
-if (fileInput) {
+function bindEditor() {
+  const fileInput = document.querySelector('[data-import]');
+  if (!fileInput) return;
   const form = fileInput.form;
   const editor = form.elements.namedItem(fileInput.dataset.import);
   const status = form.querySelector('[data-file-status]');
-  const isUnsavedCopy = form.matches('[data-unsaved-draft-copy], [data-unsaved-manuscript]');
+  let isUnsavedCopy = form.matches('[data-unsaved-draft-copy], [data-unsaved-manuscript]');
   const fieldNames = editor.name === 'source'
     ? ['slug', 'title', 'synopsis', 'source']
     : ['slug', 'number', 'title', 'opening', 'illustration', 'body'];
@@ -243,6 +244,98 @@ if (fileInput) {
       window.removeEventListener('beforeunload', guard);
     }
   };
+  let pendingReads = 0;
+  let saving = false;
+  const saveChapter = async intent => {
+    if (saving) return;
+    const feedback = form.querySelector('[data-save-status]');
+    if (pendingReads) {
+      feedback.textContent = 'Wait for the file to load and review the text before saving.';
+      return;
+    }
+    saving = true;
+    document.querySelector('.notice[role="status"]')?.remove();
+    const buttons = form.querySelectorAll('button[name="intent"]');
+    const data = new URLSearchParams(new FormData(form));
+    const slug = data.get('slug');
+    const saved = new URL(form.action);
+    saved.searchParams.set('chapter', slug);
+    const original = data.toString();
+    data.set('intent', intent);
+    feedback.textContent = intent === 'publish' ? 'Publishing…' : 'Saving…';
+    for (const button of buttons) button.disabled = true;
+    const check = message => {
+      const link = document.createElement('a');
+      link.href = saved.href;
+      link.target = '_blank';
+      link.rel = 'noopener';
+      link.textContent = 'Check the saved chapter in a new tab';
+      feedback.replaceChildren(message + ' ', link);
+    };
+    try {
+      const response = await fetch(form.action, {
+        method: 'POST', mode: 'same-origin', body: data, cache: 'no-store',
+        signal: AbortSignal.timeout(30000)
+      });
+      const html = await response.text();
+      if (pendingReads || new URLSearchParams(new FormData(form)).toString() !== original) {
+        check('You edited during the request. Your latest changes are still here. Check before saving again.');
+        return;
+      }
+      const expected = new URL(saved);
+      expected.searchParams.set('status', intent);
+      if (response.ok && response.redirected && response.url === expected.href) {
+        // Use the confirmed response directly. A second navigation can fail offline.
+        const result = new DOMParser().parseFromString(html, 'text/html');
+        const main = result.querySelector('main#main');
+        const savedForm = main?.querySelector('[data-chapter-editor]');
+        if (savedForm?.elements.slug.value !== slug || !savedForm.elements.revision.value) {
+          check('Save not confirmed. Check the saved chapter before retrying.');
+          return;
+        }
+        history.replaceState(null, '', expected);
+        document.querySelector('main#main').replaceWith(main);
+        document.title = result.title;
+        window.removeEventListener('beforeunload', guard);
+        window.removeEventListener('pageshow', syncGuard);
+        bindStudio();
+        window.scrollTo(0, 0);
+        return;
+      }
+      if (response.status === 409 && data.get('revision')) {
+        const result = new DOMParser().parseFromString(html, 'text/html');
+        const conflict = result.querySelector('[data-chapter-conflict]');
+        const current = result.querySelector('[data-chapter-editor]');
+        if (conflict && current?.elements.slug.value === slug && current.elements.revision.value) {
+          document.querySelector('[data-discard-draft-copy]')?.closest('.notice')?.remove();
+          document.querySelector('.notice[role="status"]')?.remove();
+          form.closest('.studio-layout').before(conflict);
+          conflict.querySelector('[data-discard-draft-copy]').addEventListener('submit', discard);
+          form.elements.revision.value = current.elements.revision.value;
+          form.querySelector('[value="publish"]')?.remove();
+          form.querySelector('[value="draft"]').textContent = 'Save recovered draft';
+          isUnsavedCopy = true;
+          syncGuard();
+          feedback.textContent = 'Review the newer saved draft above before replacing it.';
+          conflict.scrollIntoView();
+          return;
+        }
+      }
+      if (response.status === 400 && intent === 'publish' && !editor.value.trim()) {
+        feedback.textContent = 'Add chapter text before publishing. Your edits are still here.';
+        return;
+      }
+      check(response.status === 409 ? 'Chapter address already in use. Your edits are still here.' :
+        'Save not confirmed. Your edits are still here. Check before retrying.');
+    } catch {
+      syncGuard();
+      check('Connection interrupted. Your edits are still here. Check before retrying.');
+    } finally {
+      saving = false;
+      for (const button of buttons) button.disabled = false;
+    }
+  };
+  const discard = () => window.removeEventListener('beforeunload', guard);
   form.addEventListener('input', syncGuard);
   form.addEventListener('change', syncGuard);
   form.addEventListener('submit', event => {
@@ -256,11 +349,14 @@ if (fileInput) {
         return;
       }
     }
+    if (form.hasAttribute('data-chapter-editor') && ['draft', 'publish'].includes(event.submitter?.value)) {
+      event.preventDefault();
+      saveChapter(event.submitter.value);
+      return;
+    }
     if (event.submitter?.formTarget !== '_blank') window.removeEventListener('beforeunload', guard);
   });
-  document.querySelector('[data-discard-draft-copy]')?.addEventListener('submit', () => {
-    window.removeEventListener('beforeunload', guard);
-  });
+  document.querySelector('[data-discard-draft-copy]')?.addEventListener('submit', discard);
   window.addEventListener('pageshow', syncGuard);
   syncGuard();
   fileInput.addEventListener('change', async () => {
@@ -278,6 +374,7 @@ if (fileInput) {
       rejectFile(files.length === 1 ? 'Choose a smaller text file.' : 'Choose fewer or smaller text files.');
       return;
     }
+    pendingReads++;
     try {
       let combine;
       if (files.length > 1) {
@@ -330,12 +427,15 @@ if (fileInput) {
         : files.length + ' files loaded in chapter order. Review the text, then preview the chapters.';
     } catch {
       rejectFile('The file could not be opened.');
+    } finally {
+      pendingReads--;
     }
   });
 }
 
-const openingComparison = document.querySelector('[data-opening-comparison]');
-if (openingComparison) {
+function bindOpening() {
+  const openingComparison = document.querySelector('[data-opening-comparison]');
+  if (!openingComparison) return;
   const { title, number, opening } = openingComparison.closest('form').elements;
   const headings = openingComparison.querySelectorAll('.opening-title');
   const editions = openingComparison.querySelectorAll('.edition');
@@ -457,15 +557,21 @@ function enableChapterSearch(list, controls, status, describe) {
 }
 enableChapterSearch(chapterIndex, document.querySelector('[data-index-search]'), document.querySelector('[data-index-status]'),
   row => Array.from(row.querySelector('.index-entry').children, part => part.textContent).join(' '));
-enableChapterSearch(document.querySelector('[data-studio-chapter-list]'), document.querySelector('[data-studio-chapter-search]'),
-  document.querySelector('[data-studio-chapter-status]'), row => row.firstElementChild.textContent);
+function bindStudio() {
+  bindEditor();
+  bindOpening();
+  bindStudioList();
+  enableChapterSearch(document.querySelector('[data-studio-chapter-list]'), document.querySelector('[data-studio-chapter-search]'),
+    document.querySelector('[data-studio-chapter-status]'), row => row.firstElementChild.textContent);
+}
 
 const prefs = {
     get(key) { try { return localStorage.getItem(key); } catch { return null; } },
     set(key, value) { try { localStorage.setItem(key, value); } catch {} }
 };
-const studioChapterList = document.querySelector('[data-studio-chapter-list]');
-if (studioChapterList) {
+function bindStudioList() {
+  const studioChapterList = document.querySelector('[data-studio-chapter-list]');
+  if (!studioChapterList) return;
   const key = 'booksite-studio-chapter:' + location.pathname;
   const current = studioChapterList.querySelector('[aria-current="page"]');
   if (current) {
@@ -482,6 +588,7 @@ if (studioChapterList) {
     }
   }
 }
+bindStudio();
 const themes = ['paper', 'ink'];
 const applyTheme = value => {
   if (themes.includes(value)) document.documentElement.dataset.theme = value;

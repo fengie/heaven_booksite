@@ -48,6 +48,99 @@ test('edition comparison wraps long chapter titles on narrow screens', { timeout
   await page.getByLabel('Novel title').fill('Comparison edition');
   await page.getByRole('button', { name: 'Create novel' }).click();
   await page.waitForURL('/studio/novels/comparison-edition');
+  const interrupted = await context.newPage();
+  const reader = await interrupted.goto('/');
+  assert.doesNotMatch(reader.headers()['content-security-policy'], /connect-src/);
+  const studio = await interrupted.goto('/studio');
+  assert.match(studio.headers()['content-security-policy'], /connect-src 'self'$/);
+  const text = interrupted.getByLabel('Chapter text');
+  await interrupted.getByLabel('Chapter URL slug').fill('interrupted');
+  await interrupted.getByLabel('Title', { exact: true }).fill('Temporary');
+  await text.fill('Private wording.');
+  let attempts = 0;
+  await interrupted.route(origin + '/studio', async route => {
+    attempts++;
+    if (attempts === 2) {
+      const result = await route.fetch({ maxRedirects: 0 });
+      assert.equal(result.status(), 303);
+    }
+    await route.abort('connectionreset');
+  });
+  for (const [index, name] of ['Publish chapter', 'Save draft'].entries()) {
+    await interrupted.getByRole('button', { name, exact: true }).click();
+    await interrupted.getByText(/Connection interrupted/).waitFor({ timeout: 5000 });
+    assert.equal(interrupted.url(), origin + '/studio');
+    assert.equal(await text.inputValue(), 'Private wording.');
+    assert.equal(await interrupted.evaluate(() =>
+      window.dispatchEvent(new Event('beforeunload', { cancelable: true }))), false);
+    assert.equal(attempts, index + 1);
+    const href = await interrupted.getByRole('link', { name: /Check the saved chapter/ }).getAttribute('href');
+    assert.equal(href, origin + '/studio?chapter=interrupted');
+    const stored = await context.request.get(href);
+    if (index === 0) assert.equal(stored.status(), 404);
+    else assert.match(await stored.text(), /Private wording/);
+  }
+  await interrupted.close();
+
+  const concurrent = await context.newPage();
+  await concurrent.goto('/studio?chapter=interrupted');
+  const body = concurrent.getByLabel('Chapter text');
+  const save = concurrent.getByRole('button', { name: 'Save draft', exact: true });
+  await body.fill('Sent text.');
+  await concurrent.route(origin + '/studio', async route => {
+    assert.equal(await save.isDisabled(), true);
+    await body.fill('Newer typing.');
+    await route.continue();
+  });
+  await save.click();
+  await concurrent.getByText(/edited during the request/).waitFor({ timeout: 5000 });
+  assert.equal(await body.inputValue(), 'Newer typing.');
+  assert.equal(await save.isEnabled(), true);
+  assert.match(await (await context.request.get('/studio?chapter=interrupted')).text(), /Sent text/);
+  await concurrent.close();
+
+  const confirmed = await context.newPage();
+  await confirmed.goto('/studio?chapter=interrupted');
+  const confirmedText = confirmed.getByLabel('Chapter text');
+  await confirmedText.fill('Confirmed once.');
+  let navigations = 0;
+  await confirmed.route('**/studio?chapter=interrupted&status=draft', route => {
+    if (!route.request().isNavigationRequest()) return route.continue();
+    navigations++;
+    return route.abort('connectionreset');
+  });
+  await confirmed.getByRole('button', { name: 'Save draft', exact: true }).click();
+  await confirmed.getByText('Draft saved.', { exact: true }).waitFor({ timeout: 5000 });
+  assert.equal(navigations, 0);
+  assert.equal(await confirmedText.inputValue(), 'Confirmed once.');
+  await confirmedText.fill('Next edit.');
+  assert.equal(await confirmed.evaluate(() =>
+    window.dispatchEvent(new Event('beforeunload', { cancelable: true }))), false);
+  await confirmed.close();
+
+  const loading = await context.newPage();
+  await loading.goto('/studio?chapter=interrupted');
+  await loading.evaluate(() => {
+    const read = File.prototype.arrayBuffer;
+    File.prototype.arrayBuffer = function () {
+      return new Promise(resolve => { window.finishRead = () => resolve(read.call(this)); });
+    };
+  });
+  await loading.route(origin + '/studio', async route => {
+    await loading.getByLabel('Load manuscript file').setInputFiles({
+      name: 'delayed.txt', mimeType: 'text/plain', buffer: Buffer.from('Late manuscript.')
+    });
+    await route.continue();
+  });
+  const saveWhileLoading = loading.getByRole('button', { name: 'Save draft', exact: true });
+  await saveWhileLoading.click();
+  await loading.getByText(/edited during the request/).waitFor({ timeout: 5000 });
+  await saveWhileLoading.click();
+  await loading.getByText(/Wait for the file to load/).waitFor({ timeout: 5000 });
+  await loading.evaluate(() => window.finishRead());
+  await loading.getByText(/File loaded into the editor/).waitFor({ timeout: 5000 });
+  assert.equal(await loading.getByLabel('Chapter text').inputValue(), 'Late manuscript.');
+  await loading.close();
   const title = 'W'.repeat(160);
   assert.equal(await page.getByLabel('Chapter number').inputValue(), '1');
   assert.equal(await page.getByLabel('Chapter URL slug').inputValue(), 'chapter-1');
@@ -181,8 +274,10 @@ test('the owner can upload, preview, publish and withdraw a chapter from a real 
   const paragraphs = Array.from({ length: 36 }, (_, index) => `Synthetic passage ${index + 1}. The river bent toward the old bridge.`);
   const importedChapter = ['***', prose, '***', '***', ...paragraphs, '***'].join('\n\n');
   const submit = async (button, status) => {
+    const previous = await page.locator('[data-chapter-editor]').elementHandle();
     const [response] = await Promise.all([
       page.waitForResponse(response => response.url() === origin + '/studio' && response.request().method() === 'POST'),
+      status === 'unpublish' ? page.waitForEvent('load') : page.waitForFunction(node => !node.isConnected, previous),
       page.getByRole('button', { name: button, exact: true }).click()
     ]);
     assert.equal(response.status(), 303, button + ' should redirect after a successful form submission');
@@ -685,6 +780,7 @@ test('the owner can upload, preview, publish and withdraw a chapter from a real 
     stalePage.getByRole('button', { name: 'Publish chapter', exact: true }).click()
   ]);
   assert.equal(conflict.headers()['cache-control'], 'no-store');
+  await stalePage.getByRole('heading', { name: 'Chapter changed in another session' }).waitFor();
   const recovery = stalePage.getByLabel('Chapter text');
   assert.equal(await recovery.inputValue(), unsaved);
   assert.equal(await recovery.getAttribute('readonly'), null);
