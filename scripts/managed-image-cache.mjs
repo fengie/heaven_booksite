@@ -148,8 +148,9 @@ async function retireLoadedImage(revision, id, docker) {
   const tags = JSON.parse(await docker(['image', 'inspect', '--format', '{{json .RepoTags}}', id]));
   if (!Array.isArray(tags) || tags.length !== 1 || tags[0] !== tag) return false;
   if (await docker(['container', 'ls', '--all', '--quiet', '--filter', 'ancestor=' + id])) return false;
-  // Never follow a mutable tag or force removal if another consumer raced us.
-  await docker(['image', 'rm', '--no-prune', id]);
+  // Bind both the served tag and digest at removal. An ID alone could remove
+  // another owner's sole tag after a rename. Unsupported engines must defer.
+  await docker(['image', 'rm', '--no-prune', tag + '@' + id]);
   return true;
 }
 

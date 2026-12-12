@@ -339,7 +339,7 @@ test('the installed revision can restore its missing compatibility pathname with
   assert.equal(calls.some(call => call[1] === 'run'), false);
 });
 
-test('managed retirement removes only the recorded, unused Docker image by immutable ID', linux, async t => {
+test('managed retirement removes only the recorded, unused Docker image by tag and digest together', linux, async t => {
   const { directory } = await fixture(t);
   const cache = await openManagedImageCache(directory, { scope });
   const oldest = 'c'.repeat(40);
@@ -379,8 +379,8 @@ test('managed retirement removes only the recorded, unused Docker image by immut
   refuse = false;
   await retire();
   await retire();
-  assert.deepEqual(removed, [id]);
-  assert.deepEqual(attempts, Array(2).fill(['image', 'rm', '--no-prune', id]));
+  assert.deepEqual(removed, [tag + '@' + id]);
+  assert.deepEqual(attempts, Array(2).fill(['image', 'rm', '--no-prune', tag + '@' + id]));
   await assert.rejects(readFile(file), { code: 'ENOENT' });
 });
 
