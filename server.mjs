@@ -387,15 +387,17 @@ export function createBooksite({ directory, origin, ownerToken, allowLoopbackPre
           let bytes = 0;
           const complete = await active.snapshotEdition(({ draft, alternatives, preferredAlternative }) => {
             const preferred = currentOnly ? null : alternatives?.find(choice => choice.id === preferredAlternative && !choice.archived);
+            const selected = preferred ?? draft;
+            if (isChapterPlan(selected)) return;
             const label = draft.number === 0 ? 'Prologue' : 'Chapter ' + draft.number;
             const heading = draft.title.replace(/[\r\n]+/g, ' ').trim();
-            const text = '# ' + label + ': ' + heading + '\n\n' + (preferred?.body ?? draft.body) + '\n';
+            const text = '# ' + label + ': ' + heading + '\n\n' + selected.body + '\n';
             bytes += Buffer.byteLength(text) + (chapters.length ? 1 : 0);
             if (bytes > maxDraftExportBytes) return false;
             chapters.push({ slug: draft.slug, number: draft.number, text });
           });
           if (!complete) return failure(413, 'Draft export is too large', 'This download is limited to 8 MiB.');
-          if (!chapters.length) return failure(404, 'No saved drafts', 'Save a chapter before downloading your manuscript.');
+          if (!chapters.length) return failure(404, 'No chapter text', 'Save text in the selected versions before downloading your manuscript.');
           const text = ordered(chapters).map(chapter => chapter.text).join('\n');
           return send(200, text, { ...noStore, 'Content-Type': 'text/plain; charset=utf-8',
             'Content-Disposition': `attachment; filename="booksite-${currentOnly ? 'current' : 'saved'}-drafts.txt"`,

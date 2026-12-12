@@ -1,6 +1,6 @@
 # Shattered Dao Heart
 
-To reserve a chapter before writing, open **New chapter** and choose **Save draft** with the text blank. You can name it now or later. Studio marks it **Planned** until you save prose. A plan cannot replace an existing written draft or be published empty.
+To reserve a chapter before writing, open **New chapter** and choose **Save draft** with the text blank. You can name it now or later. Studio marks it **Planned** until you save prose. A plan cannot replace an existing written draft or be published empty. Manuscript downloads omit empty versions so the file can be imported again. A planned chapter with a written preferred alternative appears in the preferred download.
 
 You can save or preview chapter text without a title. Studio shows a numbered working label and leaves the title field blank until you name the chapter. Publishing requires a title.
 

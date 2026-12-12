@@ -443,6 +443,8 @@ test('a saved draft export uses chapter order, current text and the selected pri
   assert.equal((await get('/studio' + draftRoute)).status, 404);
   assert.equal((await post('/studio/novels', { slug: 'edition', title: 'Edition', synopsis: '' })).status, 303);
   const editor = '/studio/novels/edition';
+  const plan = { slug: 'middle', number: '1', title: 'Planned middle', body: '', revision: '', intent: 'draft' };
+  assert.equal((await post(editor, plan)).status, 303);
   const last = { slug: 'late-chapter', number: '2', title: 'Afterward', body: 'Published checkpoint.', revision: '' };
   assert.equal((await post(editor, { ...last, intent: 'publish' })).status, 303);
   const original = { slug: 'prologue', number: '0', title: 'A prologue', body: 'Private début.\n\nSecond paragraph.', revision: '' };
@@ -464,6 +466,7 @@ test('a saved draft export uses chapter order, current text and the selected pri
   const text = await download.text();
   assert.equal(text, '# Prologue: A prologue\n\nPrivate début.\n\nSecond paragraph.\n\n# Chapter 2: Afterward\n\nSaved revision.\n');
   assert.equal(Number(download.headers.get('content-length')), Buffer.byteLength(text));
+  assert.deepEqual(planManuscript(text).chapters.map(entry => entry.chapter.number), [0, 2]);
   const preferredChapter = '?chapter=prologue&view=alternatives';
   const comparison = await (await get(editor + preferredChapter)).text();
   const [, id, altRevision] = comparison.match(
@@ -482,6 +485,23 @@ test('a saved draft export uses chapter order, current text and the selected pri
   assert.equal(currentDraft.headers.get('content-disposition'), 'attachment; filename="booksite-current-drafts.txt"');
   assert.equal(await currentDraft.text(), text);
   assert.match(await (await get(editor + draftRoute)).text(), /Preferred passage only/);
+  const middle = editor + '?chapter=middle';
+  const planPage = await (await get(middle)).text();
+  assert.equal((await post(middle + '&alternative=fork', {
+    name: 'Written middle', from: 'empty', revision: planPage.match(/name="revision" value="([^"]+)"/)[1]
+  })).status, 303);
+  const middleChoice = async () => (await (await get(middle + '&view=alternatives')).text()).match(
+    /name="id" value="([a-f0-9-]+)"><input type="hidden" name="revision" value="([a-f0-9-]+)"/);
+  const [, choice, initial] = await middleChoice();
+  assert.equal((await post(middle + '&view=alternatives&alternative=save', {
+    id: choice, revision: initial, name: 'Written middle', body: 'Middle alternative.'
+  })).status, 303);
+  assert.equal((await post(middle + '&view=alternatives&alternative=prefer', {
+    id: choice, revision: (await middleChoice())[2], preferred: 'draft'
+  })).status, 303);
+  const imported = async route => planManuscript(await (await get(route)).text()).chapters.map(x => x.chapter.body);
+  assert.deepEqual(await imported(currentRoute), [original.body, 'Saved revision.']);
+  assert.deepEqual(await imported(editor + draftRoute), ['Preferred passage only.', 'Middle alternative.', 'Saved revision.']);
   assert.equal((await get(currentRoute + '&draftSet=current')).status, 400);
   assert.equal((await fetch(url + currentRoute)).status, 401);
   assert.match(await (await fetch(url + '/novels/edition/read/late-chapter')).text(), /Published checkpoint/);

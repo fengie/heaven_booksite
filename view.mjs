@@ -734,6 +734,7 @@ ${novel ? `<h2>${safe(novel.title)}</h2>` : ''}<p class="actions">${novel?.owner
   <a href="${editor}?view=draft-export&amp;draftSet=current">Download saved drafts</a>
   <a href="${editor}?view=draft-export">Download preferred versions</a>` : ''}${novel?.importedManuscript ? ` <a href="${editor}?view=import-source">Download imported source</a>` : ''}${novel?.importedSources && !novel.owner ? ` <a href="${editor}?view=bulk-import-sources">Imported documents and references</a>` : ''}</p>
 ${message ? `<p role="status" class="notice">${safe(message)}</p>` : ''}
+${records.some(record => record.draft.planned) ? '<p>Manuscript downloads skip empty chapters. A preferred version with text is included in the preferred download.</p>' : ''}
 ${recoveredDraft ? `<section class="notice"><h2>Chapter changed in another session</h2>
 <p>Your edits are in the editor below. Saving replaces the private draft. The published chapter stays as it is.</p>
 <p>Latest saved: ${chapterName(chapter)} · ${safe(chapter.title)} · ${safe(chapter.opening ?? 'automatic')} opening${chapter.illustration ? ' · illustration space reserved' : ''}</p>
