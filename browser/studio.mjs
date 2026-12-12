@@ -98,6 +98,25 @@ test('edition comparison wraps long chapter titles on narrow screens', { timeout
   assert.equal(await save.isEnabled(), true);
   assert.match(await (await context.request.get('/studio?chapter=interrupted')).text(), /Sent text/);
   await concurrent.close();
+
+  const confirmed = await context.newPage();
+  await confirmed.goto('/studio?chapter=interrupted');
+  const confirmedText = confirmed.getByLabel('Chapter text');
+  await confirmedText.fill('Confirmed once.');
+  let navigations = 0;
+  await confirmed.route('**/studio?chapter=interrupted&status=draft', route => {
+    if (!route.request().isNavigationRequest()) return route.continue();
+    navigations++;
+    return route.abort('connectionreset');
+  });
+  await confirmed.getByRole('button', { name: 'Save draft', exact: true }).click();
+  await confirmed.getByText('Draft saved.', { exact: true }).waitFor({ timeout: 5000 });
+  assert.equal(navigations, 0);
+  assert.equal(await confirmedText.inputValue(), 'Confirmed once.');
+  await confirmedText.fill('Next edit.');
+  assert.equal(await confirmed.evaluate(() =>
+    window.dispatchEvent(new Event('beforeunload', { cancelable: true }))), false);
+  await confirmed.close();
   const title = 'W'.repeat(160);
   assert.equal(await page.getByLabel('Chapter number').inputValue(), '1');
   assert.equal(await page.getByLabel('Chapter URL slug').inputValue(), 'chapter-1');
@@ -231,9 +250,10 @@ test('the owner can upload, preview, publish and withdraw a chapter from a real 
   const paragraphs = Array.from({ length: 36 }, (_, index) => `Synthetic passage ${index + 1}. The river bent toward the old bridge.`);
   const importedChapter = ['***', prose, '***', '***', ...paragraphs, '***'].join('\n\n');
   const submit = async (button, status) => {
+    const previous = await page.locator('[data-chapter-editor]').elementHandle();
     const [response] = await Promise.all([
       page.waitForResponse(response => response.url() === origin + '/studio' && response.request().method() === 'POST'),
-      page.waitForEvent('load'),
+      status === 'unpublish' ? page.waitForEvent('load') : page.waitForFunction(node => !node.isConnected, previous),
       page.getByRole('button', { name: button, exact: true }).click()
     ]);
     assert.equal(response.status(), 303, button + ' should redirect after a successful form submission');

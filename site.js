@@ -220,8 +220,9 @@ if (comparison) {
   }
 }
 
-const fileInput = document.querySelector('[data-import]');
-if (fileInput) {
+function bindEditor() {
+  const fileInput = document.querySelector('[data-import]');
+  if (!fileInput) return;
   const form = fileInput.form;
   const editor = form.elements.namedItem(fileInput.dataset.import);
   const status = form.querySelector('[data-file-status]');
@@ -247,7 +248,6 @@ if (fileInput) {
   const saveChapter = async intent => {
     if (saving) return;
     saving = true;
-    let navigating = false;
     document.querySelector('.notice[role="status"]')?.remove();
     const feedback = form.querySelector('[data-save-status]');
     const buttons = form.querySelectorAll('button[name="intent"]');
@@ -280,9 +280,21 @@ if (fileInput) {
       const expected = new URL(saved);
       expected.searchParams.set('status', intent);
       if (response.ok && response.redirected && response.url === expected.href) {
+        // Use the confirmed response directly. A second navigation can fail offline.
+        const result = new DOMParser().parseFromString(html, 'text/html');
+        const main = result.querySelector('main#main');
+        const savedForm = main?.querySelector('[data-chapter-editor]');
+        if (savedForm?.elements.slug.value !== slug || !savedForm.elements.revision.value) {
+          check('Save not confirmed. Check the saved chapter before retrying.');
+          return;
+        }
+        history.replaceState(null, '', expected);
+        document.querySelector('main#main').replaceWith(main);
+        document.title = result.title;
         window.removeEventListener('beforeunload', guard);
-        location.assign(expected);
-        navigating = true;
+        window.removeEventListener('pageshow', syncGuard);
+        bindStudio();
+        window.scrollTo(0, 0);
         return;
       }
       if (response.status === 409 && data.get('revision')) {
@@ -314,12 +326,8 @@ if (fileInput) {
       syncGuard();
       check('Connection interrupted. Your edits are still here. Check before retrying.');
     } finally {
-      const reset = () => {
-        saving = false;
-        for (const button of buttons) button.disabled = false;
-      };
-      if (navigating) window.addEventListener('pageshow', reset, { once: true });
-      else reset();
+      saving = false;
+      for (const button of buttons) button.disabled = false;
     }
   };
   const discard = () => window.removeEventListener('beforeunload', guard);
@@ -417,8 +425,9 @@ if (fileInput) {
   });
 }
 
-const openingComparison = document.querySelector('[data-opening-comparison]');
-if (openingComparison) {
+function bindOpening() {
+  const openingComparison = document.querySelector('[data-opening-comparison]');
+  if (!openingComparison) return;
   const { title, number, opening } = openingComparison.closest('form').elements;
   const headings = openingComparison.querySelectorAll('.opening-title');
   const editions = openingComparison.querySelectorAll('.edition');
@@ -540,15 +549,21 @@ function enableChapterSearch(list, controls, status, describe) {
 }
 enableChapterSearch(chapterIndex, document.querySelector('[data-index-search]'), document.querySelector('[data-index-status]'),
   row => Array.from(row.querySelector('.index-entry').children, part => part.textContent).join(' '));
-enableChapterSearch(document.querySelector('[data-studio-chapter-list]'), document.querySelector('[data-studio-chapter-search]'),
-  document.querySelector('[data-studio-chapter-status]'), row => row.firstElementChild.textContent);
+function bindStudio() {
+  bindEditor();
+  bindOpening();
+  bindStudioList();
+  enableChapterSearch(document.querySelector('[data-studio-chapter-list]'), document.querySelector('[data-studio-chapter-search]'),
+    document.querySelector('[data-studio-chapter-status]'), row => row.firstElementChild.textContent);
+}
 
 const prefs = {
     get(key) { try { return localStorage.getItem(key); } catch { return null; } },
     set(key, value) { try { localStorage.setItem(key, value); } catch {} }
 };
-const studioChapterList = document.querySelector('[data-studio-chapter-list]');
-if (studioChapterList) {
+function bindStudioList() {
+  const studioChapterList = document.querySelector('[data-studio-chapter-list]');
+  if (!studioChapterList) return;
   const key = 'booksite-studio-chapter:' + location.pathname;
   const current = studioChapterList.querySelector('[aria-current="page"]');
   if (current) {
@@ -565,6 +580,7 @@ if (studioChapterList) {
     }
   }
 }
+bindStudio();
 const themes = ['paper', 'ink'];
 const applyTheme = value => {
   if (themes.includes(value)) document.documentElement.dataset.theme = value;
