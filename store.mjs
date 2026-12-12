@@ -370,7 +370,10 @@ const validStoredChapter = (chapter, slug) => chapter?.slug === slug &&
   typeof chapter.title === 'string' && chapter.title.length > 0 &&
   typeof chapter.body === 'string' && chapter.body.length > 0;
 
+export const isChapterPlan = chapter => typeof chapter?.body === 'string' && !chapter.body.trim();
+
 const chapterMetadata = chapter => chapter ? {
+  ...(isChapterPlan(chapter) ? { planned: true } : {}),
   slug: chapter.slug, number: chapter.number, title: chapter.title, opening: chapter.opening
 } : null;
 const recordMetadata = record => ({
@@ -550,7 +553,12 @@ export function createLibrary(directory, baseDirectory) {
 
   function save(slug, chapter, intent, revision) {
     return change(slug, previous => {
-      if (intent === 'publish' && (chapter?.untitled || !chapter?.title?.trim())) return false;
+      if (intent === 'publish' && (chapter?.untitled || !chapter?.title?.trim() || !chapter?.body?.trim())) return false;
+      if (intent === 'draft' && isChapterPlan(chapter)) {
+        if (previous && (previous.published || !isChapterPlan(previous.draft))) return false;
+        // Keep rollback readers' nonempty string invariant without inventing prose.
+        chapter = { ...chapter, body: '\n' };
+      }
       if ((previous?.revision ?? '') !== revision || (intent === 'unpublish' && !previous?.published)) return false;
       return {
         ...previous,

@@ -9,7 +9,7 @@ import { commentId, createCommunity, memberHandle } from './community.mjs';
 import { maxManuscriptLength, planManuscript } from './manuscript-import.mjs';
 import { createSignInLimit } from './sign-in-limit.mjs';
 import { createProfile, imageForPost, maxImageBytes, postId } from './profile.mjs';
-import { chapterReviewSnapshot, createLibrary, createNovelCatalog, editionDigest, validAlternativeId, validEditionDigest, validSlug, worldbuildingKinds } from './store.mjs';
+import { chapterReviewSnapshot, isChapterPlan, createLibrary, createNovelCatalog, editionDigest, validAlternativeId, validEditionDigest, validSlug, worldbuildingKinds } from './store.mjs';
 import { draftPreview, editNovelDetails, editProfilePost, home, index, inviteStudio, layout, installApp, novelShelf, novelStudio, ordered, profilePage,
   profilePost, profileStudio, reader, signInPage, sitemap, studio, studioAlternatives, studioAlternativeHistory, studioEditions, studioManuscriptImport,
   studioConflict, studioWorldbuilding, title } from './view.mjs';
@@ -141,7 +141,7 @@ async function readForm(request) {
   const illustration = form.get('illustration');
   if (form.getAll('illustration').length > 1 || (illustration !== null && illustration !== 'yes')) return null;
   if (!/^\d{1,5}$/.test(number) || Number(number) > 10000 ||
-      title.length > 160 || !body || body.length > 180000) return null;
+      title.length > 160 || body.length > 180000) return null;
   return { slug, chapter: { slug, number: Number(number), body,
     // Older readers require a nonempty label. Never infer placeholder status from author text.
     ...(title ? { title } : { title: 'Untitled chapter ' + Number(number), untitled: true }),
@@ -387,15 +387,17 @@ export function createBooksite({ directory, origin, ownerToken, allowLoopbackPre
           let bytes = 0;
           const complete = await active.snapshotEdition(({ draft, alternatives, preferredAlternative }) => {
             const preferred = currentOnly ? null : alternatives?.find(choice => choice.id === preferredAlternative && !choice.archived);
+            const selected = preferred ?? draft;
+            if (isChapterPlan(selected)) return;
             const label = draft.number === 0 ? 'Prologue' : 'Chapter ' + draft.number;
             const heading = draft.title.replace(/[\r\n]+/g, ' ').trim();
-            const text = '# ' + label + ': ' + heading + '\n\n' + (preferred?.body ?? draft.body) + '\n';
+            const text = '# ' + label + ': ' + heading + '\n\n' + selected.body + '\n';
             bytes += Buffer.byteLength(text) + (chapters.length ? 1 : 0);
             if (bytes > maxDraftExportBytes) return false;
             chapters.push({ slug: draft.slug, number: draft.number, text });
           });
           if (!complete) return failure(413, 'Draft export is too large', 'This download is limited to 8 MiB.');
-          if (!chapters.length) return failure(404, 'No saved drafts', 'Save a chapter before downloading your manuscript.');
+          if (!chapters.length) return failure(404, 'No chapter text', 'Save text in the selected versions before downloading your manuscript.');
           const text = ordered(chapters).map(chapter => chapter.text).join('\n');
           return send(200, text, { ...noStore, 'Content-Type': 'text/plain; charset=utf-8',
             'Content-Disposition': `attachment; filename="booksite-${currentOnly ? 'current' : 'saved'}-drafts.txt"`,
@@ -540,13 +542,14 @@ export function createBooksite({ directory, origin, ownerToken, allowLoopbackPre
           const input = await readForm(request);
           if (!input) return failure(400, 'Check the chapter fields', 'Use a unique chapter slug, a title, and a text file within the upload limit.');
           if (input.intent === 'preview') return send(200, draftPreview(input.chapter, scopedNavigation, { unsaved: true }), noStore);
-          if (input.intent === 'publish' && input.chapter.untitled) {
+          if (input.intent === 'publish' && (input.chapter.untitled || isChapterPlan(input.chapter))) {
             const selected = input.revision ? await active.read(input.slug) : null;
             if (input.revision && !selected) return send(409, studioConflict(input.slug, input.chapter, scopedNavigation), noStore);
             const records = (await active.list()).sort((a, b) => a.draft.number - b.draft.number);
             // Retain the submitted revision so retrying cannot overwrite a newer draft.
             return send(400, studio(records, selected, scopedNavigation,
-              'Add a title before publishing. Your edits are still here and have not been saved.',
+              (input.chapter.untitled ? 'Add a title' : 'Add chapter text') +
+                ' before publishing. Your edits are still here and have not been saved.',
               { rejected: input }), noStore);
           }
           const saved = await active.save(input.slug, input.chapter, input.intent, input.revision);
@@ -577,7 +580,9 @@ export function createBooksite({ directory, origin, ownerToken, allowLoopbackPre
         if (selected && url.searchParams.get('view') === 'alternatives')
           return send(200, studioAlternatives(selected, scopedNavigation, url.searchParams.get('left'),
             url.searchParams.get('right')), noStore);
-        const message = studioMessages.get(url.searchParams.get('status'));
+        const status = url.searchParams.get('status');
+        const message = status === 'draft' && isChapterPlan(selected?.draft)
+          ? 'Chapter planned. Add text when you are ready.' : studioMessages.get(status);
         const records = (await active.list()).sort((a, b) => a.draft.number - b.draft.number);
         return send(200, studio(records, selected, scopedNavigation, message), noStore);
       };
