@@ -233,7 +233,10 @@ function renderStart(navigation, auth, connected, { listing, folder = 'root', pr
 export function renderImportedSources(novel, manifest, navigation) {
   const editor = '/studio/novels/' + novel.slug;
   return layout('Imported sources', '<section class="studio"><p><a href="' + editor + '">← Author studio</a></p><h1>Imported sources</h1>' +
-    '<p>Original snapshots and extracted references. These records are private and independent of published chapters.</p><ol>' +
+    '<p>Original snapshots and extracted references. These records are private and independent of published chapters.</p>' +
+    '<div class="index-search" data-source-search hidden><label for="source-find">Find in imported sources</label>' +
+    '<input type="search" id="source-find" autocomplete="off" spellcheck="false" placeholder="File name, heading or passage">' +
+    '<p role="status"></p><button type="button" disabled>Next passage</button></div><ol data-source-list>' +
     manifest.files.map(file => '<li><strong>' + safe(sourceLabel(file)) + '</strong><p>' + safe(statusText(file)) + '</p>' +
       (file.hasOriginal ? '<p><a href="' + editor + '?view=bulk-import-original&amp;source=' + safe(file.id) + '">Download original snapshot</a></p>' : '') +
       file.sections.map(section => '<details><summary>' + safe(section.path?.join(' / ') ?? 'Body') + '</summary><textarea rows="12" readonly>\n' +

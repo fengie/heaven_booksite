@@ -356,6 +356,74 @@ if (openingComparison) {
   }
 }
 
+const sourceSearch = document.querySelector('[data-source-search]');
+if (sourceSearch) {
+  const input = sourceSearch.querySelector('input');
+  const status = sourceSearch.querySelector('[role=status]');
+  const next = sourceSearch.querySelector('button');
+  const sources = Array.from(document.querySelectorAll('[data-source-list] > li'), row => ({
+    row,
+    headings: Array.from(row.querySelectorAll('strong, summary'), node => node.textContent),
+    fields: Array.from(row.querySelectorAll('textarea[readonly]'))
+  }));
+  // Keep one cursor, even if a short query appears thousands of times.
+  let fields = [];
+  let pattern;
+  let index = 0;
+  function filterSources() {
+    const query = input.value.trim();
+    const literal = query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const matches = new RegExp(literal, 'iu');
+    pattern = new RegExp(literal, 'giu');
+    fields = [];
+    index = 0;
+    let count = 0;
+    for (const source of sources) {
+      const passages = query ? source.fields.filter(field => matches.test(field.value)) : [];
+      source.row.hidden = !!query && !passages.length && !source.headings.some(text => matches.test(text));
+      if (!source.row.hidden) count++;
+      fields.push(...passages);
+    }
+    next.disabled = !fields.length;
+    status.textContent = !count ? 'No matching sources. Clear the search to see all documents.'
+      : count + ' of ' + sources.length + ' sources' + (fields.length ? ' · Press Enter to jump to the next passage.' : '');
+  }
+  function nextPassage() {
+    if (!fields.length) return;
+    let match = pattern.exec(fields[index].value);
+    if (!match) {
+      index = (index + 1) % fields.length;
+      pattern.lastIndex = 0;
+      match = pattern.exec(fields[index].value);
+    }
+    const field = fields[index];
+    for (let section = field.closest('details'); section; section = section.parentElement.closest('details')) {
+      section.open = true;
+    }
+    // Selection alone does not scroll a read-only textarea in Chromium.
+    // Measure the wrapped prefix at the same width without editing the source.
+    const measure = field.cloneNode(false);
+    measure.rows = 1;
+    measure.value = field.value.slice(0, pattern.lastIndex);
+    field.after(measure);
+    try {
+      field.scrollTop = measure.scrollHeight - field.clientHeight / 2;
+    } finally {
+      measure.remove();
+    }
+    field.focus();
+    field.setSelectionRange(match.index, pattern.lastIndex);
+    field.scrollIntoView({ block: 'center' });
+  }
+  input.addEventListener('input', filterSources);
+  input.addEventListener('keydown', event => {
+    if (event.key === 'Enter' && !event.isComposing) nextPassage();
+  });
+  next.addEventListener('click', nextPassage);
+  sourceSearch.hidden = false;
+  filterSources();
+}
+
 const chapterIndex = document.querySelector('[data-chapter-index]');
 function enableChapterSearch(list, controls, status, describe) {
   if (!list) return;

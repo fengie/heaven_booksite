@@ -36,7 +36,7 @@ test('real browser multi-file import creates private chapters and reference docu
   await page.getByLabel('Documents', { exact: true }).setInputFiles([
     { name: 'chapter-two.md', mimeType: 'text/markdown', buffer: Buffer.from('# Chapter 2\n\nPrivate second text.') },
     { name: 'chapter-one.txt', mimeType: 'text/plain', buffer: Buffer.from('# Chapter 1\n\nPrivate first text.') },
-    { name: 'ideas.txt', mimeType: 'text/plain', buffer: Buffer.from('Unclassified reference.') },
+    { name: 'ideas.txt', mimeType: 'text/plain', buffer: Buffer.from('Unclassified reference.\n' + 'Note.\n'.repeat(40) + 'A second reference.') },
   ]);
   const [staged] = await Promise.all([
     page.waitForResponse(response => response.request().method() === 'POST' &&
@@ -60,7 +60,49 @@ test('real browser multi-file import creates private chapters and reference docu
   await page.getByRole('link', { name: 'Imported documents and references' }).click();
   await page.getByRole('heading', { name: 'Imported sources' }).waitFor();
   assert.match(await page.locator('main').textContent(), /Unclassified reference/);
+  const search = page.getByRole('searchbox', { name: 'Find in imported sources' });
+  const documents = page.locator('[data-source-list] > li:visible');
+  const next = page.getByRole('button', { name: 'Next passage' });
+  const originalURL = page.url();
+  const traffic = [];
+  page.on('request', request => traffic.push(request.url()));
+  for (const width of [1200, 360]) {
+    await page.setViewportSize({ width, height: 900 });
+    await search.fill('ideas.txt');
+    assert.equal(await documents.count(), 1);
+    assert.match(await documents.innerText(), /ideas\.txt/);
+    await search.fill('reference.');
+    await search.press('Enter');
+    const reference = documents.locator('textarea:focus');
+    const start = await reference.evaluate(field => field.selectionStart);
+    await next.click();
+    assert.ok(await reference.evaluate(field => field.selectionStart) > start);
+    await page.waitForFunction(() => document.activeElement.scrollTop > 0);
+    await search.fill('not present [.*]');
+    assert.equal(await documents.count(), 0);
+    assert.equal(await next.isDisabled(), true);
+    await search.fill('PRIVATE');
+    assert.equal(await documents.count(), 2);
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
+    await search.press('Enter');
+    const selected = () => page.evaluate(() => {
+      const field = document.activeElement;
+      return [field.value.slice(field.selectionStart, field.selectionEnd), field.value];
+    });
+    const [word, first] = await selected();
+    assert.equal(word, 'Private');
+    await next.click();
+    assert.notEqual((await selected())[1], first);
+    await next.click();
+    assert.equal((await selected())[1], first);
+    await search.fill('');
+    assert.equal(await documents.count(), 3);
+    assert.equal(await next.isDisabled(), true);
+  }
+  assert.equal(page.url(), originalURL);
+  assert.deepEqual(traffic, []);
   const anon = await browser.newContext({ baseURL: origin });
   const publicPage = await anon.newPage();
+  assert.equal((await anon.request.get(originalURL)).status(), 401);
   assert.equal((await publicPage.goto('/novels/browser-import')).status(), 404);
 });
