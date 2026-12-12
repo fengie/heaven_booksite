@@ -378,6 +378,7 @@ const recordMetadata = record => ({
   hasUnpublishedChanges: Boolean(record.published &&
     (record.draft.number !== record.published.number ||
       record.draft.title !== record.published.title ||
+      (record.draft.untitled === true) !== (record.published.untitled === true) ||
       record.draft.body !== record.published.body ||
       (record.draft.illustration === true) !== (record.published.illustration === true) ||
       (record.draft.opening ?? '') !== (record.published.opening ?? '')))
@@ -549,6 +550,7 @@ export function createLibrary(directory, baseDirectory) {
 
   function save(slug, chapter, intent, revision) {
     return change(slug, previous => {
+      if (intent === 'publish' && (chapter?.untitled || !chapter?.title?.trim())) return false;
       if ((previous?.revision ?? '') !== revision || (intent === 'unpublish' && !previous?.published)) return false;
       return {
         ...previous,

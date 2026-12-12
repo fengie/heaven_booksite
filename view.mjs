@@ -701,15 +701,15 @@ function nextChapter(records) {
   return { number, slug };
 }
 
-export function studio(records, selected, links, message = '', { loadedAlternative, recoveredDraft } = {}) {
+export function studio(records, selected, links, message = '', { loadedAlternative, recoveredDraft, rejected } = {}) {
   const novel = links.novel;
   const editor = studioUrl(novel);
   const chapter = selected?.draft;
-  const fields = recoveredDraft ?? chapter;
+  const fields = rejected?.chapter ?? recoveredDraft ?? chapter;
   const unsavedCopy = loadedAlternative || recoveredDraft;
   const draftReview = selected && chapterReviewSnapshot(selected, novel?.slug ?? '.original', 'draft');
   const editorText = loadedAlternative?.body ?? fields?.body ?? '';
-  const address = chapter ?? nextChapter(records);
+  const address = rejected?.chapter ?? chapter ?? nextChapter(records);
   const sample = fields ?? { number: address.number ?? null, title: 'Chapter title' };
   const openingLabel = opening => opening[0].toUpperCase() + opening.slice(1);
   const openingOptions = Object.keys(chapterOpenings).map(opening =>
@@ -753,8 +753,8 @@ ${records.length ? `<div class="index-search" data-studio-chapter-search hidden>
 <input type="search" id="studio-chapter-search" placeholder="Title or chapter number" autocomplete="off">
 </div><p class="index-status" role="status" data-studio-chapter-status></p>
 <ul data-studio-chapter-list>${chapterList}</ul>` : '<p>No chapters yet.</p>'}</aside>
-<div><form method="post" action="${editor}" rel="noopener"${unsavedCopy ? ' data-unsaved-draft-copy' : ''}>
-<input type="hidden" name="revision" value="${safe(selected?.revision)}">
+<div><form method="post" action="${editor}" rel="noopener"${unsavedCopy || rejected ? ' data-unsaved-draft-copy' : ''}>
+<input type="hidden" name="revision" value="${safe(rejected?.revision ?? selected?.revision)}">
 ${chapter ? '' : '<p>You can change the number and URL below. The URL stays fixed after the first save.</p>'}
 <div class="fields"><label>Chapter number<input name="number" type="number" min="0" max="10000" required value="${safe(fields?.number ?? address.number)}"></label>
 <label>Chapter URL slug<input name="slug" required maxlength="96" pattern="[a-z0-9]+(-[a-z0-9]+)*" ${chapter ? 'readonly' : ''} value="${safe(address.slug)}"></label></div>
