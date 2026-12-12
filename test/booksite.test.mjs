@@ -829,7 +829,9 @@ test('untitled drafts survive restart and require an explicit title before publi
   assert.match(await read(), /Private opening\./);
   const conflict = await post({ ...untitled, intent: 'draft', revision: '0'.repeat(36), body: 'Other tab.' });
   assert.equal(conflict.status, 409);
+  assert.match(conflict.headers.get('content-security-policy'), /connect-src 'self'$/);
   const recovered = await conflict.text();
+  assert.match(recovered, /data-chapter-conflict/);
   assert.match(recovered, /Other tab\./);
   assert.match(recovered, /name="title"[^>]*value=""/);
   const named = { ...untitled, title: 'Untitled chapter 0', revision, intent: 'publish' };

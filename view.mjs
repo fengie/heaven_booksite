@@ -735,7 +735,7 @@ ${novel ? `<h2>${safe(novel.title)}</h2>` : ''}<p class="actions">${novel?.owner
   <a href="${editor}?view=draft-export">Download preferred versions</a>` : ''}${novel?.importedManuscript ? ` <a href="${editor}?view=import-source">Download imported source</a>` : ''}${novel?.importedSources && !novel.owner ? ` <a href="${editor}?view=bulk-import-sources">Imported documents and references</a>` : ''}</p>
 ${message ? `<p role="status" class="notice">${safe(message)}</p>` : ''}
 ${records.some(record => record.draft.planned) ? '<p>Manuscript downloads skip empty chapters. A preferred version with text is included in the preferred download.</p>' : ''}
-${recoveredDraft ? `<section class="notice"><h2>Chapter changed in another session</h2>
+${recoveredDraft ? `<section class="notice" data-chapter-conflict><h2>Chapter changed in another session</h2>
 <p>Your edits are in the editor below. Saving replaces the private draft. The published chapter stays as it is.</p>
 <p>Latest saved: ${chapterName(chapter)} · ${safe(chapter.title)} · ${safe(chapter.opening ?? 'automatic')} opening${chapter.illustration ? ' · illustration space reserved' : ''}</p>
 ${chapterDifferences(chapter, recoveredDraft, { summary: 'Compare with the latest saved draft',
@@ -755,7 +755,7 @@ ${records.length ? `<div class="index-search" data-studio-chapter-search hidden>
 <input type="search" id="studio-chapter-search" placeholder="Title or chapter number" autocomplete="off">
 </div><p class="index-status" role="status" data-studio-chapter-status></p>
 <ul data-studio-chapter-list>${chapterList}</ul>` : '<p>No chapters yet.</p>'}</aside>
-<div><form method="post" action="${editor}" rel="noopener"${unsavedCopy || rejected ? ' data-unsaved-draft-copy' : ''}>
+<div><form method="post" action="${editor}" rel="noopener" data-chapter-editor${unsavedCopy || rejected ? ' data-unsaved-draft-copy' : ''}>
 <input type="hidden" name="revision" value="${safe(rejected?.revision ?? selected?.revision)}">
 ${chapter ? '' : '<p>You can change the number and URL below. The URL stays fixed after the first save.</p>'}
 <div class="fields"><label>Chapter number<input name="number" type="number" min="0" max="10000" required value="${safe(fields?.number ?? address.number)}"></label>
@@ -771,6 +771,7 @@ ${chapter ? '' : '<p>You can change the number and URL below. The URL stays fixe
 ${canPlan ? '<p id="plan-help">To plan a chapter, leave the text blank and choose Save draft. Planned chapters are private.</p>' : ''}
 <label>Chapter text<textarea name="body" rows="16" ${canPlan ? 'aria-describedby="plan-help"' : 'required'} maxlength="180000">${editorText.startsWith('\n') ? '\n' : ''}${safe(editorText)}</textarea></label>
 <p>Use blank lines between paragraphs. A line of three asterisks makes a scene break.</p>
+<p role="status" data-save-status></p>
 <div class="actions"><button class="button" name="intent" value="draft">${recoveredDraft ? 'Save recovered draft' : 'Save draft'}</button>
 <button class="button" name="intent" value="preview" formtarget="_blank">Preview unsaved chapter</button>
 ${unsavedCopy ? '' : '<button class="button primary" name="intent" value="publish">Publish chapter</button>'}

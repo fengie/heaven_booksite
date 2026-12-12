@@ -38,6 +38,8 @@ const fixedHeaders = {
   'Referrer-Policy': 'same-origin'
 };
 const noStore = { 'Cache-Control': 'no-store' };
+const editorHeaders = { ...noStore,
+  'Content-Security-Policy': fixedHeaders['Content-Security-Policy'] + "; connect-src 'self'" };
 const studioMessages = new Map([['draft', 'Draft saved.'], ['publish', 'Chapter published.'],
   ['unpublish', 'Chapter unpublished. The draft is still available.']]);
 
@@ -477,7 +479,7 @@ export function createBooksite({ directory, origin, ownerToken, allowLoopbackPre
             if (alternative?.revision !== revision || (selected.revision ?? '') !== draftRevision)
               return failure(409, 'Comparison changed', 'Open the current comparison before copying text into the editor.');
             const records = (await active.list()).sort((a, b) => a.draft.number - b.draft.number);
-            return send(200, studio(records, selected, scopedNavigation, '', { loadedAlternative: alternative }), noStore);
+            return send(200, studio(records, selected, scopedNavigation, '', { loadedAlternative: alternative }), editorHeaders);
           }
           if (alternativeAction === 'restore-checkpoint') {
             const id = field('id');
@@ -550,14 +552,14 @@ export function createBooksite({ directory, origin, ownerToken, allowLoopbackPre
             return send(400, studio(records, selected, scopedNavigation,
               (input.chapter.untitled ? 'Add a title' : 'Add chapter text') +
                 ' before publishing. Your edits are still here and have not been saved.',
-              { rejected: input }), noStore);
+              { rejected: input }), editorHeaders);
           }
           const saved = await active.save(input.slug, input.chapter, input.intent, input.revision);
           if (!saved) {
             const current = input.chapter && input.revision ? await active.read(input.slug) : null;
             if (!current) return send(409, studioConflict(input.slug, input.chapter, scopedNavigation), noStore);
             const records = (await active.list()).sort((a, b) => a.draft.number - b.draft.number);
-            return send(409, studio(records, current, scopedNavigation, '', { recoveredDraft: input.chapter }), noStore);
+            return send(409, studio(records, current, scopedNavigation, '', { recoveredDraft: input.chapter }), editorHeaders);
           }
           return send(303, '', { ...noStore, Location: route + '?chapter=' + input.slug + '&status=' + input.intent });
         }
@@ -584,7 +586,7 @@ export function createBooksite({ directory, origin, ownerToken, allowLoopbackPre
         const message = status === 'draft' && isChapterPlan(selected?.draft)
           ? 'Chapter planned. Add text when you are ready.' : studioMessages.get(status);
         const records = (await active.list()).sort((a, b) => a.draft.number - b.draft.number);
-        return send(200, studio(records, selected, scopedNavigation, message), noStore);
+        return send(200, studio(records, selected, scopedNavigation, message), editorHeaders);
       };
       const novelEditor = async (prefix, person) => {
         const owner = person?.handle ?? 'owner';

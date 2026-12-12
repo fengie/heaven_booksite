@@ -48,6 +48,56 @@ test('edition comparison wraps long chapter titles on narrow screens', { timeout
   await page.getByLabel('Novel title').fill('Comparison edition');
   await page.getByRole('button', { name: 'Create novel' }).click();
   await page.waitForURL('/studio/novels/comparison-edition');
+  const interrupted = await context.newPage();
+  const reader = await interrupted.goto('/');
+  assert.doesNotMatch(reader.headers()['content-security-policy'], /connect-src/);
+  const studio = await interrupted.goto('/studio');
+  assert.match(studio.headers()['content-security-policy'], /connect-src 'self'$/);
+  const text = interrupted.getByLabel('Chapter text');
+  await interrupted.getByLabel('Chapter URL slug').fill('interrupted');
+  await interrupted.getByLabel('Title', { exact: true }).fill('Temporary');
+  await text.fill('Private wording.');
+  let attempts = 0;
+  await interrupted.route(origin + '/studio', async route => {
+    attempts++;
+    if (attempts === 2) {
+      const result = await route.fetch({ maxRedirects: 0 });
+      assert.equal(result.status(), 303);
+    }
+    await route.abort('connectionreset');
+  });
+  for (const [index, name] of ['Publish chapter', 'Save draft'].entries()) {
+    await interrupted.getByRole('button', { name, exact: true }).click();
+    await interrupted.getByText(/Connection interrupted/).waitFor({ timeout: 5000 });
+    assert.equal(interrupted.url(), origin + '/studio');
+    assert.equal(await text.inputValue(), 'Private wording.');
+    assert.equal(await interrupted.evaluate(() =>
+      window.dispatchEvent(new Event('beforeunload', { cancelable: true }))), false);
+    assert.equal(attempts, index + 1);
+    const href = await interrupted.getByRole('link', { name: /Check the saved chapter/ }).getAttribute('href');
+    assert.equal(href, origin + '/studio?chapter=interrupted');
+    const stored = await context.request.get(href);
+    if (index === 0) assert.equal(stored.status(), 404);
+    else assert.match(await stored.text(), /Private wording/);
+  }
+  await interrupted.close();
+
+  const concurrent = await context.newPage();
+  await concurrent.goto('/studio?chapter=interrupted');
+  const body = concurrent.getByLabel('Chapter text');
+  const save = concurrent.getByRole('button', { name: 'Save draft', exact: true });
+  await body.fill('Sent text.');
+  await concurrent.route(origin + '/studio', async route => {
+    assert.equal(await save.isDisabled(), true);
+    await body.fill('Newer typing.');
+    await route.continue();
+  });
+  await save.click();
+  await concurrent.getByText(/edited during the request/).waitFor({ timeout: 5000 });
+  assert.equal(await body.inputValue(), 'Newer typing.');
+  assert.equal(await save.isEnabled(), true);
+  assert.match(await (await context.request.get('/studio?chapter=interrupted')).text(), /Sent text/);
+  await concurrent.close();
   const title = 'W'.repeat(160);
   assert.equal(await page.getByLabel('Chapter number').inputValue(), '1');
   assert.equal(await page.getByLabel('Chapter URL slug').inputValue(), 'chapter-1');
@@ -183,6 +233,7 @@ test('the owner can upload, preview, publish and withdraw a chapter from a real 
   const submit = async (button, status) => {
     const [response] = await Promise.all([
       page.waitForResponse(response => response.url() === origin + '/studio' && response.request().method() === 'POST'),
+      page.waitForEvent('load'),
       page.getByRole('button', { name: button, exact: true }).click()
     ]);
     assert.equal(response.status(), 303, button + ' should redirect after a successful form submission');
@@ -685,6 +736,7 @@ test('the owner can upload, preview, publish and withdraw a chapter from a real 
     stalePage.getByRole('button', { name: 'Publish chapter', exact: true }).click()
   ]);
   assert.equal(conflict.headers()['cache-control'], 'no-store');
+  await stalePage.getByRole('heading', { name: 'Chapter changed in another session' }).waitFor();
   const recovery = stalePage.getByLabel('Chapter text');
   assert.equal(await recovery.inputValue(), unsaved);
   assert.equal(await recovery.getAttribute('readonly'), null);

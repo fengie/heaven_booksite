@@ -225,7 +225,7 @@ if (fileInput) {
   const form = fileInput.form;
   const editor = form.elements.namedItem(fileInput.dataset.import);
   const status = form.querySelector('[data-file-status]');
-  const isUnsavedCopy = form.matches('[data-unsaved-draft-copy], [data-unsaved-manuscript]');
+  let isUnsavedCopy = form.matches('[data-unsaved-draft-copy], [data-unsaved-manuscript]');
   const fieldNames = editor.name === 'source'
     ? ['slug', 'title', 'synopsis', 'source']
     : ['slug', 'number', 'title', 'opening', 'illustration', 'body'];
@@ -243,6 +243,86 @@ if (fileInput) {
       window.removeEventListener('beforeunload', guard);
     }
   };
+  let saving = false;
+  const saveChapter = async intent => {
+    if (saving) return;
+    saving = true;
+    let navigating = false;
+    document.querySelector('.notice[role="status"]')?.remove();
+    const feedback = form.querySelector('[data-save-status]');
+    const buttons = form.querySelectorAll('button[name="intent"]');
+    const data = new URLSearchParams(new FormData(form));
+    const slug = data.get('slug');
+    const saved = new URL(form.action);
+    saved.searchParams.set('chapter', slug);
+    const original = data.toString();
+    data.set('intent', intent);
+    feedback.textContent = intent === 'publish' ? 'Publishing…' : 'Saving…';
+    for (const button of buttons) button.disabled = true;
+    const check = message => {
+      const link = document.createElement('a');
+      link.href = saved.href;
+      link.target = '_blank';
+      link.rel = 'noopener';
+      link.textContent = 'Check the saved chapter in a new tab';
+      feedback.replaceChildren(message + ' ', link);
+    };
+    try {
+      const response = await fetch(form.action, {
+        method: 'POST', mode: 'same-origin', body: data, cache: 'no-store',
+        signal: AbortSignal.timeout(30000)
+      });
+      const html = await response.text();
+      if (new URLSearchParams(new FormData(form)).toString() !== original) {
+        check('You edited during the request. Your latest changes are still here. Check before saving again.');
+        return;
+      }
+      const expected = new URL(saved);
+      expected.searchParams.set('status', intent);
+      if (response.ok && response.redirected && response.url === expected.href) {
+        window.removeEventListener('beforeunload', guard);
+        location.assign(expected);
+        navigating = true;
+        return;
+      }
+      if (response.status === 409 && data.get('revision')) {
+        const result = new DOMParser().parseFromString(html, 'text/html');
+        const conflict = result.querySelector('[data-chapter-conflict]');
+        const current = result.querySelector('[data-chapter-editor]');
+        if (conflict && current?.elements.slug.value === slug && current.elements.revision.value) {
+          document.querySelector('[data-discard-draft-copy]')?.closest('.notice')?.remove();
+          document.querySelector('.notice[role="status"]')?.remove();
+          form.closest('.studio-layout').before(conflict);
+          conflict.querySelector('[data-discard-draft-copy]').addEventListener('submit', discard);
+          form.elements.revision.value = current.elements.revision.value;
+          form.querySelector('[value="publish"]')?.remove();
+          form.querySelector('[value="draft"]').textContent = 'Save recovered draft';
+          isUnsavedCopy = true;
+          syncGuard();
+          feedback.textContent = 'Review the newer saved draft above before replacing it.';
+          conflict.scrollIntoView();
+          return;
+        }
+      }
+      if (response.status === 400 && intent === 'publish' && !editor.value.trim()) {
+        feedback.textContent = 'Add chapter text before publishing. Your edits are still here.';
+        return;
+      }
+      check(response.status === 409 ? 'Chapter address already in use. Your edits are still here.' :
+        'Save not confirmed. Your edits are still here. Check before retrying.');
+    } catch {
+      syncGuard();
+      check('Connection interrupted. Your edits are still here. Check before retrying.');
+    } finally {
+      const reset = () => {
+        saving = false;
+        for (const button of buttons) button.disabled = false;
+      };
+      if (navigating) window.addEventListener('pageshow', reset, { once: true });
+      else reset();
+    }
+  };
+  const discard = () => window.removeEventListener('beforeunload', guard);
   form.addEventListener('input', syncGuard);
   form.addEventListener('change', syncGuard);
   form.addEventListener('submit', event => {
@@ -256,11 +336,14 @@ if (fileInput) {
         return;
       }
     }
+    if (form.hasAttribute('data-chapter-editor') && ['draft', 'publish'].includes(event.submitter?.value)) {
+      event.preventDefault();
+      saveChapter(event.submitter.value);
+      return;
+    }
     if (event.submitter?.formTarget !== '_blank') window.removeEventListener('beforeunload', guard);
   });
-  document.querySelector('[data-discard-draft-copy]')?.addEventListener('submit', () => {
-    window.removeEventListener('beforeunload', guard);
-  });
+  document.querySelector('[data-discard-draft-copy]')?.addEventListener('submit', discard);
   window.addEventListener('pageshow', syncGuard);
   syncGuard();
   fileInput.addEventListener('change', async () => {
