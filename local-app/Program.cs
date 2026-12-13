@@ -31,8 +31,30 @@ internal static class Program
                 return;
             }
         }
-        using var window = new LibraryWindow(test);
-        Application.Run(window);
+        var scratch = test ? Directory.CreateTempSubdirectory("booksite-check-") : null;
+        try {
+            using var window = new LibraryWindow(scratch);
+            Application.Run(window);
+        } finally {
+            if (scratch != null) CleanTestLibrary(scratch);
+        }
+    }
+
+    static void CleanTestLibrary(DirectoryInfo scratch)
+    {
+        // WebView2 may briefly hold its profile after the form has been disposed.
+        for (var attempt = 0; attempt < 10; attempt++) {
+            try {
+                scratch.Refresh();
+                if (scratch.Attributes.HasFlag(FileAttributes.ReparsePoint)) break;
+                scratch.Delete(recursive: true);
+                return;
+            } catch (DirectoryNotFoundException) { return; }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) {
+                if (attempt < 9) Thread.Sleep(250);
+            }
+        }
+        Environment.ExitCode = 1;
     }
 }
 
@@ -53,11 +75,10 @@ sealed class LibraryWindow : Form
     int pages;
     readonly TaskCompletionSource<bool> cancelledDraftClose = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
-    public LibraryWindow(bool testing)
+    public LibraryWindow(DirectoryInfo? scratch)
     {
-        test = testing;
-        root = test ? Directory.CreateTempSubdirectory("booksite-check-").FullName :
-            Home;
+        test = scratch != null;
+        root = scratch?.FullName ?? Home;
         Text = "Heaven Booksite  ·  On this device";
         Size = new Size(1200, 840);
         StartPosition = FormStartPosition.CenterScreen;
