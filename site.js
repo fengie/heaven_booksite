@@ -375,7 +375,22 @@ if (compositionForm) {
   }
 }
 
-let storageReported = false;
+// Suppress repeated scroll faults until the affected value is verified again.
+const storageFailures = new Set();
+function savePosition(storage, key, value, action) {
+  try {
+    const store = window[storage];
+    const encoded = String(value);
+    store.setItem(key, encoded);
+    if (store.getItem(key) !== encoded) {
+      reportStorageFailure(action, key, 'readback');
+      return;
+    }
+    storageFailures.delete(action + ':' + key);
+  } catch {
+    reportStorageFailure(action, key, 'storage');
+  }
+}
 const comparison = document.querySelector('[data-comparison-chapter]');
 if (comparison) {
   const editors = [...comparison.querySelectorAll('[data-comparison-text]')];
@@ -469,11 +484,8 @@ if (comparison) {
         top: editor.scrollTop, start: editor.selectionStart, end: editor.selectionEnd
       };
     }
-    try {
-      sessionStorage.setItem(storageKey, JSON.stringify({ chapter, positions, together: together?.checked ?? false }));
-    } catch {
-      reportStorageFailure('comparison-write');
-    }
+    savePosition('sessionStorage', storageKey,
+      JSON.stringify({ chapter, positions, together: together?.checked ?? false }), 'comparison-write');
   }
   // Save while the warning is still visible, then capture the final position on exit.
   together?.addEventListener('change', saveComparisonPosition);
@@ -1165,16 +1177,19 @@ function bindStudio() {
 // Position updates can run on every scroll. Keep trying after a failure, but
 // report once per page without recording chapter names, keys or browser errors.
 
-function reportStorageFailure(action) {
-  if (storageReported) return;
-  storageReported = true;
+function reportStorageFailure(action, key = '', cause) {
+  const identity = action + ':' + key;
+  if (storageFailures.has(identity)) return;
+  storageFailures.add(identity);
+  if (document.querySelector('[data-storage-error]')?.dataset.storageError === action) return;
   const message = {
     read: 'Booksite could not load your reading position or preferences.',
     write: 'Your reading position or preferences may not be saved.',
     'comparison-read': 'Booksite could not restore your comparison position.',
     'comparison-write': 'Your comparison position and linked scrolling may not be saved.'
   }[action];
-  reportSessionFailure('storage', action, message + ' Check browser storage and free space.');
+  reportSessionFailure('storage', action, message + ' Check browser storage and free space.', null,
+    cause ? { cause } : {});
 }
 
 function reportSessionFailure(category, action, message, target, details = {}) {
@@ -1195,7 +1210,7 @@ function reportSessionFailure(category, action, message, target, details = {}) {
   console.error('Booksite ' + category, JSON.stringify(record));
   detail.textContent = record.logFailure ? 'Session log unavailable. Console reference ' + id : 'Reference ' + id;
   const panel = document.createElement('div');
-  panel.setAttribute(attribute, '');
+  panel.setAttribute(attribute, category === 'storage' ? action : '');
   panel.setAttribute('role', 'alert');
   const heading = document.createElement('strong');
   heading.textContent = 'ERROR';
@@ -1212,12 +1227,14 @@ function reportSessionFailure(category, action, message, target, details = {}) {
 }
 const prefs = {
   get(key) {
-    try { return localStorage.getItem(key); }
-    catch { reportStorageFailure('read'); return null; }
+    try {
+      const value = localStorage.getItem(key);
+      storageFailures.delete('read:' + key);
+      return value;
+    } catch { reportStorageFailure('read', key); return null; }
   },
   set(key, value) {
-    try { localStorage.setItem(key, value); }
-    catch { reportStorageFailure('write'); }
+    savePosition('localStorage', key, value, 'write');
   }
 };
 function bindStudioList() {
