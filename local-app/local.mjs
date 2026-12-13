@@ -167,19 +167,24 @@ export async function startLocal(root, key, port = 0, { ffmpeg, fetchImpl } = {}
         if (req.method !== 'GET') return send(405);
         const drafts = await app.localDrafts();
         if (route === '/local/continue-writing') {
-          return send(303, '', { Location: drafts[0]?.href ?? '/studio/novels' });
+          return send(303, '', { Location: drafts[0]?.saved ? drafts[0].href : drafts.length ? '/local/drafts' : '/studio/novels' });
         }
-        const rows = drafts.map(draft =>
+        const heading = drafts[0]?.saved ? 'Recent drafts' : 'Drafts';
+        const group = items => '<ul class="novel-shelf">' + items.map(draft =>
           '<li><a href="' + safe(draft.href) + '"><strong>' + safe(draft.title || 'Untitled') + '</strong>' +
           '<div class="shelf-meta">' + safe(draft.book) + ' · Chapter ' + safe(String(draft.number)) +
-          '</div></a></li>').join('');
-        return send(200, layout('Recent drafts', '<section class="catalog local-shelf">' +
-          '<a href="/local">My library</a><h1>Recent drafts</h1>' +
-          (rows ? '<ul class="novel-shelf">' + rows + '</ul>' : '<a href="/studio/novels">Write</a>') +
+          '</div></a></li>').join('') + '</ul>';
+        const split = drafts.findIndex(draft => !draft.saved);
+        const rows = split > 0
+          ? group(drafts.slice(0, split)) + '<h2>Other drafts</h2>' + group(drafts.slice(split))
+          : group(drafts);
+        return send(200, layout(heading, '<section class="catalog local-shelf">' +
+          '<a href="/local">My library</a><h1>' + heading + '</h1>' +
+          (drafts.length ? rows : '<a href="/studio/novels">Write</a>') +
           '</section>', links, true));
       }
       if (route === '/local' && req.method === 'GET') {
-        const { books: local, hasDraft } = await app.localShelf();
+        const { books: local, hasDraft, canResume } = await app.localShelf();
         const downloads = [];
         for (const [id, names] of await copies()) {
           try {
@@ -208,7 +213,8 @@ export async function startLocal(root, key, port = 0, { ffmpeg, fetchImpl } = {}
         return send(200, layout('My library', '<section class="catalog local-shelf"><h1>My library</h1>' +
           '<p class="actions">' + (resume.length ? '<a class="button primary" data-resume="' +
             resume.join(' ') + '" hidden>Continue reading</a>' : '') +
-          (hasDraft ? '<a class="button primary" href="/local/continue-writing">Continue writing</a><a href="/local/drafts">Recent drafts</a>' : '') +
+          (canResume ? '<a class="button primary" href="/local/continue-writing">Continue writing</a>' : '') +
+          (hasDraft ? '<a href="/local/drafts">' + (canResume ? 'Recent drafts' : 'Drafts') + '</a>' : '') +
           '<a class="button" href="/studio/novels">Write</a><a href="/studio/novels?view=import-manuscript">Import</a>' +
           '<a href="/studio">Chapters</a><a href="/studio/profile">New post</a><a href="/profile">My profile</a></p>' +
           shelfList('Published on this device', local) + shelfList('Downloads', downloads) +

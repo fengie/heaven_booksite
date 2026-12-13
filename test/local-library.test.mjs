@@ -126,6 +126,50 @@ test('recent drafts reopen the right novel after restart without exposing draft 
   }
 });
 
+test('undated drafts stay reachable without guessing a resume date or exposing the manuscript', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'booksite-undated-'));
+  const key = randomBytes(32).toString('hex');
+  let site = await startLocal(root, key);
+  const close = () => new Promise(resolve => site.server.close(resolve));
+  t.after(async () => {
+    if (site.server.listening) await close();
+    await rm(root, { recursive: true, force: true });
+  });
+  const request = (path, fields) => fetch(site.origin + path, {
+    redirect: 'manual', headers: { 'x-booksite-device': key, origin: site.origin },
+    ...(fields ? { method: 'POST', body: new URLSearchParams(fields) } : {})
+  });
+  for (const [i, slug] of ['older', 'published', 'revised'].entries()) {
+    assert.equal((await request('/studio', { slug, number: String(i + 1), title: slug,
+      body: 'Chapter prose', revision: '', intent: i ? 'publish' : 'draft' })).status, 303);
+  }
+  await close();
+  for (const slug of ['older', 'revised']) {
+    const path = join(root, 'Library', slug + '.json');
+    const record = JSON.parse(await readFile(path, 'utf8'));
+    delete record.localDraftSavedAt;
+    record.draft.body = 'Private edit ' + slug;
+    await writeFile(path, JSON.stringify(record));
+  }
+  site = await startLocal(root, key);
+  const shelf = await (await request('/local')).text();
+  assert.doesNotMatch(shelf, /Continue writing|Private edit|chapter=older/);
+  assert.ok(shelf.includes('href="/local/drafts"'));
+  assert.equal((await request('/local/continue-writing')).headers.get('location'), '/local/drafts');
+  const list = await (await request('/local/drafts')).text();
+  assert.doesNotMatch(list, /chapter=published|Private edit/);
+  for (const slug of ['older', 'revised']) {
+    const path = '/studio?chapter=' + slug;
+    assert.ok(list.includes('href="' + path + '"'));
+    assert.ok((await (await request(path)).text()).includes('Private edit ' + slug));
+  }
+  assert.equal((await request('/studio', { slug: 'new', number: '4', title: 'New',
+    body: 'New prose', revision: '', intent: 'draft' })).status, 303);
+  assert.equal((await request('/local/continue-writing')).headers.get('location'), '/studio?chapter=new');
+  const mixed = await (await request('/local/drafts')).text();
+  assert.match(mixed, /chapter=new.*Other drafts.*chapter=older/s);
+});
+
 test('local edition keeps writing across restarts and downloads only the published novel', async t => {
   const root = await mkdtemp(join(tmpdir(), 'booksite-local-'));
   let key = randomBytes(32).toString('hex');
