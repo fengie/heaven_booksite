@@ -99,8 +99,9 @@ test('scene order is reversible and only an explicit draft save persists it', as
   const site = createBooksite({ directory, origin, ownerToken, allowLoopbackPreview: true });
   listener.on('request', site.listeners('request')[0]);
   browser = await chromium.launch();
-  const page = await browser.newPage({ baseURL: origin, httpCredentials: { username: 'owner', password: ownerToken, origin },
+  const context = await browser.newContext({ baseURL: origin, httpCredentials: { username: 'owner', password: ownerToken, origin },
     viewport: { width: 360, height: 800 } });
+  const page = await context.newPage();
   page.setDefaultTimeout(4000);
   await page.goto('/studio');
   const body = page.getByLabel('Chapter text');
@@ -159,6 +160,97 @@ test('scene order is reversible and only an explicit draft save persists it', as
   assert.equal(await body.inputValue(), '\nSecond.\n\n***\n\n***\n\n  First.\n  ');
   await undo.click();
   assert.equal(await body.inputValue(), edgeLines);
+
+  const split = page.getByRole('button', { name: 'Split before paragraph' });
+  const joinPrevious = page.getByRole('button', { name: 'Join previous scene' });
+  await joinPrevious.click();
+  assert.equal(await body.inputValue(), '\n  First.\n\nSecond.\n  ');
+  await page.getByRole('button', { name: 'Undo join' }).click();
+  assert.equal(await body.inputValue(), edgeLines);
+
+  await body.fill('\n***\n\nOpening\n\n***\n\nEnding');
+  await menu.click();
+  await picker.selectOption({ index: 1 });
+  await earlier.click();
+  assert.equal(await body.inputValue(), '\n***\n\nEnding\n\n***\n\nOpening');
+  await undo.click();
+  assert.equal(await body.inputValue(), '\n***\n\nOpening\n\n***\n\nEnding');
+
+  const literal = 'First\n\n***\n\n   ***';
+  await body.fill(literal);
+  await menu.click();
+  await picker.selectOption({ index: 1 });
+  await earlier.click();
+  await page.getByText(/opening stars would become a scene break/).waitFor();
+  assert.equal(await body.inputValue(), literal);
+  assert.equal(await undo.isDisabled(), true);
+
+  const full = 'a'.repeat(179997) + '\n\nb';
+  await body.fill(full);
+  await body.evaluate(el => el.setSelectionRange(el.value.length, el.value.length));
+  await menu.click();
+  await split.click();
+  await page.getByText('This break would exceed the chapter length limit.').waitFor();
+  assert.equal(await body.inputValue(), full);
+
+  await page.setViewportSize({ width: 360, height: 800 });
+  await body.fill(original);
+  await body.evaluate(el => el.setSelectionRange(0, 0));
+  await menu.click();
+  await split.click();
+  assert.equal(await body.inputValue(), original);
+  await body.evaluate(el => {
+    const offset = el.value.indexOf('paragraph.') + 3;
+    el.setSelectionRange(offset, offset);
+  });
+  await split.press('Enter');
+  const divided = original.replace('Second paragraph.', '***\n\nSecond paragraph.');
+  assert.equal(await body.inputValue(), divided);
+  assert.equal(await picker.locator('option').count(), 4);
+  assert.equal(await picker.evaluate(el => el.selectedIndex), 1);
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+  await earlier.click();
+  await undo.click();
+  await page.getByRole('button', { name: 'Undo split' }).click();
+  assert.equal(await body.inputValue(), original);
+  await body.evaluate(el => { const offset = el.value.indexOf('Second'); el.setSelectionRange(offset, offset); });
+  await split.click();
+  assert.equal(await body.inputValue(), divided);
+  const [preview] = await Promise.all([
+    page.context().waitForEvent('page'), page.getByRole('button', { name: 'Preview unsaved chapter' }).click()
+  ]);
+  await preview.locator('.scene-index').waitFor();
+  assert.equal(await preview.locator('.prose hr').count(), 3);
+  assert.equal((await page.request.get('/read/scene-order')).status(), 404);
+  await preview.close();
+  const publish = async () => {
+    const sent = page.waitForResponse(r => r.request().method() === 'POST' && r.status() === 303);
+    await page.getByRole('button', { name: 'Publish chapter' }).click();
+    await sent;
+    await page.waitForURL('/studio?chapter=scene-order&status=publish');
+  };
+  await publish();
+  const reader = await page.context().newPage();
+  await reader.goto('/read/scene-order');
+  await reader.locator('.scene-index summary').click();
+  await reader.getByRole('link', { name: 'Scene 2', exact: true }).click();
+  await reader.waitForFunction(() => location.hash && localStorage.getItem('sdh-reading-position')?.includes(location.hash));
+  const anchored = reader.url();
+  assert.equal(await reader.locator(':target').textContent(), 'Second paragraph.');
+  await menu.click();
+  await picker.selectOption({ index: 1 });
+  await joinPrevious.click();
+  assert.equal(await body.inputValue(), original);
+  await page.getByRole('button', { name: 'Save draft', exact: true }).click();
+  await page.getByText('Draft saved.', { exact: true }).waitFor();
+  await reader.reload();
+  assert.equal(await reader.locator('.prose hr').count(), 3);
+  await publish();
+  await reader.goto('/');
+  await reader.goto(anchored);
+  await reader.waitForURL(url => url.hash.startsWith('#passage-') && url.href !== anchored);
+  assert.equal(await reader.locator(':target').textContent(), 'Second paragraph.');
+  assert.equal(await reader.locator('.prose hr').count(), 2);
 });
 
 test('profile edits survive cancelled navigation and competing form submissions', { timeout: 30000 }, async t => {
