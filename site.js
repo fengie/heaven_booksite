@@ -1,3 +1,13 @@
+function safeCauses(error) {
+  const causes = [];
+  for (let cause = error; cause && causes.length < 3; cause = cause.cause) {
+    // Exception text, stacks and URLs can contain the author's material.
+    causes.push(['TypeError','TimeoutError','AbortError','NetworkError','SyntaxError'].includes(cause.name)
+      ? cause.name : 'Error');
+  }
+  return causes;
+}
+
 function showSaveError(feedback, action, reason, target, error, stage = 'confirmation') {
   // A lost reply may follow a committed write. Never replay or log the payload.
   const heading = document.createElement('strong');
@@ -9,12 +19,7 @@ function showSaveError(feedback, action, reason, target, error, stage = 'confirm
   const detail = document.createElement('small');
   const id = Array.from(crypto.getRandomValues(new Uint8Array(6)),
     byte => byte.toString(16).padStart(2, '0')).join('');
-  const causes = [];
-  for (let cause = error; cause && causes.length < 3; cause = cause.cause) {
-    // Exception text, stacks and URLs can contain the author's material.
-    causes.push(['TypeError','TimeoutError','AbortError','NetworkError','SyntaxError'].includes(cause.name)
-      ? cause.name : 'Error');
-  }
+  const causes = safeCauses(error);
   const record = { utc: new Date().toISOString(), id, action, reason, stage, causes,
     build: typeof booksiteClientBuild === 'string' ? booksiteClientBuild : 'unknown',
     postcondition: reason === 'conflict' || /^http-4/.test(reason) ? 'rejected' : 'unconfirmed',
@@ -1172,20 +1177,23 @@ function reportStorageFailure(action) {
   reportSessionFailure('storage', action, message + ' Check browser storage and free space.');
 }
 
-function reportSessionFailure(category, action, message, target) {
+function reportSessionFailure(category, action, message, target, details = {}) {
   const attribute = 'data-' + category + '-error';
   document.querySelector('[' + attribute + ']')?.remove();
   const id = Array.from(crypto.getRandomValues(new Uint8Array(6)),
     byte => byte.toString(16).padStart(2, '0')).join('');
-  const record = JSON.stringify({ utc: new Date().toISOString(), id, action });
-  console.error('Booksite ' + category, record);
+  const record = { utc: new Date().toISOString(), id, action, ...details };
   const detail = document.createElement('small');
+  const key = 'booksite-last-' + category + '-error';
+  const encoded = JSON.stringify(record);
   try {
-    sessionStorage.setItem('booksite-last-' + category + '-error', record);
-    detail.textContent = 'Reference ' + id;
+    sessionStorage.setItem(key, encoded);
+    if (sessionStorage.getItem(key) !== encoded) record.logFailure = 'readback';
   } catch {
-    detail.textContent = 'Session log unavailable. Console reference ' + id;
+    record.logFailure = 'storage';
   }
+  console.error('Booksite ' + category, JSON.stringify(record));
+  detail.textContent = record.logFailure ? 'Session log unavailable. Console reference ' + id : 'Reference ' + id;
   const panel = document.createElement('div');
   panel.setAttribute(attribute, '');
   panel.setAttribute('role', 'alert');
@@ -1436,9 +1444,13 @@ if (installButton) {
     installPrompt = undefined;
     installButton.hidden = true;
     try {
-      await prompt?.prompt();
-    } catch {
-      // Browser menu instructions remain available.
+      await prompt.prompt();
+    } catch (error) {
+      reportSessionFailure('install', 'install',
+        'Booksite could not confirm installation. Check your apps before retrying from the browser menu.',
+        null, { stage: 'prompt', causes: safeCauses(error),
+          build: typeof booksiteClientBuild === 'string' ? booksiteClientBuild : 'unknown',
+          postcondition: 'unconfirmed', rollback: 'not-attempted', recovery: 'browser-menu' });
     }
   });
   window.addEventListener('appinstalled', () => {
