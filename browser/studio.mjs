@@ -16,7 +16,7 @@ async function checkStudioError(page, action, reason) {
   const alert = page.locator('[data-form-result][role="alert"]');
   await alert.getByText('ERROR', { exact: true }).waitFor({ timeout: 2500 });
   const logged = await page.evaluate(() => JSON.parse(localStorage.getItem('booksite-last-save-error')));
-  assert.deepEqual(Object.keys(logged).sort(), ['action', 'id', 'reason', 'utc']);
+  assert.deepEqual(Object.keys(logged).sort(), ['action', 'build', 'causes', 'id', 'postcondition', 'reason', 'recovery', 'rollback', 'stage', 'utc']);
   assert.equal(logged.action, action);
   assert.equal(logged.reason, reason);
   assert.match(logged.id, /^[a-f0-9]{12}$/);
@@ -139,6 +139,45 @@ async function openChapterStudio(t) {
   await page.goto('/studio');
   return {page, origin, context};
 }
+
+test('lost save acknowledgement retains a private reference even when storage silently drops writes', async t => {
+  const {page, origin} = await openChapterStudio(t);
+  const messages = [];
+  page.on('console', m => {
+    if (m.type() === 'error' && m.text().startsWith('Booksite save ')) messages.push(m.text().slice(14));
+  });
+  await page.evaluate(() => {
+    Storage.prototype.setItem = () => {};
+  });
+  const body = page.getByLabel('Chapter text');
+  await page.getByLabel('Chapter URL slug').fill('private-slug');
+  await body.fill('Private manuscript.');
+  await page.route(origin + '/studio', route => route.abort('connectionreset'));
+  await body.press('Control+s');
+  const alert = page.locator('[data-save-status][role=alert]');
+  await alert.waitFor();
+  const message = await alert.innerText();
+  assert.match(message, /local error log could not be saved/);
+  assert.equal(messages.length, 1);
+  const record = JSON.parse(messages[0]);
+  assert.match(record.id, /^[a-f0-9]{12}$/);
+  assert.ok(message.includes(record.id));
+  assert.match(record.build, /^[a-f0-9]{16}$/);
+  assert.equal(record.action, 'draft');
+  assert.equal(record.postcondition, 'unconfirmed');
+  assert.equal(record.logFailure, 'readback');
+  assert.equal(record.stage, 'request');
+  assert.deepEqual(record.causes, ['TypeError']);
+  assert.doesNotMatch(messages[0], /private-slug|manuscript|localhost|127\.0\.0\.1/i);
+  assert.equal(await body.inputValue(), 'Private manuscript.');
+  await alert.getByRole('button', {name:'Dismiss'}).click();
+  await page.unroute(origin + '/studio');
+  await body.press('Control+s');
+  await page.getByText('Draft saved.', {exact:true}).waitFor();
+  await page.reload();
+  assert.equal(await body.inputValue(), 'Private manuscript.');
+  assert.equal(messages.length, 1);
+});
 
 test('chapter shortcuts save metadata privately and restore the active field', async t => {
   const {page, origin} = await openChapterStudio(t);
@@ -553,9 +592,17 @@ test('profile edits survive cancelled navigation and competing form submissions'
   await saveCover.click();
   await checkStudioError(covers, 'cover', 'connection');
   assert.equal(await choice.inputValue(), selected[0]);
+  const denied = covers.waitForEvent('console', {
+    predicate: message => message.type() === 'error' && message.text().startsWith('Booksite save '),
+    timeout: 5000
+  });
   await covers.evaluate(() => { Storage.prototype.setItem = () => { throw new Error('denied'); }; });
   await saveCover.click();
   await covers.getByRole('alert').getByText(/local error log could not be saved/).waitFor();
+  const fallback = JSON.parse((await denied).text().slice(14));
+  assert.equal(fallback.logFailure, 'storage');
+  assert.equal(fallback.action, 'cover');
+  assert.ok((await covers.getByRole('alert').innerText()).includes(fallback.id));
   assert.equal(await choice.inputValue(), selected[0]);
   await covers.close();
 });
@@ -692,7 +739,7 @@ test('edition comparison wraps long chapter titles on narrow screens', { timeout
     if (index) assert.match(await alert.innerText(), /log could not be saved/);
     else {
       const record = await interrupted.evaluate(() => JSON.parse(localStorage.getItem('booksite-last-save-error')));
-      assert.deepEqual(Object.keys(record).sort(), ['action', 'id', 'reason', 'utc']);
+      assert.deepEqual(Object.keys(record).sort(), ['action', 'build', 'causes', 'id', 'postcondition', 'reason', 'recovery', 'rollback', 'stage', 'utc']);
       assert.equal(record.action, 'publish');
       assert.equal(record.reason, 'connection');
       assert.match(record.id, /^[a-f0-9]{12}$/);
