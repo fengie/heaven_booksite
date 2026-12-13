@@ -2680,3 +2680,42 @@ test('design review pins each palette and preserves legibility across all varian
     }));
   }
 });
+test('browser install failures have a recovery path while dismissal stays quiet', async t => {
+  const {page} = await openChapterStudio(t);
+  await page.goto('/install');
+  const errors = [];
+  page.on('console', item => {
+    if (item.text().startsWith('Booksite install ')) errors.push(JSON.parse(item.text().slice(17)));
+  });
+  const prompt = async fail => {
+    await page.evaluate(fail => {
+      const event = new Event('beforeinstallprompt', { cancelable: true });
+      event.prompt = async () => {
+        if (fail) throw new TypeError('private-example');
+        return { outcome: 'dismissed' };
+      };
+      window.dispatchEvent(event);
+    }, fail);
+    await page.locator('[data-install-app]').click();
+  };
+  await prompt(false);
+  const alert = page.locator('[data-install-error][role=alert]');
+  assert.equal(await alert.count(), 0);
+  assert.equal(errors.length, 0);
+  await page.evaluate(() => { Storage.prototype.setItem = () => {}; });
+  await prompt(true);
+  await alert.waitFor({ timeout: 3000 });
+  const message = await alert.innerText();
+  assert.match(message, /ERROR.*browser menu/s);
+  assert.equal(errors.length, 1);
+  assert.ok(message.includes(errors[0].id));
+  assert.equal(errors[0].logFailure, 'readback');
+  assert.equal(errors[0].postcondition, 'unconfirmed');
+  assert.deepEqual(errors[0].causes, ['TypeError']);
+  assert.match(errors[0].build, /^[a-f0-9]{16}$/);
+  assert.doesNotMatch(JSON.stringify(errors), /private-example|127\.0\.0\.1/);
+  await alert.getByRole('button', { name: 'Dismiss' }).click();
+  await prompt(false);
+  assert.equal(errors.length, 1);
+  assert.equal(await alert.count(), 0);
+});
