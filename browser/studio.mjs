@@ -45,6 +45,22 @@ test('profile edits survive cancelled navigation and competing form submissions'
   assert.equal(await guarded(), false);
   await image.setInputFiles({ name: 'image.png', mimeType: 'image/png', buffer: Buffer.from('fixture') });
   assert.equal(await guarded(), true);
+  await page.setViewportSize({ width: 360, height: 800 });
+  const publish = page.getByRole('button', { name: 'Publish post' });
+  const description = page.getByLabel('Image description');
+  await caption.fill('My unsaved photo');
+  await description.fill('A drawing');
+  const rejected = page.waitForResponse(r => r.url() === origin + '/studio/profile/posts');
+  await publish.click();
+  assert.equal((await rejected).status(), 400);
+  await page.getByText(/Check your post/).waitFor();
+  assert.equal(page.url(), origin + '/studio/profile');
+  assert.equal(await caption.inputValue(), 'My unsaved photo');
+  assert.equal(await description.inputValue(), 'A drawing');
+  assert.equal(await image.evaluate(el => el.files[0].name), 'image.png');
+  assert.equal(await guarded(), true);
+  await caption.fill('');
+  await description.fill('');
   await image.setInputFiles([]);
   assert.equal(await guarded(), false);
   // A restored or accessibility-supplied value may arrive without an input event.
@@ -71,6 +87,25 @@ test('profile edits survive cancelled navigation and competing form submissions'
   assert.equal(await guarded(), true);
   await page.getByRole('button', { name: 'Save post' }).click();
   await page.waitForURL('/studio/profile?status=edited');
+  // The post committed, but the browser lost the redirect. Never resend on its own.
+  let attempts = 0;
+  await page.route(origin + '/studio/profile/posts', async route => {
+    attempts++;
+    const response = await route.fetch({ maxRedirects: 0 });
+    assert.equal(response.status(), 303);
+    await route.abort('connectionreset');
+  });
+  await caption.fill('Posted once');
+  await publish.click();
+  const review = page.getByRole('link', { name: /Check published posts/ });
+  await review.waitFor();
+  assert.equal(await review.getAttribute('href'), origin + '/studio/profile');
+  assert.equal(await review.getAttribute('target'), '_blank');
+  assert.equal(await caption.inputValue(), 'Posted once');
+  assert.equal(await guarded(), true);
+  const stored = await page.context().request.get('/studio/profile');
+  assert.equal((await stored.text()).match(/Posted once/g)?.length, 1);
+  assert.equal(attempts, 1);
   assert.deepEqual(dialogs, ['confirm', 'beforeunload']);
 });
 

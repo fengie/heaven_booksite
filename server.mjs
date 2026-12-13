@@ -324,7 +324,7 @@ export function createBooksite({ directory, origin, ownerToken, allowLoopbackPre
           const selectedId = person ? null : await active.frontCover();
           const frontCover = person ? null : { selectedId, photos: await coverOptions(active, selectedId) };
           return send(200, profileStudio(await active.bio(), posts, navigation,
-            Object.hasOwn(messages, status) ? messages[status] : '', person, await works(), frontCover), noStore);
+            Object.hasOwn(messages, status) ? messages[status] : '', person, await works(), frontCover), editorHeaders);
         }
         if (route.startsWith(prefix + '/posts/')) {
           const id = route.slice(prefix.length + '/posts/'.length);

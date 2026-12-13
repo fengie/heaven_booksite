@@ -21,11 +21,68 @@ if (guardedStudio) {
   };
   const sync = () => window.addEventListener('beforeunload', guard);
   window.addEventListener('pageshow', sync);
+  const post = guardedStudio.querySelector('form[enctype="multipart/form-data"][action$="/posts"]');
+  const result = document.createElement('p');
+  result.setAttribute('role', 'status');
+  post?.after(result);
+  const publish = async () => {
+    const profile = new URL(location.pathname, location.origin);
+    const expected = new URL('?status=post', profile);
+    const unconfirmed = () => {
+      const review = document.createElement('a');
+      review.href = profile.href;
+      review.target = '_blank';
+      review.rel = 'noopener';
+      review.textContent = 'Check published posts in another tab';
+      result.replaceChildren('Publication unconfirmed. ', review, ' before trying again.');
+    };
+    const data = new FormData(post);
+    // Keep the form and file input mounted until the same editor confirms publication.
+    for (const form of forms) form.inert = true;
+    result.textContent = 'Publishing…';
+    try {
+      const response = await fetch(post.action, {
+        method: 'POST', mode: 'same-origin', body: data, cache: 'no-store',
+        signal: AbortSignal.timeout(120000)
+      });
+      if (response.ok && response.redirected && response.url === expected.href) {
+        post.reset();
+        result.textContent = 'Post published.';
+        window.removeEventListener('beforeunload', guard);
+        location.assign(expected);
+        setTimeout(sync, 1000);
+        return;
+      }
+      if (!response.redirected && [400, 403, 413, 503].includes(response.status)) {
+        const error = new DOMParser().parseFromString(await response.text(), 'text/html');
+        const reason = error.querySelector('main .catalog h1');
+        if (reason) {
+          result.textContent = [reason.textContent, reason.nextElementSibling?.textContent].join('. ');
+          return;
+        }
+      }
+      unconfirmed();
+    } catch {
+      unconfirmed();
+    } finally {
+      for (const form of forms) form.inert = false;
+      result.scrollIntoView({ block: 'nearest' });
+    }
+  };
   guardedStudio.addEventListener('submit', event => {
     if (event.defaultPrevented) return;
+    if (event.target.inert) {
+      event.preventDefault();
+      return;
+    }
     const other = forms.find(form => form !== event.target && dirty(form));
     if (other && !window.confirm('Discard unsaved changes in the other profile form?')) {
       event.preventDefault();
+      return;
+    }
+    if (event.target === post) {
+      event.preventDefault();
+      void publish();
       return;
     }
     window.removeEventListener('beforeunload', guard);
