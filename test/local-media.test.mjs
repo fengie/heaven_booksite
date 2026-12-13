@@ -94,6 +94,48 @@ test('desktop Drive connects via isolated one-time PKCE callback and forgets the
   assert.doesNotMatch(await page(), /Browse Google Drive/);
 });
 
+test('shorts retain native motion and display aspect through the served WebM', {
+  skip: !process.env.BOOKSITE_TEST_FFMPEG && 'Set BOOKSITE_TEST_FFMPEG to the local FFmpeg executable'
+}, async t => {
+  const ffmpeg = process.env.BOOKSITE_TEST_FFMPEG;
+  const run = (args, input) => execFileSync(ffmpeg, ['-v', 'error', ...args], { windowsHide: true, input });
+  // Non-square pixels turn a 4:3 encoded image into a 16:9 display image.
+  for (const rate of [15, 24, 30, 60, 120]) {
+    const request = await fixture(t, { ffmpeg });
+    const bytes = run(['-f', 'lavfi', '-i', `testsrc2=size=160x120:rate=${rate}:duration=1`,
+      '-vf', `geq=lum='if(lt(abs(X-10-140*N/${rate}),6),235,16)':cb=128:cr=128,setsar=4/3`,
+      '-c:v', 'libx264', '-movflags', 'frag_keyframe+empty_moov', '-f', 'mp4', 'pipe:1']);
+    const form = new FormData();
+    form.set('body', 'Motion ' + rate);
+    form.set('alt', 'Moving test pattern');
+    form.set('image', '');
+    form.set('video', new File([bytes], 'motion.mp4', { type: 'video/mp4' }));
+    const result = await request('/studio/profile/posts', form);
+    assert.equal(result.status, 303);
+    const feed = await (await request('/profile?view=shorts')).text();
+    const path = feed.match(/href="(\/profile\/posts\/[a-f0-9-]+)"/)[1];
+    const clip = await request(path + '/clip.webm');
+    assert.equal(clip.status, 200);
+    const served = Buffer.from(await clip.arrayBuffer());
+    const decoded = run(['-i', 'pipe:0', '-map', '0:v:0', '-fps_mode', 'passthrough',
+      '-f', 'framehash', 'pipe:1'], served).toString();
+    const frames = decoded.trim().split('\n').filter(line => !line.startsWith('#'));
+    assert.equal(frames.length, Math.min(rate, 60), 'decoded frames at ' + rate);
+    // Sample a horizontal line of the moving bar to catch stalls even when
+    // lossy compression makes repeated frames hash differently.
+    const pixels = run(['-i', 'pipe:0', '-vf', 'crop=720:2:0:200,format=gray',
+      '-fps_mode', 'passthrough', '-f', 'rawvideo', 'pipe:1'], served);
+    let previous = -1;
+    for (let i = 0; i < frames.length; i++) {
+      const left = pixels.subarray(i * 1440, i * 1440 + 720).findIndex(x => x > 128);
+      assert.ok(left > previous, 'motion stalled at frame ' + i + ' for rate ' + rate);
+      previous = left;
+    }
+    assert.match(decoded, /#dimensions 0: 720x40[46]/);
+    assert.match(decoded, /#sar 0: 1\/1/);
+  }
+});
+
 test('shorts are playable, filtered, described and withdrawn with their post', {
   skip: !process.env.BOOKSITE_TEST_FFMPEG && 'Set BOOKSITE_TEST_FFMPEG to the local FFmpeg executable'
 }, async t => {

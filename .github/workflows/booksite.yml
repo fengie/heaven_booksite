@@ -20,12 +20,13 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - name: Install native document extraction runtime
-        run: apt-get update && apt-get install -y --no-install-recommends python3 poppler-utils fonts-dejavu-core
+      - name: Install document and local video test dependencies
+        run: apt-get update && apt-get install -y --no-install-recommends python3 poppler-utils fonts-dejavu-core ffmpeg
       - run: npm ci --ignore-scripts
       - run: npm test
         env:
           BOOKSITE_REQUIRE_NATIVE_DOCUMENT_PARSERS: '1'
+          BOOKSITE_TEST_FFMPEG: /usr/bin/ffmpeg
       - name: Verify the author studio in Chromium
         run: npm run test:browser
       - name: Render the design review in Paper and Ink
