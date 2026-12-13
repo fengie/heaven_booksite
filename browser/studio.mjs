@@ -12,6 +12,24 @@ import { chromium } from 'playwright';
 import sharp from 'sharp';
 import { createBooksite } from '../server.mjs';
 
+async function checkStudioError(page, action, reason) {
+  const alert = page.locator('[data-form-result][role="alert"]');
+  await alert.getByText('ERROR', { exact: true }).waitFor({ timeout: 2500 });
+  const logged = await page.evaluate(() => JSON.parse(localStorage.getItem('booksite-last-save-error')));
+  assert.deepEqual(Object.keys(logged).sort(), ['action', 'id', 'reason', 'utc']);
+  assert.equal(logged.action, action);
+  assert.equal(logged.reason, reason);
+  assert.match(logged.id, /^[a-f0-9]{12}$/);
+  assert.ok(Number.isFinite(Date.parse(logged.utc)));
+  assert.ok((await alert.innerText()).includes(logged.id));
+  await page.evaluate(() => window.scrollTo(0, 0));
+  const box = await alert.boundingBox();
+  assert.ok(box.x >= 0 && box.y >= 0 && box.x + box.width <= page.viewportSize().width &&
+    box.y + box.height <= page.viewportSize().height);
+  await alert.getByRole('button', { name: 'Dismiss' }).click();
+  assert.equal(await alert.count(), 0);
+}
+
 test('comparison position failures are visible, private and recoverable', async t => {
   const browser = await chromium.launch();
   t.after(() => browser.close());
@@ -100,6 +118,7 @@ test('profile edits survive cancelled navigation and competing form submissions'
   await publish.click();
   assert.equal((await rejected).status(), 400);
   await page.getByText(/Check your post/).waitFor();
+  await checkStudioError(page, 'post', 'http-400');
   assert.equal(page.url(), origin + '/studio/profile');
   assert.equal(await caption.inputValue(), 'My unsaved photo');
   assert.equal(await description.inputValue(), 'A drawing');
@@ -134,6 +153,7 @@ test('profile edits survive cancelled navigation and competing form submissions'
   await bio.fill('Keep this bio too');
   await saveBio.click();
   await page.getByText(/Save unconfirmed/).waitFor();
+  await checkStudioError(page, 'bio', 'connection');
   assert.equal(await bio.inputValue(), 'Keep this bio too');
   await attached();
   await image.setInputFiles([]);
@@ -169,6 +189,7 @@ test('profile edits survive cancelled navigation and competing form submissions'
   await publish.click();
   const review = page.getByRole('link', { name: /Check published posts/ });
   await review.waitFor();
+  await checkStudioError(page, 'post', 'connection');
   assert.equal(await review.getAttribute('href'), origin + '/studio/profile');
   assert.equal(await review.getAttribute('target'), '_blank');
   assert.equal(await caption.inputValue(), 'Posted once');
@@ -183,6 +204,27 @@ test('profile edits survive cancelled navigation and competing form submissions'
   assert.equal(await guarded(), true);
   assert.equal(attempts, 1);
   assert.deepEqual(dialogs, ['beforeunload']);
+
+  const covers = await browser.newPage({ baseURL: origin, httpCredentials: { username: 'owner', password: ownerToken, origin } });
+  covers.setDefaultTimeout(4000);
+  await covers.goto('/studio/profile');
+  const art = await sharp({ create: { width: 32, height: 40, channels: 3, background: '#804530' } }).png().toBuffer();
+  await covers.getByLabel('Photo or artwork').setInputFiles({ name: 'art.png', mimeType: 'image/png', buffer: art });
+  await covers.getByLabel('Image description').fill('Synthetic cover');
+  await covers.getByRole('button', { name: 'Publish post' }).click();
+  await covers.waitForURL('/studio/profile?status=post');
+  const choice = covers.getByLabel('Cover artwork');
+  const selected = await choice.selectOption({ index: 1 });
+  await covers.route(origin + '/studio/profile/cover', route => route.abort('connectionreset'));
+  const saveCover = covers.getByRole('button', { name: 'Save front-page cover' });
+  await saveCover.click();
+  await checkStudioError(covers, 'cover', 'connection');
+  assert.equal(await choice.inputValue(), selected[0]);
+  await covers.evaluate(() => { Storage.prototype.setItem = () => { throw new Error('denied'); }; });
+  await saveCover.click();
+  await covers.getByRole('alert').getByText(/local error log could not be saved/).waitFor();
+  assert.equal(await choice.inputValue(), selected[0]);
+  await covers.close();
 });
 
 test('edition comparison wraps long chapter titles on narrow screens', { timeout: 45000 }, async t => {
@@ -256,6 +298,7 @@ test('edition comparison wraps long chapter titles on narrow screens', { timeout
   const create = uncertain.getByRole('button', { name: 'Create novel' });
   await create.click();
   await uncertain.getByText(/Novel address already used/).waitFor({ timeout: 3500 });
+  await checkStudioError(uncertain, 'novel', 'http-409');
   assert.equal(await summary.inputValue(), 'Preserve this synopsis.');
   await slug.fill('uncertain-edition');
   let creates = 0;
@@ -268,6 +311,7 @@ test('edition comparison wraps long chapter titles on narrow screens', { timeout
   await create.click();
   const check = uncertain.getByRole('link', { name: 'Check your novels in another tab' });
   await check.waitFor({ timeout: 5000 });
+  await checkStudioError(uncertain, 'novel', 'connection');
   assert.equal(await check.getAttribute('href'), origin + '/studio/novels');
   assert.equal(await check.getAttribute('target'), '_blank');
   assert.equal(await summary.inputValue(), 'Preserve this synopsis.');

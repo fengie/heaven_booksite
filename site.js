@@ -1,3 +1,33 @@
+function showSaveError(feedback, action, reason, target) {
+  // A lost reply may follow a committed write. Never replay or log the payload.
+  const heading = document.createElement('strong');
+  heading.textContent = 'ERROR';
+  const dismiss = document.createElement('button');
+  dismiss.type = 'button';
+  dismiss.className = 'button';
+  dismiss.textContent = 'Dismiss';
+  const detail = document.createElement('small');
+  try {
+    const id = crypto.randomUUID().replaceAll('-', '').slice(0, 12);
+    localStorage.setItem('booksite-last-save-error', JSON.stringify({
+      utc: new Date().toISOString(), id, action, reason
+    }));
+    detail.textContent = 'Reference ' + id;
+  } catch {
+    detail.textContent = 'The local error log could not be saved.';
+  }
+  dismiss.addEventListener('click', () => {
+    feedback.setAttribute('role', 'status');
+    heading.remove();
+    dismiss.remove();
+    detail.remove();
+    target?.focus({ preventScroll: !feedback.hasAttribute('data-form-result') });
+  });
+  feedback.setAttribute('role', 'alert');
+  feedback.prepend(heading);
+  feedback.append(detail, dismiss);
+}
+
 // Owner and member forms use the same close check in browsers and WebView2.
 bindGuardedStudio();
 function bindGuardedStudio() {
@@ -33,6 +63,14 @@ function bindGuardedStudio() {
     if (submission.nextElementSibling?.hasAttribute('data-form-result')) submission.nextElementSibling.remove();
     const result = document.createElement('p');
     result.dataset.formResult = '';
+    result.dataset.saveStatus = '';
+    const action = novel ? 'novel' : publishing ? 'post' : submission === bio ? 'bio' : 'cover';
+    const fail = reason => {
+      // Keep an earlier recovery link inline instead of stacking fixed alerts.
+      for (const prior of guardedStudio.querySelectorAll('[data-form-result][role="alert"]'))
+        prior.setAttribute('role', 'status');
+      showSaveError(result, action, reason, result.querySelector('a') || submission.querySelector('button'));
+    };
     result.setAttribute('role', 'status');
     submission.after(result);
     const listing = new URL(location.pathname, location.origin);
@@ -40,7 +78,7 @@ function bindGuardedStudio() {
     const expected = novel
       ? new URL(listing.pathname + '/' + encodeURIComponent(data.get('slug')), listing)
       : new URL('?status=' + (publishing ? 'post' : submission === bio ? 'bio' : 'cover'), listing);
-    const unconfirmed = () => {
+    const unconfirmed = (reason = 'unconfirmed') => {
       const review = document.createElement('a');
       review.href = listing.href;
       review.target = '_blank';
@@ -49,6 +87,7 @@ function bindGuardedStudio() {
         publishing ? 'Check published posts in another tab' : 'Check your profile in another tab';
       result.replaceChildren(novel ? 'Creation unconfirmed. ' :
         publishing ? 'Publication unconfirmed. ' : 'Save unconfirmed. ', review, ' before trying again.');
+      fail(reason);
     };
     // Keep the original fields mounted until the same editor confirms publication.
     for (const form of forms) form.inert = true;
@@ -116,12 +155,13 @@ function bindGuardedStudio() {
         const reason = error.querySelector('main .catalog h1');
         if (reason) {
           result.textContent = [reason.textContent, reason.nextElementSibling?.textContent].join('. ');
+          fail('http-' + response.status);
           return;
         }
       }
       unconfirmed();
     } catch {
-      unconfirmed();
+      unconfirmed('connection');
     } finally {
       for (const form of forms) form.inert = false;
       result.scrollIntoView({ block: 'nearest' });
@@ -490,34 +530,7 @@ function bindEditor() {
       feedback.replaceChildren(message + ' ', link);
       if (!reason) return;
 
-      // A lost reply may follow a committed write. Never replay or log the payload.
-      const heading = document.createElement('strong');
-      heading.textContent = 'ERROR';
-      const dismiss = document.createElement('button');
-      dismiss.type = 'button';
-      dismiss.className = 'button';
-      dismiss.textContent = 'Dismiss';
-      const detail = document.createElement('small');
-      try {
-        const id = crypto.randomUUID().replaceAll('-', '').slice(0, 12);
-        const action = intent === 'publish' ? 'publish' : 'draft';
-        localStorage.setItem('booksite-last-save-error', JSON.stringify({
-          utc: new Date().toISOString(), id, action, reason
-        }));
-        detail.textContent = 'Reference ' + id;
-      } catch {
-        detail.textContent = 'The local error log could not be saved.';
-      }
-      dismiss.addEventListener('click', () => {
-        feedback.setAttribute('role', 'status');
-        heading.remove();
-        dismiss.remove();
-        detail.remove();
-        editor.focus({ preventScroll: true });
-      });
-      feedback.setAttribute('role', 'alert');
-      feedback.prepend(heading);
-      feedback.append(detail, dismiss);
+      showSaveError(feedback, intent === 'publish' ? 'publish' : 'draft', reason, editor);
     };
     try {
       const response = await fetch(form.action, {
