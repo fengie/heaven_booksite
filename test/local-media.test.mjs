@@ -1,3 +1,4 @@
+import { Server } from 'node:http';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomBytes, createHash } from 'node:crypto';
@@ -59,6 +60,34 @@ async function fixture(t, options) {
   return (path, body, headers) => fetch(origin + path, { method: body ? 'POST' : 'GET', redirect: 'manual',
     body, headers: { origin, 'x-booksite-device': key, ...headers } });
 }
+
+test('local Drive listener failure does not blame the client file and permits retry', async t => {
+  const request = await fixture(t, { fetchImpl: () => assert.fail('Unexpected network request') });
+  const submit = json => {
+    const form = new FormData();
+    form.set('client', new File([json], 'client.json'));
+    return request('/local/drive', form);
+  };
+  for (const invalid of ['{', '{}']) {
+    const rejected = await submit(invalid);
+    assert.equal(rejected.status, 400);
+    assert.match(await rejected.text(), /Choose a Google Desktop/);
+  }
+  const json = JSON.stringify({installed:{client_id:'fixture.apps.googleusercontent.com',client_secret:'synthetic-private'}});
+  const listen = t.mock.method(Server.prototype, 'listen', function () {
+    queueMicrotask(() => this.emit('error', new Error('private-failure')));
+    return this;
+  });
+  const failed = await submit(json);
+  listen.mock.restore();
+  assert.equal(failed.status, 503);
+  const page = await failed.text();
+  assert.match(page, /role="alert".*ERROR.*sign-in.*Try again/s);
+  assert.doesNotMatch(page, /Choose a Google Desktop|synthetic-private|private-failure|accounts\.google/);
+  const retry = await submit(json);
+  assert.equal(retry.status, 200);
+  assert.match(await retry.text(), /accounts\.google\.com/);
+});
 
 test('desktop Drive connects via isolated one-time PKCE callback and forgets the grant on disconnect', async t => {
   let challenge;

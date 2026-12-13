@@ -137,6 +137,16 @@ var entry = System.Text.Json.JsonDocument.Parse(File.ReadAllText(log)).RootEleme
 if (!alert.Contains(entry.GetProperty("id").GetString()!) || entry.GetProperty("action").GetString() != "Restore" ||
     entry.GetProperty("error").GetString() != "IOException" || File.ReadAllText(log).Contains("private-title") ||
     File.ReadAllText(log).Contains("secret")) throw new InvalidOperationException("Unsafe or missing diagnostics.");
+var driveFailure = LocalErrors.LocalResponse("/local/drive", 503);
+if (driveFailure.Action != BooksiteAction.DriveSignIn || !driveFailure.Advice.Contains("retry") ||
+    driveFailure.Advice.Contains("storage") || LocalErrors.LocalResponse("/other", 503).Action != BooksiteAction.LocalRequest ||
+    LocalErrors.LocalResponse("/local/drive", 500).Action != BooksiteAction.LocalRequest)
+    throw new InvalidOperationException("Wrong Drive recovery advice.");
+var driveAlert = LocalErrors.Record(logs, driveFailure.Action, status: 503);
+var driveEntry = System.Text.Json.JsonDocument.Parse(File.ReadLines(log).Last()).RootElement;
+if (!driveAlert.Contains(driveEntry.GetProperty("id").GetString()!) ||
+    driveEntry.GetProperty("action").GetString() != "DriveSignIn" || driveEntry.GetProperty("status").GetInt32() != 503)
+    throw new InvalidOperationException("Drive failure reference lost.");
 using (var full = File.OpenWrite(log)) full.SetLength(LocalErrors.Limit);
 LocalErrors.Record(logs, BooksiteAction.LocalRequest, status: 503);
 if (new FileInfo(log + ".1").Length != LocalErrors.Limit || !File.ReadAllText(log).Contains("503") ||

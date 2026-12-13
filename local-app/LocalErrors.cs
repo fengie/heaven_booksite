@@ -3,7 +3,7 @@ using System.Text.Json;
 internal enum BooksiteAction
 {
     FindArchives, Archive, Reopen, Restore, Compare, Backup, Start, Service,
-    Preview, Online, Import, Download, EditorCheck, Storage, LocalRequest
+    Preview, Online, Import, Download, EditorCheck, Storage, LocalRequest, DriveSignIn
 }
 
 internal static class LocalErrors
@@ -11,6 +11,11 @@ internal static class LocalErrors
     internal const int Limit = 1024 * 1024;
     internal static string Folder => Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Heaven", "BooksiteLogs");
+
+    internal static (BooksiteAction Action, string Advice) LocalResponse(string path, int status) =>
+        path == "/local/drive" && status == 503
+            ? (BooksiteAction.DriveSignIn, "Local Drive sign-in could not start. Return to Drive and retry. If this continues, restart Booksite and check local connection permissions.")
+            : (BooksiteAction.LocalRequest, $"The local service returned HTTP {status}. Keep unsaved work open and check storage before retrying.");
 
     // No message, exception text, stack, URL, path or user-provided value enters the record.
     internal static string Record(string directory, BooksiteAction action, Exception? cause = null, int? status = null)

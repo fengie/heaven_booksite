@@ -2,6 +2,8 @@ import { createServer } from 'node:http';
 import { once } from 'node:events';
 import { createDriveAuthorization } from '../document-sources/google-authorization.mjs';
 
+export class InvalidDesktopClient extends Error {}
+
 // One ephemeral authorization per local app process. The callback listener
 // cannot serve Booksite pages and never receives the device key.
 export function desktopDrive(fetchImpl = globalThis.fetch) {
@@ -36,11 +38,13 @@ export function desktopDrive(fetchImpl = globalThis.fetch) {
   }
   function accessToken() { return current?.auth.accessToken(current.cookie) ?? null; }
   async function start(json) {
-    const client = JSON.parse(json)?.installed;
+    let client;
+    try { client = JSON.parse(json)?.installed; }
+    catch { throw new InvalidDesktopClient('Invalid client JSON.'); }
     if (typeof client?.client_id !== 'string' || client.client_id.length > 512 ||
         !/^[A-Za-z0-9_-]+\.apps\.googleusercontent\.com$/.test(client.client_id) ||
         typeof client.client_secret !== 'string' || !/^[A-Za-z0-9_.~-]{1,1024}$/.test(client.client_secret))
-      throw Error('Choose a Desktop OAuth client JSON file.');
+      throw new InvalidDesktopClient('Choose a Desktop OAuth client JSON file.');
     disconnect();
     const attempt = generation;
     const server = createServer({ requestTimeout: 10000, headersTimeout: 5000 });
