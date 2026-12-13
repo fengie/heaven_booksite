@@ -11,10 +11,25 @@ internal static class Program
     {
         ApplicationConfiguration.Initialize();
         bool test = args.SequenceEqual(new[] { "--self-test" });
-        using var instance = new Mutex(true, "Local\\HeavenBooksiteLocal" + (test ? "-test" : ""), out var first);
-        if (!first && test) { Environment.ExitCode = 1; return; }
-        if (!first) { MessageBox.Show("Booksite Local is already open."); return; }
-        if (args.SequenceEqual(new[] { "--restore" })) {
+        bool probe = args.SequenceEqual(new[] { "--self-test-return" });
+        bool restore = args.SequenceEqual(new[] { "--restore" });
+        string name = "Local\\HeavenBooksiteLocal" + (test || probe ? "-test" : "");
+        using var instance = new Mutex(true, name, out var first);
+        if (probe || !first) {
+            if (test || first) { Environment.ExitCode = 1; return; }
+            if (restore) {
+                MessageBox.Show("Close Booksite before restoring a library.", "Booksite");
+                return;
+            }
+            // Only signal the existing window. Never forward arguments or library data.
+            if (EventWaitHandle.TryOpenExisting(name + "-show", out var signal)) {
+                using (signal) signal.Set();
+            } else if (probe) Environment.ExitCode = 1;
+            else MessageBox.Show("Booksite is already running. Switch to its window from the taskbar.", "Booksite");
+            return;
+        }
+        using var show = new EventWaitHandle(false, EventResetMode.AutoReset, name + "-show");
+        if (restore) {
             var root = LibraryWindow.Home;
             if (Path.Exists(root)) {
                 MessageBox.Show("Library already exists. Move the closed BooksiteLocal folder to a private location before restoring.", "Booksite");
@@ -34,7 +49,11 @@ internal static class Program
         var scratch = test ? Directory.CreateTempSubdirectory("booksite-check-") : null;
         try {
             using var window = new LibraryWindow(scratch);
-            Application.Run(window);
+            var ui = SynchronizationContext.Current ?? throw new InvalidOperationException();
+            var listener = ThreadPool.RegisterWaitForSingleObject(show, (_, _) =>
+                ui.Post(_ => window.ReturnToEditor(), null), null, Timeout.Infinite, false);
+            try { Application.Run(window); }
+            finally { listener.Unregister(null); }
         } finally {
             if (scratch != null) CleanTestLibrary(scratch);
         }
@@ -74,6 +93,13 @@ sealed class LibraryWindow : Form
     bool closing, checking;
     int pages;
     readonly TaskCompletionSource<bool> cancelledDraftClose = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    public void ReturnToEditor()
+    {
+        if (closing || IsDisposed || !IsHandleCreated) return;
+        if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
+        if (!test) Activate();
+    }
 
     public LibraryWindow(DirectoryInfo? scratch)
     {
@@ -280,6 +306,16 @@ sealed class LibraryWindow : Form
                 var result = await core.ExecuteScriptAsync("(()=>{" + script + ";return true})()");
                 if (result != "true") throw new IOException();
                 if (step == 3) {
+                    // A second process must restore this editor, including unsaved text.
+                    WindowState = FormWindowState.Minimized;
+                    if (WindowState != FormWindowState.Minimized) throw new IOException();
+                    using var second = Process.Start(new ProcessStartInfo(Environment.ProcessPath!, "--self-test-return") {
+                        UseShellExecute = false, WindowStyle = ProcessWindowStyle.Hidden
+                    }) ?? throw new IOException();
+                    await second.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(10));
+                    for (int i = 0; i < 50 && WindowState == FormWindowState.Minimized; i++) await Task.Delay(50);
+                    if (second.ExitCode != 0 || WindowState == FormWindowState.Minimized || pages != 4)
+                        throw new IOException();
                     // Closing the native window must leave a cancelled edit intact.
                     Environment.ExitCode = 1;
                     Close();

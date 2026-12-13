@@ -1,5 +1,7 @@
 # Booksite Local for Windows
 
+Open Booksite Local again to return to the same editor, including unsaved text. Close the app before using Restore. If a previous version is already open, switch to it from the taskbar until you next close it.
+
 This is an on-demand playtest build. No domain, LAN share, cloud login, scheduled task or external database is required. The local Windows user is the owner. Anyone using that unlocked account can open the studio. Invite separate test readers only on a machine you control. Switching accounts here is a simulation of the reader experience, not separation from the device owner.
 
 ## Start and play
