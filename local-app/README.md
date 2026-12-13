@@ -4,7 +4,7 @@ This is an on-demand playtest build. No domain, LAN share, cloud login, schedule
 
 ## Start and play
 
-For a one-off Windows check after installing the prerequisites below, run `.\local-app\Build.ps1 -TestOnly`. It builds and runs the packaged test in temporary storage, then removes the test package, profile and compiler output. Use `-Output` only for an app you will keep. Both modes clean their own intermediate files when the build returns or throws. A forced process termination can leave temporary files behind.
+For a one-off Windows check after installing the prerequisites below, run `.\local-app\Build.ps1 -TestOnly`. It builds and runs the packaged test in temporary storage, then removes the test package, profile and compiler output. Use `-Output` only for an app you will keep. A package build stages beside the requested output and renames the validated folder into place without replacing an existing installation. After a failed build, retry the same unused path. Both modes clean their own intermediate files when the build returns or throws. A forced process termination can leave temporary files behind.
 
 Run `BooksiteLocal.exe --self-test` alongside an open library. The test uses temporary storage, an OS-assigned loopback port and a separate device key. On exit the test removes only the temporary library and browser profile it created. If cleanup fails, the test reports failure. A second simultaneous test exits with failure. Normal launches still use port 41873.
 
@@ -51,7 +51,7 @@ For recovery, close Booksite. Move the whole existing BooksiteLocal data folder 
 
 ## Verification
 
-Run `node --test test/local-library.test.mjs`, `npm test` and `npm run test:browser`. With the personal app closed, launch the compiled EXE with `--self-test` and check exit code zero. It uses a fresh temporary Windows directory and real WebView2 forms to create and publish a synthetic chapter and open its reader. It never targets your personal library. No external server, real-account synchronization, cloud uptime, mobile installation or distribution assurance is implied.
+Run `node --test test/local-library.test.mjs`, `npm test` and `npm run test:browser`. On Windows with PowerShell 7, set `BOOKSITE_TEST_WINDOWS_BUILD=1` and run `node --test test/local-build.test.mjs` to test failure cleanup, retry and overwrite protection. You can leave the personal app open and launch the compiled EXE with `--self-test` and check exit code zero. It uses a fresh temporary Windows directory and real WebView2 forms to create and publish a synthetic chapter and open its reader. It never targets your personal library. No external server, real-account synchronization, cloud uptime, mobile installation or distribution assurance is implied.
 
 ## Ink and seal playtest
 

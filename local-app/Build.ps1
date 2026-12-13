@@ -7,23 +7,25 @@ $ErrorActionPreference = 'Stop'
 $repo = Split-Path $PSScriptRoot
 if ($PSCmdlet.ParameterSetName -eq 'Check' -and !$TestOnly) { throw 'Specify -TestOnly.' }
 if (!$TestOnly) {
-  $dest = [IO.Path]::GetFullPath($Output)
-  if (Test-Path -LiteralPath $dest) { throw 'Choose an unused output directory.' }
+  $target = [IO.Path]::GetFullPath($Output).TrimEnd([char[]]'\/')
+  if (Test-Path -LiteralPath $target) { throw 'Choose an unused output directory.' }
 }
 $project = Join-Path $PSScriptRoot 'BooksiteLocal.csproj'
 $node = (Get-Command node.exe).Source
 if ((& $node -p "Number(process.versions.node.split('.')[0]) >= 22 && process.arch === 'x64'") -ne 'true') { throw 'Use 64-bit Node 22 or newer.' }
-$tempRoot = (Get-Item -LiteralPath $env:TEMP).FullName
+$encoder = (Get-Command ffmpeg.exe -ErrorAction Stop).Source
+# Keep the staged package on the destination volume for a single non-overwriting rename.
+$tempRoot = if ($TestOnly) { (Get-Item -LiteralPath $env:TEMP).FullName }
+            else { [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($target)).FullName }
 $leaf = 'BooksiteBuild-' + [guid]::NewGuid()
 $build = (New-Item -ItemType Directory -Path (Join-Path $tempRoot $leaf)).FullName
 try {
-  if ($TestOnly) { $dest = Join-Path $build 'trial' }
+  $dest = Join-Path $build 'trial'
   dotnet publish $project -c Release --artifacts-path $build --output $dest -p:NuGetAudit=false
   if ($LASTEXITCODE) { throw 'Desktop build failed.' }
   $runtime = Join-Path $dest 'runtime'
   New-Item -ItemType Directory -Path "$runtime\local-app","$runtime\node_modules" | Out-Null
   Copy-Item -LiteralPath $node -Destination "$runtime\node.exe"
-  $encoder = (Get-Command ffmpeg.exe -ErrorAction Stop).Source
   Copy-Item -LiteralPath $encoder -Destination "$runtime\ffmpeg.exe"
   foreach ($module in 'local.mjs','drive.mjs','video.mjs') {
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot $module) -Destination "$runtime\local-app"
@@ -41,7 +43,11 @@ try {
     if ($LASTEXITCODE) { throw 'Runtime validation failed. Install locked dependencies first.' }
   } finally { Pop-Location }
   $exe = Join-Path $dest 'BooksiteLocal.exe'
-  if (!$TestOnly) { Write-Output $exe; return }
+  if (!$TestOnly) {
+    [IO.Directory]::Move($dest, $target)
+    Write-Output (Join-Path $target 'BooksiteLocal.exe')
+    return
+  }
 
   # Keep the test WebView profile and library in this invocation's scratch space.
   $info = [Diagnostics.ProcessStartInfo]::new($exe, '--self-test')
