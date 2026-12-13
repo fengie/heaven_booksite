@@ -787,6 +787,38 @@ test('edition comparison wraps long chapter titles on narrow screens', { timeout
   await creating.reload();
   assert.equal(await draftTitle.inputValue(), 'Saved title');
   assert.equal(await writing.inputValue(), 'First line. Second line.');
+  // Reverting to page-load text after a concurrent save is an unsaved edit.
+  await writing.fill('Confirmed body.');
+  await creating.route(origin + novelPath, async route => {
+    await writing.fill('First line. Second line.');
+    await route.continue();
+  }, { times: 1 });
+  await writing.press('Control+s');
+  await creating.getByText(/edited during the request/).waitFor({ timeout: 4000 });
+  assert.equal(await canLeave(), false);
+  const replacement = { name: 'new.txt', mimeType: 'text/plain', buffer: Buffer.from('Replacement.') };
+  const importPrompts = [];
+  const cancelImport = async dialog => {
+    importPrompts.push(dialog.message());
+    await dialog.dismiss();
+  };
+  creating.on('dialog', cancelImport);
+  const loadFile = creating.locator('[data-import]');
+  await loadFile.setInputFiles(replacement);
+  await creating.locator('[data-file-status]').filter({ hasText: /Kept your unsaved text|File loaded/ }).waitFor({ timeout: 3000 });
+  assert.deepEqual(importPrompts, ['Replace the unsaved text with the selected file contents?']);
+  assert.equal(await writing.inputValue(), 'First line. Second line.');
+  await writing.fill('Confirmed body.');
+  assert.equal(await canLeave(), true);
+  await loadFile.setInputFiles(replacement);
+  await creating.getByText(/File loaded into the editor/).waitFor({ timeout: 3000 });
+  assert.equal(importPrompts.length, 1, 'confirmed text needs no replacement prompt');
+  creating.off('dialog', cancelImport);
+  assert.equal(await writing.inputValue(), 'Replacement.');
+  assert.equal(await canLeave(), false);
+  await writing.fill('Confirmed body.');
+  await creating.reload();
+  assert.equal(await writing.inputValue(), 'Confirmed body.');
   // A second explicit save during the very first write must use the newly
   // confirmed revision. Later keystrokes remain in the live editor only.
   await creating.goto(novelPath);

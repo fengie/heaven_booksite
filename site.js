@@ -882,7 +882,7 @@ function bindEditor() {
         return;
       }
       if (initialText && text.replace(/\r\n?/g, '\n') !== initialText &&
-          (isUnsavedCopy || initialText !== editor.defaultValue) &&
+          (isUnsavedCopy || initialText !== initialValues[fields.indexOf(editor)]) &&
           !window.confirm('Replace the unsaved text with the selected file contents?')) {
         rejectFile('Kept your unsaved text.');
         return;
