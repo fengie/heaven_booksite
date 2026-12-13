@@ -33,17 +33,24 @@ internal static class Program
         }
         using var show = new EventWaitHandle(false, EventResetMode.AutoReset, name + "-show");
         string? recovery = null;
-        if (restore) {
-            var root = LibraryWindow.Home;
+        var root = LibraryWindow.Home;
+        if (separate && Path.Exists(LibraryBackup.RecoveryPath(root))) {
+            var path = LibraryBackup.RecoveryPath(root);
+            if (MessageBox.Show("Reopen your recovery copy with its saved changes? Your current library stays separate. " +
+                "To restore a different backup, close the copy and move its folder to a private location first.\n\n" + path,
+                "Booksite", MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
+            try { recovery = LibraryBackup.ResumeCopy(root); }
+            catch {
+                MessageBox.Show("This copy could not be reopened. Keep the folder and its edits. Move it to a private location before restoring a trusted backup.\n\n" + path, "Booksite");
+                Environment.ExitCode = 1;
+                return;
+            }
+        } else if (restore) {
             if (separate) {
                 var path = LibraryBackup.RecoveryPath(root);
-                if (Path.Exists(path)) {
-                    MessageBox.Show("A recovery copy already exists. Keep it private and move it to a safe location before restoring another backup.\n\n" + path, "Booksite");
-                    return;
-                }
                 if (MessageBox.Show("Open a separate recovery copy? Your current library will stay in place. " +
                     "The copy includes private drafts, media and accounts and stays on this device after closing. " +
-                    "You can copy text back to the normal window. Export anything you need before closing.\n\n" + path,
+                    "You can copy text back to the normal window. Use Restore again to reopen the copy.\n\n" + path,
                     "Booksite", MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
             }
             using var picker = new FolderBrowserDialog { Description = "Choose your own trusted Booksite backup folder" };
@@ -72,7 +79,7 @@ internal static class Program
                 Environment.ExitCode = 1;
                 var backup = LibraryBackup.Save(profile.FullName, scratch!.FullName);
                 var copy = LibraryBackup.RestoreCopy(backup, profile.FullName);
-                using var restored = new LibraryWindow(profile, copy);
+                using var restored = new LibraryWindow(profile, LibraryBackup.ResumeCopy(profile.FullName));
                 Application.Run(restored);
                 if (!Directory.Exists(Path.Combine(copy, "Browser")) ||
                     !LibraryBackup.Compare(backup, profile.FullName).Matches) Environment.ExitCode = 1;
