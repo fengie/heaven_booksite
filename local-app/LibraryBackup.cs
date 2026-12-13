@@ -16,28 +16,77 @@ internal static class LibraryBackup
             if (!dir.Exists || dir.Attributes.HasFlag(FileAttributes.ReparsePoint)) throw new IOException();
     }
 
-    static SortedDictionary<string,string> Inventory(string root, string? copy = null)
+    // Roll back only files created by this transfer whose contents still match.
+    sealed class Staging(string root)
+    {
+        readonly Stack<(string Path, string? Digest)> created = new();
+        public string Root => root;
+
+        public void Create(string path)
+        {
+            Local(Path.GetDirectoryName(path)!);
+            if (Path.Exists(path)) throw new IOException();
+            Directory.CreateDirectory(path);
+            created.Push((path, null));
+        }
+
+        public void Write(string path, Stream source, string digest)
+        {
+            Local(Path.GetDirectoryName(path)!);
+            using var output = new FileStream(path, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None);
+            try {
+                source.CopyTo(output);
+                output.Flush(true);
+            } catch {
+                // If a short write is readable, fingerprint it while we still own the handle.
+                try {
+                    output.Position = 0;
+                    created.Push((path, Convert.ToHexString(SHA256.HashData(output))));
+                } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+                throw;
+            }
+            created.Push((path, digest));
+        }
+
+        public void Rollback()
+        {
+            foreach (var (path, digest) in created) {
+                try {
+                    Local(Path.GetDirectoryName(path)!);
+                    if (File.GetAttributes(path).HasFlag(FileAttributes.ReparsePoint)) continue;
+                    if (digest == null) Directory.Delete(path, false);
+                    else {
+                        using (var file = File.OpenRead(path))
+                            if (Convert.ToHexString(SHA256.HashData(file)) != digest) continue;
+                        File.Delete(path);
+                    }
+                } catch (Exception e) when (e is IOException or UnauthorizedAccessException) {
+                    // Leave locked files and nonempty directories private. Preserve the original error.
+                }
+            }
+        }
+    }
+
+    static SortedDictionary<string,string> Inventory(string root, Staging? copy = null)
     {
         var entries = new SortedDictionary<string,string>(StringComparer.Ordinal);
         void Visit(string path)
         {
-            if (copy != null && Path.GetFileName(path).Equals(Path.GetFileName(copy), StringComparison.OrdinalIgnoreCase)) throw new IOException();
+            if (copy != null && Path.GetFileName(path).Equals(Path.GetFileName(copy.Root), StringComparison.OrdinalIgnoreCase)) throw new IOException();
             var attrs = File.GetAttributes(path);
             if (attrs.HasFlag(FileAttributes.ReparsePoint)) throw new IOException();
             var key = Path.GetRelativePath(root, path);
-            var dest = copy == null ? null : Path.Combine(copy, key);
+            var dest = copy == null ? null : Path.Combine(copy.Root, key);
             if (attrs.HasFlag(FileAttributes.Directory)) {
                 entries.Add(key, "directory");
-                if (dest != null) Directory.CreateDirectory(dest);
+                if (dest != null) copy!.Create(dest);
                 foreach (var child in Directory.EnumerateFileSystemEntries(path)) Visit(child);
             } else {
                 using var file = File.OpenRead(path);
                 entries.Add(key, Convert.ToHexString(SHA256.HashData(file)));
                 if (dest != null) {
                     file.Position = 0;
-                    using var target = new FileStream(dest, FileMode.CreateNew, FileAccess.Write, FileShare.None);
-                    file.CopyTo(target);
-                    target.Flush(true);
+                    copy!.Write(dest, file, entries[key]);
                 }
             }
         }
@@ -62,22 +111,26 @@ internal static class LibraryBackup
         if (restore && File.GetAttributes(expected).HasFlag(FileAttributes.ReparsePoint)) throw new IOException();
         if (restore && !File.ReadAllBytes(expected).SequenceEqual(JsonSerializer.SerializeToUtf8Bytes(Inventory(source))))
             throw new IOException();
-        Directory.CreateDirectory(staging);
-        var entries = Inventory(source, staging);
-        if (!entries.SequenceEqual(Inventory(staging)) || !entries.SequenceEqual(Inventory(source)))
-            throw new IOException();
-        var manifest = JsonSerializer.SerializeToUtf8Bytes(entries);
-        if (restore) {
-            if (!File.ReadAllBytes(expected).SequenceEqual(manifest)) throw new IOException();
-        } else {
-            var path = Path.Combine(staging, Manifest);
-            using (var output = new FileStream(path, FileMode.CreateNew)) {
-                output.Write(manifest);
-                output.Flush(true);
+        var stage = new Staging(staging);
+        try {
+            stage.Create(staging);
+            var entries = Inventory(source, stage);
+            if (!entries.SequenceEqual(Inventory(staging)) || !entries.SequenceEqual(Inventory(source)))
+                throw new IOException();
+            var manifest = JsonSerializer.SerializeToUtf8Bytes(entries);
+            if (restore) {
+                if (!File.ReadAllBytes(expected).SequenceEqual(manifest)) throw new IOException();
+            } else {
+                var path = Path.Combine(staging, Manifest);
+                using var bytes = new MemoryStream(manifest);
+                stage.Write(path, bytes, Convert.ToHexString(SHA256.HashData(manifest)));
+                if (!File.ReadAllBytes(path).SequenceEqual(manifest)) throw new IOException();
             }
-            if (!File.ReadAllBytes(path).SequenceEqual(manifest)) throw new IOException();
+            Directory.Move(staging, destination);
+        } catch {
+            stage.Rollback();
+            throw;
         }
-        Directory.Move(staging, destination);
     }
 
     public static string Save(string root, string parent)
@@ -104,6 +157,22 @@ internal static class LibraryBackup
                 try { action(); } catch (IOException) { return; }
                 throw new InvalidOperationException();
             }
+            // Library is copied first. A locked download must not strand that copy.
+            using (File.Create(Path.Combine(restored, "Downloads", "locked-" + Guid.NewGuid().ToString("N"))))
+                Refused(() => Save(restored, scratch));
+            if (Directory.EnumerateFileSystemEntries(scratch, "*.partial").Any()) throw new IOException();
+
+            var mixed = new Staging(Path.Combine(scratch, "mixed.partial"));
+            mixed.Create(mixed.Root);
+            var changed = Path.Combine(mixed.Root, "changed");
+            using (var bytes = new MemoryStream([1]))
+                mixed.Write(changed, bytes, Convert.ToHexString(SHA256.HashData(new byte[] { 1 })));
+            File.WriteAllText(changed, "edited");
+            var unknown = Path.Combine(mixed.Root, "unknown");
+            File.WriteAllText(unknown, "keep");
+            mixed.Rollback();
+            if (File.ReadAllText(changed) != "edited" || File.ReadAllText(unknown) != "keep") throw new IOException();
+
             Refused(() => Restore(backup, restored));
             Refused(() => Save(root, Path.Combine(root, "Library")));
             File.WriteAllText(Path.Combine(backup, "Downloads", "extra"), "unexpected");
