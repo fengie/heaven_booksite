@@ -136,6 +136,34 @@ test('edition comparison wraps long chapter titles on narrow screens', { timeout
   }
   await interrupted.close();
 
+  // Returning to the opening text during a save is a new edit once the POST commits.
+  for (const lostReply of [false, true]) {
+    const reverting = await context.newPage();
+    await reverting.setViewportSize({ width: lostReply ? 360 : 1280, height: 800 });
+    await reverting.goto('/studio?chapter=interrupted');
+    const field = reverting.getByLabel('Chapter text');
+    const previous = await field.inputValue();
+    const sent = lostReply ? 'Committed without reply.' : 'Committed before undo.';
+    const guarded = () => reverting.evaluate(() =>
+      !window.dispatchEvent(new Event('beforeunload', { cancelable: true })));
+    let protectedDuringSave;
+    await reverting.route(origin + '/studio', async route => {
+      await field.fill(previous);
+      protectedDuringSave = await guarded();
+      if (!lostReply) return route.continue();
+      assert.equal((await route.fetch({ maxRedirects: 0 })).status(), 303);
+      await route.abort('connectionreset');
+    });
+    await field.fill(sent);
+    await reverting.getByRole('button', { name: 'Save draft', exact: true }).click();
+    await reverting.getByText(lostReply ? /Connection interrupted/ : /edited during the request/).waitFor();
+    assert.equal(await field.inputValue(), previous);
+    assert.ok((await (await context.request.get('/studio?chapter=interrupted')).text()).includes(sent));
+    assert.equal(protectedDuringSave, true, 'close must protect a pending undo');
+    assert.equal(await guarded(), true, 'close must protect a reverted draft after a write');
+    await reverting.close();
+  }
+
   const concurrent = await context.newPage();
   await concurrent.goto('/studio?chapter=interrupted');
   const body = concurrent.getByLabel('Chapter text');
@@ -166,6 +194,8 @@ test('edition comparison wraps long chapter titles on narrow screens', { timeout
   await confirmed.getByRole('button', { name: 'Save draft', exact: true }).click();
   await confirmed.getByText('Draft saved.', { exact: true }).waitFor({ timeout: 5000 });
   assert.equal(navigations, 0);
+  assert.equal(await confirmed.evaluate(() =>
+    window.dispatchEvent(new Event('beforeunload', { cancelable: true }))), true);
   assert.equal(await confirmedText.inputValue(), 'Confirmed once.');
   await confirmedText.fill('Next edit.');
   assert.equal(await confirmed.evaluate(() =>
