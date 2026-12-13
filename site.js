@@ -653,19 +653,30 @@ function bindStudioList() {
   }
 }
 bindStudio();
-const themes = ['paper', 'ink'];
-const applyTheme = value => {
-  if (themes.includes(value)) document.documentElement.dataset.theme = value;
-  else delete document.documentElement.dataset.theme;
-};
-const preferredTheme = prefs.get('sdh-theme');
-applyTheme(preferredTheme);
-const theme = document.querySelector('[data-reading-theme]');
+// Use the existing reader preference everywhere, including the offline shelf.
+const theme = document.querySelector('[data-reading-theme]') ?? document.querySelector('[data-app-theme]');
+const deviceTheme = matchMedia('(prefers-color-scheme: dark)');
+function applyTheme(value) {
+  const mode = ['paper', 'ink'].includes(value) ? value : 'device';
+  if (mode === 'device') delete document.documentElement.dataset.theme;
+  else document.documentElement.dataset.theme = mode;
+  if (theme) theme.value = mode;
+  const tint = document.querySelector('meta[name="theme-color"]');
+  if (tint) tint.content = getComputedStyle(document.documentElement).getPropertyValue('--page').trim();
+}
+applyTheme(prefs.get('sdh-theme'));
 if (theme) {
-  theme.value = themes.includes(preferredTheme) ? preferredTheme : 'device';
+  theme.hidden = false;
   theme.addEventListener('change', () => {
     applyTheme(theme.value);
     prefs.set('sdh-theme', theme.value);
+  });
+  deviceTheme.addEventListener('change', () => applyTheme(theme.value));
+  window.addEventListener('storage', event => {
+    if (event.key === 'sdh-theme' || event.key === null) applyTheme(prefs.get('sdh-theme'));
+  });
+  window.addEventListener('pageshow', event => {
+    if (event.persisted) applyTheme(prefs.get('sdh-theme'));
   });
 }
 // Keep the library shortcut global. A novel's own index can also resume

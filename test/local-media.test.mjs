@@ -212,5 +212,20 @@ test('ink design fits phone and desktop and honors reduced motion', {
   t.after(() => browser.close());
   const page = await browser.newPage({ baseURL: app.origin, extraHTTPHeaders: { 'x-booksite-device': key } });
   page.setDefaultTimeout(7000);
+  await page.emulateMedia({ colorScheme: 'light' });
   await checkInk(page);
+  const picker = page.getByLabel('Appearance', { exact: true });
+  const scheme = () => page.locator('html').evaluate(el => getComputedStyle(el).colorScheme);
+  for (const [mode, device, expected] of [['ink', 'light', 'dark'], ['paper', 'dark', 'light'], ['device', 'dark', 'dark']]) {
+    await page.emulateMedia({ colorScheme: device });
+    await picker.selectOption(mode);
+    for (const path of ['/local', '/', '/studio', '/profile', '/studio/profile']) {
+      await page.goto(path);
+      assert.equal(await picker.inputValue(), mode);
+      assert.equal(await scheme(), expected);
+      assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), path);
+    }
+  }
+  await page.emulateMedia({ colorScheme: 'light' });
+  assert.equal(await scheme(), 'light');
 });
