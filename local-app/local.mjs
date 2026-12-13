@@ -35,6 +35,7 @@ export async function startLocal(root, key, port = 0, { ffmpeg, fetchImpl } = {}
   if (!/^[a-f0-9]{64}$/.test(key)) throw Error('Session');
   const shelf = join(root, 'Downloads');
   await mkdir(shelf, { recursive: true });
+  await mkdir(join(root, 'Library'), { recursive: true, mode: 0o700 });
   const server = createServer();
   const token = randomBytes(32).toString('base64url');
   await once(server.listen(port, '127.0.0.1'), 'listening');

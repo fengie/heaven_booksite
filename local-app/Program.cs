@@ -14,6 +14,23 @@ internal static class Program
         using var instance = new Mutex(true, "Local\\HeavenBooksiteLocal" + (test ? "-test" : ""), out var first);
         if (!first && test) { Environment.ExitCode = 1; return; }
         if (!first) { MessageBox.Show("Booksite Local is already open."); return; }
+        if (args.SequenceEqual(new[] { "--restore" })) {
+            var root = LibraryWindow.Home;
+            if (Path.Exists(root)) {
+                MessageBox.Show("Library already exists. Move the closed BooksiteLocal folder to a private location before restoring.", "Booksite");
+                return;
+            }
+            using var picker = new FolderBrowserDialog { Description = "Choose your own trusted Booksite backup folder" };
+            if (picker.ShowDialog() != DialogResult.OK) return;
+            try {
+                Directory.CreateDirectory(Path.GetDirectoryName(root)!);
+                LibraryBackup.Restore(picker.SelectedPath, root);
+            } catch {
+                MessageBox.Show("Restore failed. Check the backup, drive and free space. No existing library was replaced.", "Booksite");
+                Environment.ExitCode = 1;
+                return;
+            }
+        }
         using var window = new LibraryWindow(test);
         Application.Run(window);
     }
@@ -27,7 +44,9 @@ sealed class LibraryWindow : Form
     readonly WebView2 web = new() { Dock = DockStyle.Fill, DefaultBackgroundColor = Paper };
     readonly ToolStrip bar = new() { GripStyle = ToolStripGripStyle.Hidden, Padding = new Padding(8, 6, 8, 6), Enabled = false };
     readonly Process backend = new();
+    public static string Home => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Heaven", "BooksiteLocal");
     readonly string root;
+    string? backupParent;
     readonly bool test;
     string key = "";
     bool closing, checking;
@@ -38,7 +57,7 @@ sealed class LibraryWindow : Form
     {
         test = testing;
         root = test ? Directory.CreateTempSubdirectory("booksite-check-").FullName :
-            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Heaven", "BooksiteLocal");
+            Home;
         Text = "Heaven Booksite  ·  On this device";
         Size = new Size(1200, 840);
         StartPosition = FormStartPosition.CenterScreen;
@@ -61,11 +80,31 @@ sealed class LibraryWindow : Form
         bar.Items.Add("Download URL", null, async (_, _) => await Import(true));
         bar.Items.Add("Online", null, (_, _) => OpenOnline());
         bar.Items.Add("Storage", null, (_, _) => Process.Start(new ProcessStartInfo(root) { UseShellExecute = true }));
+        bar.Items.Add("Back up and close...", null, (_, _) => {
+            using var picker = new FolderBrowserDialog {
+                Description = "Choose a private local folder outside Booksite. The unencrypted backup includes drafts, media, downloads and accounts. Avoid shared or synced folders."
+            };
+            if (picker.ShowDialog(this) != DialogResult.OK) return;
+            backupParent = picker.SelectedPath;
+            Close();
+        });
         Shown += async (_, _) => await Start();
         FormClosed += (_, _) => {
             closing = true;
             if (key.Length > 0 && !backend.HasExited) backend.StandardInput.Close();
-            backend.Dispose();
+            try {
+                if (backupParent != null || (test && Environment.ExitCode == 0)) {
+                    if (!backend.WaitForExit(15000) || backend.ExitCode != 0) throw new IOException();
+                    if (test) LibraryBackup.SelfTest(root);
+                    else {
+                        var saved = LibraryBackup.Save(root, backupParent!);
+                        MessageBox.Show("Verified backup saved in " + saved, "Booksite");
+                    }
+                }
+            } catch {
+                Environment.ExitCode = 1;
+                if (!test) MessageBox.Show("Backup failed. Your library is still in place. Check the drive and free space. Keep any .partial folders private.", "Booksite");
+            } finally { backend.Dispose(); }
         };
     }
     // WinForms disposal bypasses page navigation. Ask the same editor guards
@@ -99,6 +138,12 @@ sealed class LibraryWindow : Form
                 foreach (var form in enabled) if (!form.IsDisposed) form.Enabled = true;
             }
             if (window.IsDisposed) { checking = false; return; }
+            if ((pending || unknown) && backupParent != null) {
+                backupParent = null;
+                checking = false;
+                MessageBox.Show(window, "Save your edits before backing up. Booksite remains open.", "Booksite");
+                return;
+            }
             if (pending || unknown) {
                 if (test) {
                     if (unknown || pages != 4) { checking = false; Fail("Unexpected editor state."); return; }
