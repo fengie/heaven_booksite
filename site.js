@@ -313,12 +313,12 @@ function insertPassage(editor, position, text, status) {
   } catch {
     // Check the actual edit before advising the author to paste manually.
   }
+  document.querySelector('[data-comparison-error]')?.remove();
   if (editor.value === expected) return true;
-  console.error('Booksite comparison insertion failed');
-  status.setAttribute('role', 'alert');
   status.textContent = editor.value === original
-    ? 'ERROR. Could not insert the selection. Copy and paste it manually.'
-    : 'ERROR. The inserted text differs. Review the edit before saving.';
+    ? 'Could not insert the selection. Copy and paste it manually.'
+    : 'The inserted text differs. Review the edit before saving.';
+  reportSessionFailure('comparison', 'insert', status.textContent, editor);
   return false;
 }
 
@@ -384,6 +384,7 @@ if (comparison) {
     button.addEventListener('click', async () => {
       if (loading) return;
       loading = true;
+      document.querySelector('[data-comparison-error]')?.remove();
       status.textContent = '';
       try {
         const { compareChapterParagraphs } = await import('/chapter-differences.mjs');
@@ -405,6 +406,7 @@ if (comparison) {
         result.scrollTop = 0;
       } catch {
         status.textContent = 'The paragraph comparison could not open. Try again.';
+        reportSessionFailure('comparison', 'preview', status.textContent, button);
       } finally {
         loading = false;
       }
@@ -1100,34 +1102,43 @@ function bindStudio() {
 function reportStorageFailure(action) {
   if (storageReported) return;
   storageReported = true;
-  const id = Array.from(crypto.getRandomValues(new Uint8Array(6)),
-    byte => byte.toString(16).padStart(2, '0')).join('');
-  const record = JSON.stringify({ utc: new Date().toISOString(), id, action });
-  console.error('Booksite storage', record);
-  const detail = document.createElement('small');
-  try {
-    sessionStorage.setItem('booksite-last-storage-error', record);
-    detail.textContent = 'Reference ' + id;
-  } catch {
-    detail.textContent = 'Session log unavailable. Console reference ' + id;
-  }
-  const panel = document.createElement('div');
-  panel.dataset.storageError = '';
-  panel.setAttribute('role', 'alert');
-  const heading = document.createElement('strong');
-  heading.textContent = 'ERROR';
   const message = {
     read: 'Booksite could not load your reading position or preferences.',
     write: 'Your reading position or preferences may not be saved.',
     'comparison-read': 'Booksite could not restore your comparison position.',
     'comparison-write': 'Your comparison position and linked scrolling may not be saved.'
   }[action];
+  reportSessionFailure('storage', action, message + ' Check browser storage and free space.');
+}
+
+function reportSessionFailure(category, action, message, target) {
+  const attribute = 'data-' + category + '-error';
+  document.querySelector('[' + attribute + ']')?.remove();
+  const id = Array.from(crypto.getRandomValues(new Uint8Array(6)),
+    byte => byte.toString(16).padStart(2, '0')).join('');
+  const record = JSON.stringify({ utc: new Date().toISOString(), id, action });
+  console.error('Booksite ' + category, record);
+  const detail = document.createElement('small');
+  try {
+    sessionStorage.setItem('booksite-last-' + category + '-error', record);
+    detail.textContent = 'Reference ' + id;
+  } catch {
+    detail.textContent = 'Session log unavailable. Console reference ' + id;
+  }
+  const panel = document.createElement('div');
+  panel.setAttribute(attribute, '');
+  panel.setAttribute('role', 'alert');
+  const heading = document.createElement('strong');
+  heading.textContent = 'ERROR';
   const dismiss = document.createElement('button');
   dismiss.type = 'button';
   dismiss.className = 'button';
   dismiss.textContent = 'Dismiss';
-  dismiss.addEventListener('click', () => panel.remove());
-  panel.append(heading, message + ' Check browser storage and free space.', detail, dismiss);
+  dismiss.addEventListener('click', () => {
+    panel.remove();
+    target?.focus();
+  });
+  panel.append(heading, message, detail, dismiss);
   document.body.append(panel);
 }
 const prefs = {
