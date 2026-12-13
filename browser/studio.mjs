@@ -228,6 +228,21 @@ test('edition comparison wraps long chapter titles on narrow screens', { timeout
   assert.equal(await body.inputValue(), 'Newer typing.');
   assert.equal(await save.isEnabled(), true);
   assert.match(await (await context.request.get('/studio?chapter=interrupted')).text(), /Sent text/);
+  assert.equal(await concurrent.evaluate(() =>
+    window.dispatchEvent(new Event('beforeunload', { cancelable: true }))), false);
+  await concurrent.unroute(origin + '/studio');
+  await body.focus();
+  await body.evaluate(node => node.setSelectionRange(2, 6, 'backward'));
+  await body.press('Control+s');
+  await concurrent.getByText('Draft saved.', { exact: true }).waitFor({ timeout: 4000 });
+  assert.equal(await concurrent.locator('[data-chapter-conflict]').count(), 0);
+  assert.match(await (await context.request.get(address)).text(), /Newer typing/);
+  assert.equal(await concurrent.evaluate(() =>
+    window.dispatchEvent(new Event('beforeunload', { cancelable: true }))), true);
+  assert.deepEqual(await body.evaluate(node =>
+    [document.activeElement === node, node.selectionStart, node.selectionEnd, node.selectionDirection]),
+    [true, 2, 6, 'backward']);
+  assert.equal((await context.request.get('/read/interrupted')).status(), 404);
   await concurrent.close();
 
   const confirmed = await context.newPage();
@@ -280,7 +295,7 @@ test('edition comparison wraps long chapter titles on narrow screens', { timeout
     await recovery.setViewportSize({ width, height: 800 });
     await recovery.getByText('Review previous draft', { exact: true }).click();
     await recovery.getByText('Compare with current draft', { exact: true }).click();
-    assert.match(await recovery.getByLabel('Chapter text').inputValue(), /Sent text/);
+    assert.equal(await recovery.getByLabel('Chapter text').inputValue(), 'Newer typing.');
     assert.equal(await recovery.getByRole('button', { name: 'Publish chapter' }).count(), 0);
     assert.ok(await recovery.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
     if (width === 320) {
