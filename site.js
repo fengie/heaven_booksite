@@ -321,13 +321,20 @@ function bindEditor() {
         signal: AbortSignal.timeout(30000)
       });
       const html = await response.text();
-      if (pendingReads || new URLSearchParams(new FormData(form)).toString() !== original) {
+      const currentData = new URLSearchParams(new FormData(form));
+      const edited = currentData.toString() !== original;
+      currentData.set('body', data.get('body'));
+      const expected = new URL(saved);
+      expected.searchParams.set('status', intent);
+      const confirmed = response.ok && response.redirected && response.url === expected.href;
+      // Advance only an ordinary, existing draft whose only later edit was typing.
+      // Never adopt a revision from a conflict, a failed redirect or another writer.
+      if (pendingReads || (edited && (!confirmed || intent !== 'draft' || isUnsavedCopy ||
+          !data.get('revision') || currentData.toString() !== original))) {
         check('You edited during the request. Your latest changes are still here. Check before saving again.');
         return;
       }
-      const expected = new URL(saved);
-      expected.searchParams.set('status', intent);
-      if (response.ok && response.redirected && response.url === expected.href) {
+      if (confirmed) {
         // Use the confirmed response directly. A second navigation can fail offline.
         const result = new DOMParser().parseFromString(html, 'text/html');
         const main = result.querySelector('main#main');
@@ -345,13 +352,31 @@ function bindEditor() {
           check('The saved chapter could not be matched to this edit. Your text is still here.');
           return;
         }
+        if (edited) {
+          form.elements.revision.value = returned.get('revision');
+          initialValues[fieldNames.indexOf('body')] = returned.get('body');
+          feedback.textContent = changed()
+            ? 'Draft saved. You edited during the request. Save again to keep the latest changes.'
+            : 'Draft saved.';
+          return;
+        }
+        const cursor = intent === 'draft' && document.activeElement === editor
+          ? [editor.selectionStart, editor.selectionEnd, editor.selectionDirection, editor.scrollTop, window.scrollY]
+          : null;
         history.replaceState(null, '', expected);
         document.querySelector('main#main').replaceWith(main);
         document.title = result.title;
         window.removeEventListener('beforeunload', guard);
         window.removeEventListener('pageshow', syncGuard);
         bindStudio();
-        window.scrollTo(0, 0);
+        if (cursor) {
+          const next = savedForm.elements.body;
+          const offset = editor.value.length - editor.value.trimStart().length;
+          next.focus({ preventScroll: true });
+          next.setSelectionRange(Math.max(0, cursor[0] - offset), Math.max(0, cursor[1] - offset), cursor[2]);
+          next.scrollTop = cursor[3];
+          window.scrollTo(0, cursor[4]);
+        } else window.scrollTo(0, 0);
         return;
       }
       if (response.status === 409 && data.get('revision')) {
@@ -388,6 +413,16 @@ function bindEditor() {
     }
   };
   const discard = () => window.removeEventListener('beforeunload', guard);
+  if (form.hasAttribute('data-chapter-editor')) {
+    const draft = form.querySelector('button[name="intent"][value="draft"]');
+    draft.setAttribute('aria-keyshortcuts', 'Control+S Meta+S');
+    editor.addEventListener('keydown', event => {
+      if (!(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey ||
+          event.isComposing || event.key.toLowerCase() !== 's') return;
+      event.preventDefault();
+      if (!event.repeat && !saving && !draft.disabled) form.requestSubmit(draft);
+    });
+  }
   form.addEventListener('input', syncGuard);
   form.addEventListener('change', syncGuard);
   form.addEventListener('submit', event => {
