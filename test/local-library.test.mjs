@@ -295,7 +295,8 @@ test('offline files reject invalid paths, duplicate identities and executable fi
   assert.equal(parse([chapter]).chapters[0].script, undefined);
 });
 
-test('native self-test uses a separate loopback listener and device key', { timeout: 15000 }, async t => {
+for (const mode of ['--self-test', '--recovery'])
+test('native ' + mode + ' uses a separate loopback listener and device key', { timeout: 15000 }, async t => {
   const root = await mkdtemp(join(tmpdir(), 'booksite-port-'));
   // Occupy the ordinary port when no desktop app is already listening.
   const listener = createServer();
@@ -305,7 +306,7 @@ test('native self-test uses a separate loopback listener and device key', { time
   } catch (error) {
     if (error.code !== 'EADDRINUSE') throw error;
   }
-  const child = spawn(process.execPath, [fileURLToPath(new URL('../local-app/local.mjs', import.meta.url)), root, '--self-test'],
+  const child = spawn(process.execPath, [fileURLToPath(new URL('../local-app/local.mjs', import.meta.url)), root, mode],
     { windowsHide: true, timeout: 12000, stdio: ['pipe', 'pipe', 'ignore'] });
   const exited = once(child, 'exit');
   t.after(async () => {
@@ -320,7 +321,17 @@ test('native self-test uses a separate loopback listener and device key', { time
   assert.ok(Number.isInteger(port) && port > 0 && port <= 65535 && port !== 41873);
   const url = 'http://127.0.0.1:' + port + '/studio';
   assert.equal((await fetch(url)).status, 403);
-  assert.equal((await fetch(url, { headers: { 'x-booksite-device': key } })).status, 200);
+  const peerKey = randomBytes(32).toString('hex');
+  const peer = await startLocal(join(root, 'peer'), peerKey);
+  try {
+    const open = (target, device) => fetch(target, { headers: { 'x-booksite-device': device } });
+    assert.equal((await open(url, peerKey)).status, 403);
+    assert.equal((await open(peer.origin + '/studio', key)).status, 403);
+    assert.equal((await open(peer.origin + '/studio', peerKey)).status, 200);
+    assert.equal((await open(url, key)).status, 200);
+  } finally {
+    await new Promise(done => peer.server.close(done));
+  }
   child.stdin.end();
   assert.equal((await exited)[0], 0);
 });
