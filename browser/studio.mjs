@@ -152,6 +152,14 @@ test('scene order is reversible and only an explicit draft save persists it', as
   await page.getByText('Draft saved.', { exact: true }).waitFor();
   const guarded = () => page.evaluate(() => !window.dispatchEvent(new Event('beforeunload', { cancelable: true })));
   const menu = page.getByText('Reorder scenes', { exact: true });
+  const scenePicker = page.locator('[data-scene-order] select');
+  await menu.click();
+  await scenePicker.selectOption({ index: 1 });
+  await page.locator('[data-earlier]').click();
+  await body.press('Control+z');
+  assert.equal(await body.inputValue(), original);
+  // A delayed toggle must not expose an old selection before refresh.
+  assert.equal(await scenePicker.locator('option').count(), 0);
   await body.press('Control+End');
   await body.pressSequentially('!');
   await menu.click();

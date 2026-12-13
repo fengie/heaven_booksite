@@ -559,6 +559,7 @@ function bindSceneOrder(panel, editor) {
     earlier.disabled = picker.selectedIndex <= 0;
     later.disabled = picker.selectedIndex < 0 || picker.selectedIndex >= ranges.length - 1;
     if (join) join.disabled = earlier.disabled;
+    if (split) split.disabled = !ranges.length;
     undo.disabled = !edits.length;
     undo.textContent = 'Undo ' + (edits.at(-1)?.kind ?? 'move');
     picker.disabled = !ranges.length;
@@ -681,9 +682,14 @@ function bindSceneOrder(panel, editor) {
     refresh();
   });
   editor.addEventListener('input', () => {
-    if (editingScene || editor.value === text) return;
+    if (editingScene || text === undefined || editor.value === text) return;
+    // The details toggle runs asynchronously. Never allow a selection
+    // against old offsets while the panel is reopening.
+    text = undefined;
+    ranges = [];
+    picker.replaceChildren();
     edits.length = 0;
-    undo.disabled = true;
+    controls();
     panel.open = false;
   });
   picker.addEventListener('change', controls);
