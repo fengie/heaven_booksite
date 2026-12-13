@@ -249,8 +249,35 @@ test('edition comparison wraps long chapter titles on narrow screens', { timeout
     await route.abort('connectionreset');
   });
   for (const [index, name] of ['Publish chapter', 'Save draft'].entries()) {
+    await interrupted.setViewportSize(index ? { width: 320, height: 560 } : { width: 1280, height: 800 });
+    await interrupted.emulateMedia({ colorScheme: index ? 'dark' : 'light' });
+    if (index) await interrupted.evaluate(() => {
+      const write = Storage.prototype.setItem;
+      Storage.prototype.setItem = function(key, value) {
+        if (key === 'booksite-last-save-error') throw new Error('Storage refused');
+        return write.call(this, key, value);
+      };
+    });
     await interrupted.getByRole('button', { name, exact: true }).click();
     await interrupted.getByText(/Connection interrupted/).waitFor({ timeout: 5000 });
+    await interrupted.evaluate(() => window.scrollTo(0, 0));
+    const alert = interrupted.locator('[data-save-status][role="alert"]');
+    await alert.getByText('ERROR', { exact: true }).waitFor({ timeout: 2000 });
+    const box = await alert.boundingBox();
+    assert.ok(box.x >= 0 && box.y >= 0 && box.x + box.width <= interrupted.viewportSize().width &&
+      box.y + box.height <= interrupted.viewportSize().height);
+    if (index) assert.match(await alert.innerText(), /log could not be saved/);
+    else {
+      const record = await interrupted.evaluate(() => JSON.parse(localStorage.getItem('booksite-last-save-error')));
+      assert.deepEqual(Object.keys(record).sort(), ['action', 'id', 'reason', 'utc']);
+      assert.equal(record.action, 'publish');
+      assert.equal(record.reason, 'connection');
+      assert.match(record.id, /^[a-f0-9]{12}$/);
+      assert.ok((await alert.innerText()).includes(record.id));
+      assert.ok(Number.isFinite(Date.parse(record.utc)));
+    }
+    await alert.getByRole('button', { name: 'Dismiss' }).click();
+    assert.equal(await alert.count(), 0);
     assert.equal(interrupted.url(), origin + '/studio');
     assert.equal(await text.inputValue(), 'Private wording.');
     assert.equal(await interrupted.evaluate(() =>
