@@ -303,18 +303,23 @@ if (writingForms.length || pendingRecovery.size) {
 
 // Unlike setRangeText, the browser's insertText command participates in
 // native Undo/Redo and fires input for the unsaved-work guard.
+function replaceInHistory(editor, start, end, replacement, focusOptions) {
+  const expected = editor.value.slice(0, start) + replacement + editor.value.slice(end);
+  editor.focus(focusOptions);
+  editor.setSelectionRange(start, end);
+  try {
+    if (document.activeElement === editor) document.execCommand('insertText', false, replacement);
+  } catch {
+    // The resulting text is authoritative even if the command throws.
+  }
+  return editor.value === expected;
+}
+
 function insertPassage(editor, position, text, status) {
   const original = editor.value;
-  const expected = original.slice(0, position) + text + original.slice(position);
-  editor.focus();
-  editor.setSelectionRange(position, position);
-  try {
-    if (document.activeElement === editor) document.execCommand('insertText', false, text);
-  } catch {
-    // Check the actual edit before advising the author to paste manually.
-  }
+  const inserted = replaceInHistory(editor, position, position, text);
   document.querySelector('[data-comparison-error]')?.remove();
-  if (editor.value === expected) return true;
+  if (inserted) return true;
   status.textContent = editor.value === original
     ? 'Could not insert the selection. Copy and paste it manually.'
     : 'The inserted text differs. Review the edit before saving.';
@@ -554,6 +559,7 @@ function bindSceneOrder(panel, editor) {
     earlier.disabled = picker.selectedIndex <= 0;
     later.disabled = picker.selectedIndex < 0 || picker.selectedIndex >= ranges.length - 1;
     if (join) join.disabled = earlier.disabled;
+    if (split) split.disabled = !ranges.length;
     undo.disabled = !edits.length;
     undo.textContent = 'Undo ' + (edits.at(-1)?.kind ?? 'move');
     picker.disabled = !ranges.length;
@@ -579,13 +585,36 @@ function bindSceneOrder(panel, editor) {
     status.textContent = 'The text changed. Select the scene again.';
     return false;
   }
-  function replace(start, end, replacement, index, message) {
-    editor.setRangeText(replacement, start, end, 'start');
+  let editingScene = false;
+  function replace(start, end, replacement, index, message, inverse) {
+    const control = document.activeElement;
+    const selection = [editor.selectionStart, editor.selectionEnd];
+    // Native input still reaches the draft guard. Only suppress our own
+    // panel reset during the synchronous command, never during keyboard Undo.
+    editingScene = true;
+    let applied;
+    try {
+      applied = replaceInHistory(editor, start, end, replacement, { preventScroll: true });
+    } finally {
+      editingScene = false;
+    }
+    document.querySelector('[data-scene-error]')?.remove();
+    if (!applied) {
+      if (editor.value === text) editor.setSelectionRange(...selection);
+      else {
+        edits.length = 0;
+        refresh();
+      }
+      status.textContent = 'Could not verify the scene edit. Review the text before saving.';
+      reportSessionFailure('scene', 'edit', status.textContent, editor);
+      return;
+    }
+    if (inverse) edits.push(inverse);
+    else edits.pop();
     refresh(index);
     editor.setSelectionRange(ranges[index].from, ranges[index].from);
-    editor.dispatchEvent(new Event('input', { bubbles: true }));
     status.textContent = message + ' Scene ' + (index + 1) + ' of ' + ranges.length + '.';
-    if (panel.querySelector(':disabled:focus') || document.activeElement === document.body) picker.focus();
+    (control?.disabled ? picker : control)?.focus({ preventScroll: true });
   }
   function swap(from, to, reversing = false) {
     if (!current()) return;
@@ -601,8 +630,8 @@ function bindSceneOrder(panel, editor) {
       status.textContent = 'The opening stars would become a scene break. Edit that paragraph first.';
       return;
     }
-    if (!reversing) edits.push({ kind: 'move', from: to, to: from });
-    replace(left.from, right.to, replacement, to, reversing ? 'Move undone.' : 'Moved.');
+    replace(left.from, right.to, replacement, to, reversing ? 'Move undone.' : 'Moved.',
+      reversing ? null : { kind: 'move', from: to, to: from });
   }
   jump?.addEventListener('click', () => {
     if (!current()) return;
@@ -626,8 +655,8 @@ function bindSceneOrder(panel, editor) {
       return;
     }
     const start = paragraph.from;
-    edits.push({ kind: 'split', start, end: start + marker.length, original: '', index });
-    replace(start, start, marker, index + 1, 'Scene split.');
+    replace(start, start, marker, index + 1, 'Scene split.',
+      { kind: 'split', start, end: start + marker.length, original: '', index });
   });
   join?.addEventListener('click', () => {
     if (!current()) return;
@@ -635,12 +664,12 @@ function bindSceneOrder(panel, editor) {
     if (index < 1) return;
     const start = ranges[index - 1].to;
     const end = ranges[index].from;
-    edits.push({ kind: 'join', start, end: start + 2, original: text.slice(start, end), index });
-    replace(start, end, '\n\n', index - 1, 'Scenes joined.');
+    replace(start, end, '\n\n', index - 1, 'Scenes joined.',
+      { kind: 'join', start, end: start + 2, original: text.slice(start, end), index });
   });
   undo.addEventListener('click', () => {
     if (!current()) return;
-    const edit = edits.pop();
+    const edit = edits.at(-1);
     if (!edit) return;
     if (edit.kind === 'move') swap(edit.from, edit.to, true);
     else replace(edit.start, edit.end, edit.original, edit.index, 'Undone.');
@@ -653,9 +682,14 @@ function bindSceneOrder(panel, editor) {
     refresh();
   });
   editor.addEventListener('input', () => {
-    if (editor.value === text) return;
+    if (editingScene || text === undefined || editor.value === text) return;
+    // The details toggle runs asynchronously. Never allow a selection
+    // against old offsets while the panel is reopening.
+    text = undefined;
+    ranges = [];
+    picker.replaceChildren();
     edits.length = 0;
-    undo.disabled = true;
+    controls();
     panel.open = false;
   });
   picker.addEventListener('change', controls);
