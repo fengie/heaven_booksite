@@ -10,6 +10,8 @@ const author = 'YouHui WuGui';
 const safe = value => String(value ?? '').replace(/[&<>"']/g, character =>
   ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[character]);
 
+const themeOptions = '<option value="device">Follow device</option><option value="paper">Light</option><option value="ink">Dark</option>';
+
 export function layout(page, content, links, studio = false) {
   const link = (label, url) => url ? `<a href="${safe(url)}" rel="noopener noreferrer">${label}</a>` : '';
   return `<!doctype html>
@@ -22,7 +24,7 @@ ${studio ? '<meta name="robots" content="noindex,nofollow">' : ''}
 <meta name="theme-color" content="#eee7da"><script src="/site.js" defer></script></head>
 <body><a class="skip" href="#main">Skip to content</a>
 <header class="mast"><a class="brand" href="/" aria-label="Shattered Dao Heart home"><span lang="zh">心</span> Shattered Dao Heart</a>
-<nav aria-label="Main"><a href="/novels">Novels</a><a href="${bookUrl(links.novel)}">Chapters</a><a href="/profile">Profile</a>${links.accounts ? '<a href="/account">Account</a>' : ''}${link('Patreon', links.patreon)}${link('Author links', links.author)}</nav></header>
+<nav aria-label="Main"><a href="/novels">Novels</a><a href="${bookUrl(links.novel)}">Chapters</a><a href="/profile">Profile</a>${links.accounts ? '<a href="/account">Account</a>' : ''}${link('Patreon', links.patreon)}${link('Author links', links.author)}<select data-app-theme aria-label="Appearance" hidden>${themeOptions}</select></nav></header>
 <main id="main">${content}</main>
 <footer class="foot"><a href="/">Shattered Dao Heart</a><a href="/install">Install app</a><a href="/studio">Author studio</a></footer>
 </body></html>`;
@@ -483,7 +485,7 @@ const readingControls = `<div class="reading-controls" role="group" aria-label="
 <option value="regular">Regular</option><option value="large">Large</option><option value="largest">Largest</option>
 </select></label>
 <label>Reading theme <select data-reading-theme>
-<option value="device">Follow device</option><option value="paper">Paper</option><option value="ink">Ink</option>
+${themeOptions}
 </select></label></div>`;
 
 function chapterIllustration(chapter, opening) {
