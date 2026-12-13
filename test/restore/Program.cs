@@ -81,5 +81,33 @@ try {
 if (File.ReadAllText(recoveredDraft) != "only in recovery" || File.ReadAllText(draft) != "later" ||
     !LibraryBackup.Compare(backup, args[0]).Matches)
     throw new InvalidOperationException("Recovery isolation failed.");
+// A failed archive must leave the editable recovery in place and retryable.
+var recoveryManifest = Path.Combine(recovery, "booksite-v1.json");
+void MustPreserveCopy()
+{
+    try { LibraryBackup.ArchiveCopy(probe); }
+    catch (IOException) {
+        if (LibraryBackup.ResumeCopy(probe) == recovery && File.ReadAllText(recoveredDraft) == "only in recovery") return;
+    }
+    throw new InvalidOperationException("Failed archive lost the recovery.");
+}
+File.WriteAllText(recoveryManifest, "existing file");
+MustPreserveCopy();
+if (File.ReadAllText(recoveryManifest) != "existing file") throw new InvalidOperationException("Overwrote existing file.");
+File.Delete(recoveryManifest);
+using (File.Open(recoveredDraft, FileMode.Open, FileAccess.Read, FileShare.None)) {
+    try { LibraryBackup.ArchiveCopy(probe); throw new InvalidOperationException("Locked draft archived."); }
+    catch (IOException) { }
+}
+if (Path.Exists(recoveryManifest)) throw new InvalidOperationException("Partial manifest.");
+var browser = Directory.CreateDirectory(Path.Combine(recovery, "Browser"));
+File.WriteAllText(Path.Combine(browser.FullName, "preferences"), "private");
+var archived = LibraryBackup.ArchiveCopy(probe);
+if (Path.Exists(recovery) || !LibraryBackup.Compare(archived, archived).Matches ||
+    !File.Exists(Path.Combine(archived, "Browser", "preferences"))) throw new InvalidOperationException("Archive incomplete.");
+var resumed = LibraryBackup.RestoreCopy(archived, probe);
+if (resumed != recovery || File.ReadAllText(recoveredDraft) != "only in recovery" ||
+    Path.Exists(Path.Combine(resumed, "Browser")) || File.ReadAllText(draft) != "later")
+    throw new InvalidOperationException("Archived draft or privacy boundary lost.");
 LibraryBackup.Restore(backup, Path.Combine(args[1], "restored"));
 using var receipt = File.Open(Path.Combine(AppContext.BaseDirectory, "restore.ok"), FileMode.CreateNew);
