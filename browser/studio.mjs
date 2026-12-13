@@ -158,6 +158,104 @@ async function openChapterStudio(t) {
   return {page, origin, context};
 }
 
+test('pending manuscript files cannot preview old text and cancellation preserves the previous draft', async t => {
+  const {page} = await openChapterStudio(t);
+  await page.getByRole('link', {name:'Manage novels'}).click();
+  await page.getByRole('link', {name:'Import manuscript', exact:true}).click();
+  await page.getByLabel('New novel slug').fill('novel');
+  await page.getByLabel('Novel title').fill('Novel');
+  const source = page.locator('textarea[name=source]');
+  await source.fill('Prologue\n\nEarlier draft.');
+  const posts = [];
+  page.on('request', request => { if (request.method() === 'POST') posts.push(request.url()); });
+  await page.evaluate(() => {
+    File.prototype.arrayBuffer = () => new Promise((_, reject) => { window.failImport = reject; });
+  });
+  await page.getByLabel('Load manuscript files').setInputFiles({
+    name:'slow.txt', mimeType:'text/plain', buffer:Buffer.from('Unreviewed')
+  });
+  await page.getByRole('button', {name:'Preview manuscript'}).click();
+  const cancel = page.getByRole('button', {name:'Cancel import'});
+  assert.ok(await cancel.evaluate(button => button === document.activeElement));
+  assert.equal(posts.length, 0);
+  await page.keyboard.press('Enter');
+  await page.evaluate(() => window.failImport(new Error('late read')));
+  assert.equal(await source.inputValue(), 'Prologue\n\nEarlier draft.');
+  assert.equal(await page.locator('[data-import-error]').count(), 0);
+  assert.equal(await page.evaluate(() => sessionStorage.getItem('booksite-last-import-error')), null);
+  await page.getByRole('button', {name:'Preview manuscript'}).click();
+  await page.locator('[name=proof]').waitFor({state:'attached'});
+  assert.equal(posts.length, 1);
+});
+
+test('superseded manuscript reads cannot block saving or overwrite the replacement', async t => {
+  const {page} = await openChapterStudio(t);
+  const picker = page.getByLabel('Load manuscript file');
+  const editor = page.getByLabel('Chapter text');
+  await page.getByLabel('Chapter URL slug').fill('replacement');
+  await page.evaluate(() => {
+    const read = File.prototype.arrayBuffer;
+    File.prototype.arrayBuffer = function () {
+      if (!this.name.startsWith('slow')) return read.call(this);
+      return new Promise(resolve => {
+        window[this.name] = () => resolve(new TextEncoder().encode('Old text').buffer);
+      });
+    };
+  });
+  const pick = name => picker.setInputFiles({name, mimeType:'text/plain', buffer:Buffer.from('Replacement')});
+  await pick('slow1.txt');
+  await pick('current.txt');
+  await page.getByText(/File loaded into the editor/).waitFor();
+  assert.equal(await editor.inputValue(), 'Replacement');
+  await editor.press('Control+s');
+  await page.getByText('Draft saved.', {exact:true}).waitFor();
+  await pick('slow2.txt');
+  await page.evaluate(() => window['slow1.txt']());
+  await editor.fill('More typing');
+  await editor.press('Control+s');
+  await page.getByText(/Wait for the file to load/).waitFor();
+  await page.getByRole('button', {name:'Cancel import'}).press('Enter');
+  assert.equal(await picker.inputValue(), '');
+  await page.evaluate(() => window['slow2.txt']());
+  assert.equal(await editor.inputValue(), 'More typing');
+  await editor.press('Control+s');
+  await page.getByText('Draft saved.', {exact:true}).waitFor();
+  await page.reload();
+  assert.equal(await editor.inputValue(), 'More typing');
+});
+
+test('manuscript read failure has a private reference and a keyboard retry', async t => {
+  const {page} = await openChapterStudio(t);
+  const errors = [];
+  page.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
+  const picker = page.getByLabel('Load manuscript file');
+  const editor = page.getByLabel('Chapter text');
+  await editor.fill('Private words');
+  await page.evaluate(() => {
+    const read = File.prototype.arrayBuffer;
+    File.prototype.arrayBuffer = function () {
+      File.prototype.arrayBuffer = read;
+      return Promise.reject(new DOMException('Private words private-title.txt', 'NotReadableError'));
+    };
+  });
+  const file = {name:'private-title.txt', mimeType:'text/plain', buffer:Buffer.from('Recovered')};
+  await picker.setInputFiles(file);
+  const alert = page.locator('[data-import-error][role=alert]');
+  await alert.waitFor();
+  assert.equal(await editor.inputValue(), 'Private words');
+  const record = await page.evaluate(() => JSON.parse(sessionStorage.getItem('booksite-last-import-error')));
+  assert.ok((await alert.innerText()).includes(record.id));
+  assert.deepEqual(record.causes, ['NotReadableError']);
+  assert.ok(errors.some(item => item.includes(record.id)));
+  assert.doesNotMatch(errors.join('') + JSON.stringify(record), /private words|private-title/i);
+  await page.keyboard.press('Escape');
+  assert.equal(await alert.count(), 0);
+  page.once('dialog', dialog => dialog.accept());
+  await picker.setInputFiles(file);
+  await page.getByText(/File loaded into the editor/).waitFor();
+  assert.equal(await editor.inputValue(), 'Recovered');
+});
+
 test('lost save acknowledgement retains a private reference even when storage silently drops writes', async t => {
   const {page, origin} = await openChapterStudio(t);
   const messages = [];
