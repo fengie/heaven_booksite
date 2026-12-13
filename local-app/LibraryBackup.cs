@@ -98,6 +98,27 @@ internal static class LibraryBackup
         return entries;
     }
 
+    static void CheckManifest(string root, byte[] entries)
+    {
+        var path = Path.Combine(root, Manifest);
+        if (File.GetAttributes(path).HasFlag(FileAttributes.ReparsePoint)) throw new IOException();
+        using var file = File.OpenRead(path);
+        if (file.Length != entries.Length) throw new IOException();
+        var actual = new byte[entries.Length];
+        file.ReadExactly(actual);
+        if (!actual.AsSpan().SequenceEqual(entries)) throw new IOException();
+    }
+
+    public static int Verify(string backup)
+    {
+        Local(backup);
+        // Reject the wrong folder before walking any potentially large library.
+        if (!File.Exists(Path.Combine(backup, Manifest))) throw new IOException();
+        var entries = Inventory(backup);
+        CheckManifest(backup, JsonSerializer.SerializeToUtf8Bytes(entries));
+        return entries.Values.Count(value => value != "directory");
+    }
+
     static void Transfer(string source, string destination, bool restore)
     {
         var parent = Directory.GetParent(destination)!.FullName;
@@ -107,10 +128,7 @@ internal static class LibraryBackup
             Path.TrimEndingDirectorySeparator(Path.GetFullPath(source)) + Path.DirectorySeparatorChar,
             StringComparison.OrdinalIgnoreCase)) throw new IOException();
         var staging = destination + "." + Guid.NewGuid().ToString("N") + ".partial";
-        var expected = Path.Combine(source, Manifest);
-        if (restore && File.GetAttributes(expected).HasFlag(FileAttributes.ReparsePoint)) throw new IOException();
-        if (restore && !File.ReadAllBytes(expected).SequenceEqual(JsonSerializer.SerializeToUtf8Bytes(Inventory(source))))
-            throw new IOException();
+        if (restore) Verify(source);
         var stage = new Staging(staging);
         try {
             stage.Create(staging);
@@ -119,7 +137,7 @@ internal static class LibraryBackup
                 throw new IOException();
             var manifest = JsonSerializer.SerializeToUtf8Bytes(entries);
             if (restore) {
-                if (!File.ReadAllBytes(expected).SequenceEqual(manifest)) throw new IOException();
+                CheckManifest(source, manifest);
             } else {
                 var path = Path.Combine(staging, Manifest);
                 using var bytes = new MemoryStream(manifest);
@@ -149,6 +167,7 @@ internal static class LibraryBackup
             var original = Inventory(root);
             if (!original.Any(x => x.Value != "directory")) throw new IOException();
             var backup = Save(root, scratch);
+            if (Verify(backup) != original.Values.Count(value => value != "directory")) throw new IOException();
             var restored = Path.Combine(scratch, "restored");
             Restore(backup, restored);
             if (!original.SequenceEqual(Inventory(restored)) || Directory.Exists(Path.Combine(backup, "Browser")))
@@ -173,14 +192,27 @@ internal static class LibraryBackup
             mixed.Rollback();
             if (File.ReadAllText(changed) != "edited" || File.ReadAllText(unknown) != "keep") throw new IOException();
 
+            Refused(() => Verify(restored)); // ordinary library, no manifest
+            var manifest = Path.Combine(backup, Manifest);
+            var bytesBefore = File.ReadAllBytes(manifest);
+            File.AppendAllText(manifest, "x");
+            Refused(() => Verify(backup));
+            File.WriteAllBytes(manifest, bytesBefore);
             Refused(() => Restore(backup, restored));
             Refused(() => Save(root, Path.Combine(root, "Library")));
             File.WriteAllText(Path.Combine(backup, "Downloads", "extra"), "unexpected");
             var failed = Path.Combine(scratch, "invalid");
+            Refused(() => Verify(backup));
             Refused(() => Restore(backup, failed));
             var payload = Path.Combine(backup, original.First(x => x.Value != "directory").Key);
             File.Delete(Path.Combine(backup, "Downloads", "extra"));
+            var contents = File.ReadAllBytes(payload);
+            File.Delete(payload);
+            Refused(() => Verify(backup));
+            File.WriteAllBytes(payload, contents);
+            Verify(backup);
             File.AppendAllText(payload, "changed");
+            Refused(() => Verify(backup));
             Refused(() => Restore(backup, failed));
             if (Path.Exists(failed) || !original.SequenceEqual(Inventory(root))) throw new IOException();
         } finally { Directory.Delete(scratch, true); }

@@ -127,6 +127,29 @@ sealed class LibraryWindow : Form
         bar.Items.Add("Download URL", null, async (_, _) => await Import(true));
         bar.Items.Add("Online", null, (_, _) => OpenOnline());
         bar.Items.Add("Storage", null, (_, _) => Process.Start(new ProcessStartInfo(root) { UseShellExecute = true }));
+        var checkBackup = new ToolStripButton("Check backup...");
+        bar.Items.Add(checkBackup);
+        checkBackup.Click += async (_, _) => {
+            using var picker = new FolderBrowserDialog {
+                Description = "Select your own Booksite backup folder containing booksite-v1.json.",
+                ShowNewFolderButton = false
+            };
+            if (picker.ShowDialog(this) != DialogResult.OK) return;
+            var path = picker.SelectedPath;
+            checkBackup.Enabled = false;
+            checkBackup.Text = "Checking backup...";
+            string message;
+            try {
+                int count = await Task.Run(() => LibraryBackup.Verify(path));
+                message = $"All {count:N0} files in Library and Downloads match the backup manifest. Only restore backups you trust.";
+            } catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException) {
+                message = "Could not verify this backup. Check the selected folder, drive and permissions. Keep your current library in place.";
+            }
+            if (closing || IsDisposed) return;
+            checkBackup.Text = "Check backup...";
+            checkBackup.Enabled = true;
+            MessageBox.Show(this, message, "Booksite");
+        };
         bar.Items.Add("Back up and close...", null, (_, _) => {
             using var picker = new FolderBrowserDialog {
                 Description = "Choose a private local folder outside Booksite. The unencrypted backup includes drafts, media, downloads and accounts. Avoid shared or synced folders."
