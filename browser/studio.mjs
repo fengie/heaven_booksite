@@ -768,6 +768,25 @@ test('edition comparison wraps long chapter titles on narrow screens', { timeout
   assert.equal(await writing.inputValue(), 'First line. Second line.');
   assert.equal(await creating.getByLabel('Title', { exact: true }).inputValue(), '');
   assert.equal((await fetch(origin + '/novels/comparison-edition/read/first-save')).status, 404);
+  // After concurrent typing, reverting the title is itself an unsaved edit.
+  const draftTitle = creating.getByLabel('Title', { exact: true });
+  const canLeave = () => creating.evaluate(() =>
+    window.dispatchEvent(new Event('beforeunload', { cancelable: true })));
+  await draftTitle.fill('Saved title');
+  await creating.route(origin + novelPath, async route => {
+    await writing.fill('Still editing.');
+    await route.continue();
+  }, { times: 1 });
+  await writing.press('Control+s');
+  await creating.getByText(/edited during the request/).waitFor({ timeout: 4000 });
+  await writing.fill('First line. Second line.');
+  await draftTitle.fill('');
+  assert.equal(await canLeave(), false, 'reverting the saved title must warn before leaving');
+  await draftTitle.fill('Saved title');
+  assert.equal(await canLeave(), true, 'all fields match the confirmed revision');
+  await creating.reload();
+  assert.equal(await draftTitle.inputValue(), 'Saved title');
+  assert.equal(await writing.inputValue(), 'First line. Second line.');
   // A second explicit save during the very first write must use the newly
   // confirmed revision. Later keystrokes remain in the live editor only.
   await creating.goto(novelPath);

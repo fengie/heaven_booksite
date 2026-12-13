@@ -726,7 +726,11 @@ function bindEditor() {
             form.elements.slug.readOnly = true;
           }
           form.elements.revision.value = returned.get('revision');
-          initialValues[fieldNames.indexOf('body')] = returned.get('body');
+          // Keep the comparison baseline in sync with the confirmed revision,
+          // including metadata saved while the author continued typing.
+          fieldNames.forEach((name, index) => {
+            initialValues[index] = value(savedForm.elements.namedItem(name));
+          });
           followUp = queuedBody;
           feedback.textContent = changed()
             ? 'Draft saved. You edited during the request. Save again to keep the latest changes.'
