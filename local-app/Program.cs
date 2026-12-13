@@ -6,6 +6,46 @@ using Microsoft.VisualBasic;
 
 internal static class Program
 {
+    static string? ChooseBackup(string root)
+    {
+        string[] copies;
+        try { copies = LibraryBackup.Archives(root); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { copies = []; }
+
+        const int size = 3;
+        for (int start = 0; start < copies.Length;) {
+            var page = new TaskDialogPage {
+                Caption = "Booksite", Heading = "Restore a backup",
+                Text = "Choose an archive you trust. Booksite checks its files before restoring.",
+                DefaultButton = TaskDialogButton.Cancel, AllowCancel = true
+            };
+            var choices = new Dictionary<TaskDialogButton, string>();
+            foreach (var path in copies.Skip(start).Take(size)) {
+                var stamp = path[^48..];
+                var button = new TaskDialogCommandLinkButton(
+                    $"{stamp[..4]}-{stamp[4..6]}-{stamp[6..8]}   {stamp[9..11]}:{stamp[11..13]}:{stamp[13..15]}",
+                    $"Archive {stamp[16..24]}");
+                choices.Add(button, path);
+                page.Buttons.Add(button);
+            }
+            var older = new TaskDialogCommandLinkButton("Older");
+            var newer = new TaskDialogCommandLinkButton("Newer");
+            var browse = new TaskDialogCommandLinkButton("Browse folders");
+            if (start > 0) page.Buttons.Add(newer);
+            if (start + choices.Count < copies.Length) page.Buttons.Add(older);
+            page.Buttons.Add(browse);
+            page.Buttons.Add(TaskDialogButton.Cancel);
+            var selected = TaskDialog.ShowDialog(page);
+            if (choices.TryGetValue(selected, out var copy)) return copy;
+            if (selected == browse) break;
+            if (selected == older) start += size;
+            else if (selected == newer) start -= size;
+            else return null;
+        }
+        using var picker = new FolderBrowserDialog { Description = "Choose your own trusted Booksite backup folder" };
+        return picker.ShowDialog() == DialogResult.OK ? picker.SelectedPath : null;
+    }
+
     [STAThread]
     static void Main(string[] args)
     {
@@ -73,12 +113,12 @@ internal static class Program
                     "You can copy text back to the normal window. Use Restore again to reopen the copy.\n\n" + path,
                     "Booksite", MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
             }
-            using var picker = new FolderBrowserDialog { Description = "Choose your own trusted Booksite backup folder" };
-            if (picker.ShowDialog() != DialogResult.OK) return;
+            var selected = ChooseBackup(root);
+            if (selected == null) return;
             try {
                 Directory.CreateDirectory(Path.GetDirectoryName(root)!);
-                if (separate) recovery = LibraryBackup.RestoreCopy(picker.SelectedPath, root);
-                else LibraryBackup.Restore(picker.SelectedPath, root);
+                if (separate) recovery = LibraryBackup.RestoreCopy(selected, root);
+                else LibraryBackup.Restore(selected, root);
             } catch {
                 MessageBox.Show("Restore failed. Check the backup, drive and free space. No existing library was replaced.", "Booksite");
                 Environment.ExitCode = 1;
