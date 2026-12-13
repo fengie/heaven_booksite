@@ -2,7 +2,7 @@ import { createServer } from 'node:http';
 import { createHash, randomBytes } from 'node:crypto';
 import { lstat, mkdir, readFile, readdir, writeFile, link, unlink } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
-import { desktopDrive } from './drive.mjs';
+import { desktopDrive, InvalidDesktopClient } from './drive.mjs';
 import { encodeShort } from './video.mjs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { once } from 'node:events';
@@ -131,15 +131,21 @@ export async function startLocal(root, key, port = 0, { ffmpeg, fetchImpl } = {}
           if (size > 65536) return send(413);
           chunks.push(chunk);
         }
+        const invalidClient = () => send(400, page('<p role="alert"><strong>ERROR</strong> Choose a Google Desktop client JSON file. Web application credentials are for the hosted site.</p><a href="/local/drive">Try again</a>'));
+        let form;
         try {
-          const form = await new Response(Buffer.concat(chunks), { headers: { 'Content-Type': type } }).formData();
-          const client = form.get('client');
-          if (!(client instanceof File) || client.size > 32768 || form.getAll('client').length !== 1) throw Error();
+          form = await new Response(Buffer.concat(chunks), { headers: { 'Content-Type': type } }).formData();
+        } catch { return invalidClient(); }
+        const client = form.get('client');
+        if (!(client instanceof File) || client.size > 32768 || form.getAll('client').length !== 1) return invalidClient();
+        try {
           const link = await drive.start(await client.text());
           return send(200, page('<h2>Sign in with Google</h2><p>Copy this private link into your regular browser. Finish Google sign-in, then open the importer below. This single-use link expires in 10 minutes.</p>' +
             '<label>Google sign-in link<textarea readonly rows="4">' + safe(link) + '</textarea></label><p>Click inside the link, press Ctrl+A then Ctrl+C. In your browser press Ctrl+L, Ctrl+V then Enter.</p>'));
-        } catch {
-          return send(400, page('<p>Choose a Google Desktop client JSON file. Web application credentials are for the hosted site.</p><a href="/local/drive">Try again</a>'));
+        } catch (error) {
+          if (error instanceof InvalidDesktopClient) return invalidClient();
+          // The Windows host logs local 5xx responses without the OAuth payload.
+          return send(503, page('<p role="alert"><strong>ERROR</strong> Booksite could not start local Drive sign-in. No new link was issued. Return to Drive and retry. If this continues, restart Booksite and check local connection permissions.</p><a href="/local/drive">Try again</a>'));
         }
       }
       if (route === '/local/import' && req.method === 'POST') {

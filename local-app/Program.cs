@@ -434,14 +434,15 @@ sealed class LibraryWindow : Form
         if (!test) core.WebResourceResponseReceived += (_, e) => {
             int status = e.Response.StatusCode;
             if (closing || !Here(e.Request.Uri) || status is < 500 or > 599) return;
-            var detail = LocalErrors.Record(LocalErrors.Folder, BooksiteAction.LocalRequest, status: status);
+            var failure = LocalErrors.LocalResponse(new Uri(e.Request.Uri).AbsolutePath, status);
+            var detail = LocalErrors.Record(LocalErrors.Folder, failure.Action, status: status);
             // WebView2 callbacks must return before opening a modal. Record every
             // response but show only one dialog during a burst of resource failures.
             if (requestAlert) return;
             requestAlert = true;
             BeginInvoke(() => {
                 try {
-                    if (!closing) Program.Alert($"The local service returned HTTP {status}. Keep unsaved work open and check storage before retrying.", detail);
+                    if (!closing) Program.Alert(failure.Advice, detail);
                 } finally { requestAlert = false; }
             });
         };
