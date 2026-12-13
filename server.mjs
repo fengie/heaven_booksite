@@ -1007,21 +1007,21 @@ export function createBooksite({ directory, origin, ownerToken, allowLoopbackPre
   }
   const site = createServer(serve);
   // Only the device-authenticated desktop handler can request this private destination.
-  if (localEdition) site.localDraft = async catalog => {
-    let latest = 0, destination = null;
-    const consider = async (source, editor) => {
-      for (const record of await source.list()) {
-        if (record.localDraftSavedAt > latest && validSlug(record.draft.slug)) {
-          latest = record.localDraftSavedAt;
-          destination = editor + '?chapter=' + record.draft.slug;
+  if (localEdition) site.localDrafts = async catalog => {
+    const drafts = [];
+    const consider = async (source, editor, book) => {
+      for (const { draft, localDraftSavedAt: saved } of await source.list()) {
+        if (saved > 0 && validSlug(draft.slug)) {
+          drafts.push({ saved, book, number: draft.number, title: draft.title,
+            href: editor + '?chapter=' + draft.slug });
         }
       }
     };
-    await consider(library, '/studio');
+    await consider(library, '/studio', title);
     for (const novel of catalog ?? await novels.list()) {
-      if (!novel.owner) await consider(novels.chapters(novel), '/studio/novels/' + novel.slug);
+      if (!novel.owner) await consider(novels.chapters(novel), '/studio/novels/' + novel.slug, novel.title);
     }
-    return destination;
+    return drafts.sort((a, b) => b.saved - a.saved || (a.href < b.href ? -1 : a.href > b.href ? 1 : 0));
   };
   // The desktop shelf uses the reader's publication and member visibility checks.
   if (localEdition) site.localShelf = async () => {
@@ -1031,7 +1031,7 @@ export function createBooksite({ directory, origin, ownerToken, allowLoopbackPre
     }));
     const primary = await publishedChapters(library);
     if (primary.length) books.unshift({ title, chapters: primary.map(ch => ch.slug) });
-    return { books, hasDraft: Boolean(await site.localDraft(catalog)) };
+    return { books, hasDraft: (await site.localDrafts(catalog)).length > 0 };
   };
   // Keep a single app state while making the public socket unavailable to older images.
   if (directIngress) site.directListener = createServer((request, response) => serve(request, response, true));
