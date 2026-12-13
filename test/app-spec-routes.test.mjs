@@ -31,3 +31,15 @@ test('the App Spec covers the live site navigation and owner studio', async t =>
   const studio = await fetch(backend + '/studio', { method: 'HEAD', headers: { authorization } });
   assert.equal(studio.status, 200);
 });
+
+test('Toolbox routes changes to each declared app capability and desktop recovery', async () => {
+  const read = async path => JSON.parse(await readFile(new URL('../' + path, import.meta.url), 'utf8'));
+  const spec = await read('booksite.app.json');
+  const policy = await read('.heaven/app-update-policy.json');
+  const subscription = await read('.heaven/toolbox-subscriptions.json');
+  assert.equal(subscription.repository, 'fengie/heaven_booksite');
+  for (const capability of [policy.capability, ...spec.capabilities, 'ux.notifications']) {
+    const id = typeof capability === 'string' ? capability : capability.id;
+    assert.ok(subscription.capabilities.includes(id), 'Missing Toolbox subscription for ' + id);
+  }
+});
