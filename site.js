@@ -836,22 +836,27 @@ function bindEditor() {
             : 'Draft saved.';
           return;
         }
-        const cursor = intent === 'draft' && document.activeElement === editor
-          ? [editor.selectionStart, editor.selectionEnd, editor.selectionDirection, editor.scrollTop, window.scrollY]
-          : null;
+        const active = document.activeElement;
+        const field = intent === 'draft' && fields.includes(active) ? active : null;
+        const cursor = field && field.selectionStart != null
+          ? [field.selectionStart, field.selectionEnd, field.selectionDirection, field.scrollTop] : null;
+        const scroll = window.scrollY;
         history.replaceState(null, '', expected);
         document.querySelector('main#main').replaceWith(main);
         document.title = result.title;
         window.removeEventListener('beforeunload', guard);
         window.removeEventListener('pageshow', syncGuard);
         bindStudio();
-        if (cursor) {
-          const next = savedForm.elements.body;
-          const offset = editor.value.length - editor.value.trimStart().length;
+        if (field) {
+          const next = savedForm.elements.namedItem(field.name);
           next.focus({ preventScroll: true });
-          next.setSelectionRange(Math.max(0, cursor[0] - offset), Math.max(0, cursor[1] - offset), cursor[2]);
-          next.scrollTop = cursor[3];
-          window.scrollTo(0, cursor[4]);
+          if (cursor) {
+            const offset = field.value.length - field.value.trimStart().length;
+            next.setSelectionRange(Math.max(0, cursor[0] - offset), Math.max(0, cursor[1] - offset), cursor[2]);
+            next.scrollTop = cursor[3];
+          }
+          window.scrollTo(0, scroll);
+          next.scrollIntoView({ block: 'nearest' });
         } else window.scrollTo(0, 0);
         return;
       }
@@ -896,7 +901,8 @@ function bindEditor() {
     bindSceneOrder(form.querySelector('[data-scene-order]'), editor);
     const draft = form.querySelector('button[name="intent"][value="draft"]');
     draft.setAttribute('aria-keyshortcuts', 'Control+S Meta+S');
-    editor.addEventListener('keydown', event => {
+    // Ctrl/Cmd+S always requests a private draft, even from the Publish button.
+    form.addEventListener('keydown', event => {
       if (!saveShortcut(event)) return;
       if (saving) queueDraft?.();
       else if (!draft.disabled) form.requestSubmit(draft);
