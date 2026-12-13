@@ -25,7 +25,7 @@ function safeCauses(error) {
   const causes = [];
   for (let cause = error; cause && causes.length < 3; cause = cause.cause) {
     // Exception text, stacks and URLs can contain the author's material.
-    causes.push(['TypeError','TimeoutError','AbortError','NetworkError','SyntaxError'].includes(cause.name)
+    causes.push(['TypeError','TimeoutError','AbortError','NetworkError','SyntaxError','NotReadableError','NotFoundError','SecurityError'].includes(cause.name)
       ? cause.name : 'Error');
   }
   return causes;
@@ -781,14 +781,32 @@ function bindEditor() {
       window.removeEventListener('beforeunload', guard);
     }
   };
-  let pendingReads = 0;
+  let pendingRead;
+  const waitMessage = 'Wait for the file to load and review the text before saving.';
+  const cancelImport = document.createElement('button');
+  cancelImport.type = 'button';
+  cancelImport.textContent = 'Cancel import';
+  cancelImport.hidden = true;
+  status.after(cancelImport);
+  const finishRead = () => {
+    pendingRead = undefined;
+    cancelImport.hidden = true;
+    const feedback = form.querySelector('[data-save-status]');
+    if (feedback?.textContent === waitMessage) feedback.textContent = '';
+  };
+  cancelImport.addEventListener('click', () => {
+    finishRead();
+    fileInput.value = '';
+    status.textContent = 'Import cancelled. Your text is unchanged.';
+    editor.focus();
+  });
   let queueDraft;
   const saveChapter = async (intent, requestedBody) => {
     if (saving) return;
     const feedback = form.querySelector('[data-save-status]');
     feedback.setAttribute('role', 'status');
-    if (pendingReads) {
-      feedback.textContent = 'Wait for the file to load and review the text before saving.';
+    if (pendingRead) {
+      feedback.textContent = waitMessage;
       return;
     }
     const submittedChanges = changed();
@@ -811,7 +829,7 @@ function bindEditor() {
         const snapshot = new URLSearchParams(new FormData(form));
         const body = snapshot.get('body');
         snapshot.set('body', data.get('body'));
-        if (pendingReads || snapshot.toString() !== original || !form.checkValidity()) {
+        if (pendingRead || snapshot.toString() !== original || !form.checkValidity()) {
           feedback.textContent = 'Save again after the current request finishes.';
           return;
         }
@@ -855,7 +873,7 @@ function bindEditor() {
       const confirmed = response.ok && response.redirected && response.url === expected.href;
       // Advance only an ordinary draft whose only later edit was typing.
       // Never adopt a revision from a conflict, a failed redirect or another writer.
-      if (pendingReads || (edited && (!confirmed || intent !== 'draft' || isUnsavedCopy ||
+      if (pendingRead || (edited && (!confirmed || intent !== 'draft' || isUnsavedCopy ||
           currentData.toString() !== original))) {
         check('You edited during the request. Your latest changes are still here. Check before saving again.',
           confirmed ? undefined : 'unconfirmed');
@@ -972,6 +990,12 @@ function bindEditor() {
   form.addEventListener('input', syncGuard);
   form.addEventListener('change', syncGuard);
   form.addEventListener('submit', event => {
+    if (pendingRead && editor.name === 'source') {
+      event.preventDefault();
+      status.textContent = 'Wait for the files to load or cancel the import before continuing.';
+      cancelImport.focus();
+      return;
+    }
     if (editor.name === 'body' && event.submitter?.value === 'publish') {
       const title = form.elements.namedItem('title');
       if (!title.value.trim()) {
@@ -993,9 +1017,13 @@ function bindEditor() {
   window.addEventListener('pageshow', syncGuard);
   syncGuard();
   fileInput.addEventListener('change', async () => {
+    // Only the latest picker selection may update text, report a failure or block saving.
+    finishRead();
+    status.textContent = '';
     const files = Array.from(fileInput.files);
     if (!files.length) return;
-    const current = () => fileInput.files.length === files.length &&
+    document.querySelector('[data-import-error]')?.remove();
+    const current = () => pendingRead === files && fileInput.files.length === files.length &&
       files.every((file, index) => fileInput.files[index] === file);
     const rejectFile = message => {
       if (!current()) return;
@@ -1003,11 +1031,14 @@ function bindEditor() {
       status.textContent = message;
     };
     const initialText = editor.value;
+    pendingRead = files;
     if (files.reduce((bytes, file) => bytes + file.size, 0) > Number(fileInput.dataset.maxFileBytes ?? 720000)) {
       rejectFile(files.length === 1 ? 'Choose a smaller text file.' : 'Choose fewer or smaller text files.');
+      finishRead();
       return;
     }
-    pendingReads++;
+    cancelImport.hidden = false;
+    status.textContent = 'Loading manuscript…';
     try {
       let combine;
       if (files.length > 1) {
@@ -1058,10 +1089,13 @@ function bindEditor() {
       status.textContent = files.length === 1
         ? 'File loaded into the editor. Review it before saving or publishing.'
         : files.length + ' files loaded in chapter order. Review the text, then preview the chapters.';
-    } catch {
+    } catch (error) {
+      if (!current()) return;
       rejectFile('The file could not be opened.');
+      reportSessionFailure('import', 'read', 'Import failed. Check that the file is available, then choose it again.',
+        fileInput, { causes: safeCauses(error), recovery: 'choose-file-again' });
     } finally {
-      pendingReads--;
+      if (pendingRead === files) finishRead();
     }
   });
 }
