@@ -36,9 +36,29 @@ internal static class Program
         var root = LibraryWindow.Home;
         if (separate && Path.Exists(LibraryBackup.RecoveryPath(root))) {
             var path = LibraryBackup.RecoveryPath(root);
-            if (MessageBox.Show("Reopen your recovery copy with its saved changes? Your current library stays separate. " +
-                "To restore a different backup, close the copy and move its folder to a private location first.\n\n" + path,
-                "Booksite", MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
+            var reopen = new TaskDialogCommandLinkButton("Reopen", "Continue with the saved changes.");
+            var archive = new TaskDialogCommandLinkButton("Archive this copy",
+                "Keep it in a new private folder on this device and make room to restore another backup.");
+            var choice = TaskDialog.ShowDialog(new TaskDialogPage {
+                Caption = "Booksite", Heading = "Your recovery copy",
+                Text = "Your working library stays separate.\n\n" + path,
+                Buttons = { reopen, archive, TaskDialogButton.Cancel },
+                DefaultButton = reopen, AllowCancel = true
+            });
+            if (choice == archive) {
+                string saved;
+                try { saved = LibraryBackup.ArchiveCopy(root); }
+                catch {
+                    MessageBox.Show("Could not archive this copy. Let the recovery window finish closing, then retry. " +
+                        "If the problem persists, reopen the copy and use Back up.\n\n" + path, "Booksite");
+                    Environment.ExitCode = 1;
+                    return;
+                }
+                MessageBox.Show("Recovery archived. Keep this folder private. It includes accounts and browser data. " +
+                    "Use Restore Booksite Local to select this folder or another backup.\n\n" + saved, "Booksite");
+                return;
+            }
+            if (choice != reopen) return;
             try { recovery = LibraryBackup.ResumeCopy(root); }
             catch {
                 MessageBox.Show("This copy could not be reopened. Keep the folder and its edits. Move it to a private location before restoring a trusted backup.\n\n" + path, "Booksite");

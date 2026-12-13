@@ -267,6 +267,31 @@ internal static class LibraryBackup
         return path;
     }
 
+    public static string ArchiveCopy(string home)
+    {
+        var path = ResumeCopy(home);
+        var archive = path + $"-{DateTime.Now:yyyyMMdd-HHmmss}-{Guid.NewGuid():N}";
+        var manifest = Path.Combine(path, Manifest);
+        var stage = new Staging(path);
+        try {
+            // A crash after writing the manifest can leave a valid backup in
+            // the original slot. Revalidate it, never replace existing bytes.
+            if (!Path.Exists(manifest)) {
+                var bytes = JsonSerializer.SerializeToUtf8Bytes(Inventory(path));
+                using var stream = new MemoryStream(bytes);
+                stage.Write(manifest, stream, Convert.ToHexString(SHA256.HashData(bytes)));
+            }
+            Verify(path);
+            // Same parent, no copy/delete fallback. A busy browser may refuse
+            // the rename, in which case the whole workspace stays together.
+            Directory.Move(path, archive);
+            return archive;
+        } catch {
+            stage.Rollback();
+            throw;
+        }
+    }
+
     public static void SelfTest(string root)
     {
         var scratch = Directory.CreateTempSubdirectory("booksite-backup-").FullName;
