@@ -117,7 +117,7 @@ const dividerShape = locator => locator.evaluate(node => {
   return [mark.borderTopStyle, mark.borderLeftWidth, mark.transform];
 });
 
-test('scene order is reversible and only an explicit draft save persists it', async t => {
+async function openChapterStudio(t) {
   const directory = await mkdtemp(join(tmpdir(), 'booksite-scenes-'));
   const ownerToken = randomBytes(24).toString('base64url');
   const listener = createServer();
@@ -137,6 +137,41 @@ test('scene order is reversible and only an explicit draft save persists it', as
   const page = await context.newPage();
   page.setDefaultTimeout(4000);
   await page.goto('/studio');
+  return {page, origin, context};
+}
+
+test('chapter shortcuts save metadata privately and restore the active field', async t => {
+  const {page, origin} = await openChapterStudio(t);
+  const form = page.locator('[data-chapter-editor]');
+  const title = form.locator('[name=title]');
+  await form.locator('[name=slug]').fill('shortcut');
+  await form.locator('[name=body]').fill('Private chapter.');
+  const intents = [];
+  page.on('request', request => {
+    if (request.method() === 'POST') intents.push(new URLSearchParams(request.postData()).get('intent'));
+  });
+  for (const [index,field] of ['title','number','illustration','opening','publish'].entries()) {
+    await page.setViewportSize({width:index % 2 ? 1280 : 360, height:800});
+    await title.fill('Chapter ' + index);
+    const target = form.locator(field === 'publish' ? 'button[value=publish]' : '[name=' + field + ']');
+    await target.focus();
+    if (field === 'title') await title.evaluate(el => el.setSelectionRange(2,5));
+    const before = await form.locator('[name=revision]').inputValue();
+    await target.press(index === 1 ? 'Meta+s' : 'Control+s');
+    await page.waitForFunction(old =>
+      document.querySelector('[data-chapter-editor] [name=revision]').value !== old, before);
+    if (field === 'title') assert.deepEqual(await title.evaluate(el => [el.selectionStart,el.selectionEnd]),[2,5]);
+    if (field !== 'publish') assert.ok(await target.evaluate(el => document.activeElement === el));
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  }
+  assert.deepEqual(intents, Array(5).fill('draft'));
+  await page.reload();
+  assert.equal(await title.inputValue(), 'Chapter 4');
+  assert.equal((await fetch(origin + '/read/shortcut')).status,404);
+});
+
+test('scene order is reversible and only an explicit draft save persists it', async t => {
+  const {page, origin, context} = await openChapterStudio(t);
   const body = page.getByLabel('Chapter text');
   const first = 'Opening *** in dialogue.\n\nSecond paragraph.';
   const second = 'A turn 🐉';
