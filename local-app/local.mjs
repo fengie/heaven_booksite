@@ -163,9 +163,20 @@ export async function startLocal(root, key, port = 0, { ffmpeg, fetchImpl } = {}
         } finally { await unlink(temp); }
         return send(200, id);
       }
-      if (route === '/local/continue-writing') {
+      if (route === '/local/continue-writing' || route === '/local/drafts') {
         if (req.method !== 'GET') return send(405);
-        return send(303, '', { Location: await app.localDraft() ?? '/studio/novels' });
+        const drafts = await app.localDrafts();
+        if (route === '/local/continue-writing') {
+          return send(303, '', { Location: drafts[0]?.href ?? '/studio/novels' });
+        }
+        const rows = drafts.map(draft =>
+          '<li><a href="' + safe(draft.href) + '"><strong>' + safe(draft.title || 'Untitled') + '</strong>' +
+          '<div class="shelf-meta">' + safe(draft.book) + ' · Chapter ' + safe(String(draft.number)) +
+          '</div></a></li>').join('');
+        return send(200, layout('Recent drafts', '<section class="catalog local-shelf">' +
+          '<a href="/local">My library</a><h1>Recent drafts</h1>' +
+          (rows ? '<ul class="novel-shelf">' + rows + '</ul>' : '<a href="/studio/novels">Write</a>') +
+          '</section>', links, true));
       }
       if (route === '/local' && req.method === 'GET') {
         const { books: local, hasDraft } = await app.localShelf();
@@ -186,18 +197,18 @@ export async function startLocal(root, key, port = 0, { ffmpeg, fetchImpl } = {}
         for (const book of downloads) editions.set(identity(book), (editions.get(identity(book)) ?? 0) + 1);
         const shelfList = (label, books) => !books.length ? '' :
           '<h2>' + label + '</h2><ul class="novel-shelf">' + books.map(book => {
-            if (book.damaged) return '<li>Damaged copy Â· ' + book.damaged + ' Â· Open the same edition again to repair it.</li>';
+            if (book.damaged) return '<li>Damaged copy · ' + book.damaged + ' · Open the same edition again to repair it.</li>';
             const href = book.slug ? '/novels/' + book.slug : '/chapters';
             const version = book.slug?.startsWith('~') && editions.get(identity(book)) > 1
-              ? ' Â· ' + book.slug.slice(1, 9) : '';
+              ? ' · ' + book.slug.slice(1, 9) : '';
             return '<li><a href="' + href + '"><strong>' + safe(book.title) + '</strong></a>' +
-              '<div class="shelf-meta">' + (book.author ? safe(book.author) + ' Â· ' : '') +
+              '<div class="shelf-meta">' + (book.author ? safe(book.author) + ' · ' : '') +
               book.chapters.length + (book.chapters.length === 1 ? ' chapter' : ' chapters') + version + '</div></li>';
           }).join('') + '</ul>';
         return send(200, layout('My library', '<section class="catalog local-shelf"><h1>My library</h1>' +
           '<p class="actions">' + (resume.length ? '<a class="button primary" data-resume="' +
             resume.join(' ') + '" hidden>Continue reading</a>' : '') +
-          (hasDraft ? '<a class="button primary" href="/local/continue-writing">Continue writing</a>' : '') +
+          (hasDraft ? '<a class="button primary" href="/local/continue-writing">Continue writing</a><a href="/local/drafts">Recent drafts</a>' : '') +
           '<a class="button" href="/studio/novels">Write</a><a href="/studio/novels?view=import-manuscript">Import</a>' +
           '<a href="/studio">Chapters</a><a href="/studio/profile">New post</a><a href="/profile">My profile</a></p>' +
           shelfList('Published on this device', local) + shelfList('Downloads', downloads) +
@@ -209,7 +220,7 @@ export async function startLocal(root, key, port = 0, { ffmpeg, fetchImpl } = {}
         if (req.method !== 'GET') return send(405);
         const book = await load(match[1]);
         links.novel = { title: book.title, authorName: book.author, slug: '~' + match[1], offline: true,
-          synopsis: 'Offline copy Â· ' + match[1].slice(0, 8) };
+          synopsis: 'Offline copy · ' + match[1].slice(0, 8) };
         const chapters = book.chapters;
         if (!match[2]) return send(200, index(chapters, links));
         const i = chapters.findIndex(ch => ch.slug === match[2]);

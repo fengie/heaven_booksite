@@ -59,6 +59,73 @@ async function publishShort(origin, key, get) {
   };
 }
 
+test('recent drafts reopen the right novel after restart without exposing draft metadata on the shelf', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'booksite-recent-drafts-'));
+  let key = randomBytes(32).toString('hex');
+  let site = await startLocal(root, key);
+  const close = () => new Promise(resolve => site.server.close(resolve));
+  t.after(async () => {
+    if (site.server.listening) await close();
+    await rm(root, { recursive: true, force: true });
+  });
+  const request = (path, fields) => fetch(site.origin + path, {
+    redirect: 'manual', headers: { 'x-booksite-device': key, origin: site.origin },
+    ...(fields ? { method: 'POST', body: new URLSearchParams(fields) } : {})
+  });
+  const route = '/local/drafts';
+  assert.equal((await fetch(site.origin + route)).status, 403);
+  assert.equal((await request(route, {})).status, 405);
+  assert.doesNotMatch(await (await request('/local')).text(), /href="\/local\/drafts"/);
+  for (const slug of ['east', 'west']) {
+    assert.equal((await request('/studio/novels', { slug, title: 'Edition ' + slug, synopsis: '' })).status, 303);
+    assert.equal((await request('/studio/novels/' + slug, {
+      slug: 'first', number: '1', title: slug === 'east' ? 'Secret <b>title</b>' : '',
+      body: 'Private sentence ' + slug, revision: '', intent: 'draft'
+    })).status, 303);
+  }
+  await close();
+  key = randomBytes(32).toString('hex');
+  site = await startLocal(root, key);
+  const shelf = await (await request('/local')).text();
+  assert.match(shelf, /href="\/local\/drafts">Recent drafts/);
+  assert.doesNotMatch(shelf, /Secret|Private sentence|Edition east|Edition west|chapter=first/);
+  const response = await request(route);
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get('cache-control'), 'no-store');
+  const list = await response.text();
+  assert.doesNotMatch(list, /Private sentence|<b>title|Â/);
+  assert.match(list, /Secret &lt;b&gt;title&lt;\/b&gt;/);
+  assert.match(list, /Untitled/);
+  const paths = [...list.matchAll(/href="(\/studio\/novels\/[a-z]+\?chapter=first)"/g)].map(m => m[1]);
+  assert.deepEqual(paths, ['/studio/novels/west?chapter=first', '/studio/novels/east?chapter=first']);
+  assert.equal((await request('/local/continue-writing')).headers.get('location'), paths[0]);
+  for (const [i, slug] of ['west', 'east'].entries()) {
+    assert.ok(list.includes('Edition ' + slug));
+    assert.ok((await (await request(paths[i])).text()).includes('Private sentence ' + slug));
+  }
+  if (process.env.BOOKSITE_TEST_INK) {
+    const { chromium } = await import('playwright');
+    const browser = await chromium.launch();
+    try {
+      for (const [width, colorScheme, slug] of [[320, 'dark', 'east'], [1280, 'light', 'west']]) {
+        const page = await browser.newPage({ baseURL: site.origin, colorScheme, viewport: { width, height: 720 } });
+        await page.route('**/*', route => {
+          const req = route.request();
+          return new URL(req.url()).origin === site.origin
+            ? route.continue({ headers: { ...req.headers(), 'x-booksite-device': key } }) : route.abort();
+        });
+        page.setDefaultTimeout(5000);
+        await page.goto('/local');
+        await page.getByRole('link', { name: 'Recent drafts' }).click();
+        assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+        await page.getByRole('link', { name: new RegExp('Edition ' + slug) }).click();
+        assert.equal(await page.getByLabel('Chapter text').inputValue(), 'Private sentence ' + slug);
+        await page.close();
+      }
+    } finally { await browser.close(); }
+  }
+});
+
 test('local edition keeps writing across restarts and downloads only the published novel', async t => {
   const root = await mkdtemp(join(tmpdir(), 'booksite-local-'));
   let key = randomBytes(32).toString('hex');
