@@ -208,7 +208,7 @@ test('ink design fits phone and desktop and honors reduced motion', {
   const key = randomBytes(32).toString('hex');
   const app = await startLocal(root, key, 0);
   t.after(() => app.server.close());
-  const browser = await chromium.launch({ channel: process.env.BOOKSITE_BROWSER_CHANNEL });
+  const browser = await chromium.launch();
   t.after(() => browser.close());
   const page = await browser.newPage({ baseURL: app.origin, extraHTTPHeaders: { 'x-booksite-device': key } });
   page.setDefaultTimeout(7000);

@@ -353,7 +353,8 @@ h2{font-size:2rem;margin:.3em 0}
 
 .mast nav a,.local-shelf .actions a{text-decoration:none;font-weight:550}
 .mast nav a:hover,.local-shelf .actions a:not(.button):hover{text-decoration:underline}
-.local-shelf h1,.studio h1{font:650 clamp(1.65rem,3vw,2.15rem)/1.2 var(--sans);letter-spacing:-.025em}
+.studio h1{font-size:clamp(1.8rem,3vw,2.35rem);line-height:1.15}
+.local-shelf h1{font:650 clamp(1.65rem,3vw,2.15rem)/1.2 var(--sans);letter-spacing:-.025em}
 .local-shelf h2,.studio h2,.recent h2{font:650 1.2rem/1.4 var(--sans)}
 .local-shelf p.actions{gap:.6rem;margin-block:1rem 1.6rem}
 .local-shelf p.actions a:not(.button){padding:.55rem .7rem;border-radius:.4rem;background:var(--paper)}

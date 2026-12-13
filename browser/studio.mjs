@@ -1746,7 +1746,10 @@ test('authored cover and chapter layouts stay distinct and usable on narrow scre
       const link = frame.getByRole('link', { name: 'Start reading' });
       assert.equal(await link.getAttribute('href'), '/read/preview');
       const layout = await frame.locator('.hero').evaluate(hero => {
-        const copy = hero.querySelector('.hero-text').getBoundingClientRect();
+        const text = hero.querySelector('.hero-text');
+        const title = text.querySelector('h1').getBoundingClientRect();
+        const split = getComputedStyle(text).display === 'contents';
+        const copy = split ? hero.getBoundingClientRect() : text.getBoundingClientRect();
         const art = hero.querySelector('.art').getBoundingClientRect();
         const paper = hero.querySelector('.paper').getBoundingClientRect();
         const well = hero.querySelector('.art-well').getBoundingClientRect();
@@ -1760,6 +1763,7 @@ test('authored cover and chapter layouts stay distinct and usable on narrow scre
             seal.top >= well.top - 1 && seal.bottom <= well.bottom + 1,
           sealEdge: seal.top <= well.top + 1 ? 'upper left' :
             Math.abs((seal.left + seal.right) / 2 - (well.left + well.right) / 2) <= 1 ? 'lower center' : 'lower right',
+          compact: art.right <= title.left && paper.height <= 260 && (!split || start.top >= art.bottom),
           arrangement: art.top >= copy.bottom ? 'below' : art.left >= copy.right ? 'right' : 'left',
           landscape: paper.width > paper.height
         };
@@ -1770,8 +1774,9 @@ test('authored cover and chapter layouts stay distinct and usable on narrow scre
       const recent = frame.locator('.recent a[href="/read/preview"]');
       assert.match(await recent.innerText(), /Synthetic chapter for layout review/);
       assert.equal(await recent.locator('.folio-mark').getAttribute('data-opening'), 'inscription');
+      if (cover === 'folio') assert.ok(layout.compact, 'Cover must stay left of the title and clear the reading control');
       assert.equal(layout.arrangement, {
-        folio: width === 'phone' ? 'below' : 'right',
+        folio: 'left',
         scroll: 'below',
         colophon: width === 'phone' ? 'right' : 'left'
       }[cover]);
