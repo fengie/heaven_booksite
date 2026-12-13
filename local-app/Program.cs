@@ -6,11 +6,34 @@ using Microsoft.VisualBasic;
 
 internal static class Program
 {
+    internal static void Report(BooksiteAction action, string message, Exception? cause = null, int? status = null)
+    {
+        var detail = LocalErrors.Record(LocalErrors.Folder, action, cause, status);
+        Alert(message, detail);
+    }
+
+    internal static void Alert(string message, string detail)
+    {
+        TaskDialog.ShowDialog(new TaskDialogPage {
+            Caption = "Booksite Local — ERROR", Heading = "ERROR", Icon = TaskDialogIcon.Error,
+            Text = message + "\n\n" + detail, Buttons = { TaskDialogButton.OK }, AllowCancel = true
+        });
+    }
+
     static string? ChooseBackup(string root)
     {
         string[] copies;
-        try { copies = LibraryBackup.Archives(root); }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { copies = []; }
+        try {
+            // A first restore can legitimately precede creation of the local app folder.
+            var parent = Path.GetDirectoryName(root)!;
+            Directory.CreateDirectory(parent);
+            copies = LibraryBackup.Archives(root, out var skipped);
+            if (skipped > 0) Report(BooksiteAction.FindArchives,
+                $"Could not read {skipped} local archive(s). The list is incomplete. Check the archive folders and permissions or browse to a trusted backup.");
+        } catch (Exception e) when (e is IOException or UnauthorizedAccessException) {
+            Report(BooksiteAction.FindArchives, "Could not list local archives. Check folder access or browse to a trusted backup.", e);
+            copies = [];
+        }
 
         const int size = 3;
         for (int start = 0; start < copies.Length;) {
@@ -88,9 +111,9 @@ internal static class Program
             if (choice == archive) {
                 string saved;
                 try { saved = LibraryBackup.ArchiveCopy(root); }
-                catch {
-                    MessageBox.Show("Could not archive this copy. Let the recovery window finish closing, then retry. " +
-                        "If the problem persists, reopen the copy and use Back up.\n\n" + path, "Booksite");
+                catch (Exception error) {
+                    Report(BooksiteAction.Archive, "Could not archive this copy. Let the recovery window finish closing, then retry. " +
+                        "If the problem persists, reopen the copy and use Back up.\n\n" + path, error);
                     Environment.ExitCode = 1;
                     return;
                 }
@@ -100,8 +123,8 @@ internal static class Program
             }
             if (choice != reopen) return;
             try { recovery = LibraryBackup.ResumeCopy(root); }
-            catch {
-                MessageBox.Show("This copy could not be reopened. Keep the folder and its edits. Move it to a private location before restoring a trusted backup.\n\n" + path, "Booksite");
+            catch (Exception error) {
+                Report(BooksiteAction.Reopen, "This copy could not be reopened. Keep the folder and its edits. Move it to a private location before restoring a trusted backup.\n\n" + path, error);
                 Environment.ExitCode = 1;
                 return;
             }
@@ -119,8 +142,8 @@ internal static class Program
                 Directory.CreateDirectory(Path.GetDirectoryName(root)!);
                 if (separate) recovery = LibraryBackup.RestoreCopy(selected, root);
                 else LibraryBackup.Restore(selected, root);
-            } catch {
-                MessageBox.Show("Restore failed. Check the backup, drive and free space. No existing library was replaced.", "Booksite");
+            } catch (Exception error) {
+                Report(BooksiteAction.Restore, "Restore failed. Check the backup, drive and free space. No existing library was replaced.", error);
                 Environment.ExitCode = 1;
                 return;
             }
@@ -180,7 +203,7 @@ sealed class LibraryWindow : Form
     string? backupParent;
     readonly bool test, recoveryCopy;
     string key = "";
-    bool closing, checking;
+    bool closing, checking, requestAlert;
     int pages;
     readonly TaskCompletionSource<bool> cancelledDraftClose = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
@@ -221,7 +244,10 @@ sealed class LibraryWindow : Form
         bar.Items.Add("Open book", null, async (_, _) => await Import(false));
         bar.Items.Add("Download URL", null, async (_, _) => await Import(true));
         bar.Items.Add("Online", null, (_, _) => OpenOnline());
-        bar.Items.Add("Storage", null, (_, _) => Process.Start(new ProcessStartInfo(root) { UseShellExecute = true }));
+        bar.Items.Add("Storage", null, (_, _) => {
+            try { Process.Start(new ProcessStartInfo(root) { UseShellExecute = true }); }
+            catch (Exception error) { Program.Report(BooksiteAction.Storage, "Could not open storage. Check folder access.", error); }
+        });
         var checkBackup = new ToolStripButton("Check backup...");
         bar.Items.Add(checkBackup);
         checkBackup.Click += async (_, _) => {
@@ -234,18 +260,22 @@ sealed class LibraryWindow : Form
             checkBackup.Enabled = false;
             checkBackup.Text = "Checking backup...";
             string message;
+            Exception? failure = null;
             try {
                 var check = await Task.Run(() => LibraryBackup.Compare(path, root));
                 message = check.Message();
-            } catch (LibraryBackup.CurrentLibraryUnavailable) {
+            } catch (LibraryBackup.CurrentLibraryUnavailable error) {
+                failure = error;
                 message = "Backup intact. Could not compare it with your saved files. Keep the current library and check again after saving.";
             } catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException) {
+                failure = error;
                 message = "Could not verify this backup. Check the selected folder, drive and permissions. Keep your current library in place.";
             }
             if (closing || IsDisposed) return;
             checkBackup.Text = "Check backup...";
             checkBackup.Enabled = true;
-            MessageBox.Show(this, message, "Booksite");
+            if (failure != null) Program.Report(BooksiteAction.Compare, message, failure);
+            else MessageBox.Show(this, message, "Booksite");
         };
         bar.Items.Add("Back up and close...", null, (_, _) => {
             using var picker = new FolderBrowserDialog {
@@ -268,9 +298,9 @@ sealed class LibraryWindow : Form
                         MessageBox.Show("Verified backup saved in " + saved, "Booksite");
                     }
                 }
-            } catch {
+            } catch (Exception error) {
                 Environment.ExitCode = 1;
-                if (!test) MessageBox.Show("Backup failed. Your library is still in place. Check the drive and free space. Keep any .partial folders private.", "Booksite");
+                if (!test) Program.Report(BooksiteAction.Backup, "Backup failed. Your library is still in place. Check the drive and free space. Keep any .partial folders private.", error);
             } finally { backend.Dispose(); }
         };
     }
@@ -291,6 +321,7 @@ sealed class LibraryWindow : Form
             var enabled = windows.Where(f => f.Enabled).ToArray();
             foreach (var form in enabled) form.Enabled = false;
             bool pending = false, unknown = false;
+            Exception? checkError = null;
             try {
                 foreach (var view in windows.SelectMany(f => f.Controls.OfType<WebView2>())) {
                     if (view.CoreWebView2 is not { } core) continue;
@@ -300,15 +331,18 @@ sealed class LibraryWindow : Form
                     if (clean == "false") pending = true;
                     else if (clean != "true") unknown = true;
                 }
-            } catch (Exception) { unknown = true; }
+            } catch (Exception error) { unknown = true; checkError = error; }
             finally {
                 foreach (var form in enabled) if (!form.IsDisposed) form.Enabled = true;
             }
             if (window.IsDisposed) { checking = false; return; }
+            if (unknown && !test) {
+                Program.Report(BooksiteAction.EditorCheck, "Could not check for unsaved edits. Save or copy your work before closing.", checkError);
+            }
             if ((pending || unknown) && backupParent != null) {
                 backupParent = null;
                 checking = false;
-                MessageBox.Show(window, "Save your edits before backing up. Booksite remains open.", "Booksite");
+                if (!unknown) MessageBox.Show(window, "Save your edits before backing up. Booksite remains open.", "Booksite");
                 return;
             }
             if (pending || unknown) {
@@ -333,11 +367,11 @@ sealed class LibraryWindow : Form
     void Go(string path) => web.CoreWebView2.Navigate(Origin + path);
     bool Here(string url) => Uri.TryCreate(url, UriKind.Absolute, out var u) &&
         u.GetLeftPart(UriPartial.Authority) == Origin && u.UserInfo == "";
-    void Fail(string reason)
+    void Fail(string reason, Exception? error = null, BooksiteAction action = BooksiteAction.Start)
     {
         if (closing) return;
         Environment.ExitCode = 1;
-        if (!test) MessageBox.Show(this, reason, "Booksite Local");
+        if (!test) Program.Report(action, reason, error);
         if (test) closing = true;
         Close();
     }
@@ -360,7 +394,7 @@ sealed class LibraryWindow : Form
             backend.StartInfo = info;
             backend.EnableRaisingEvents = true;
             backend.Exited += (_, _) => {
-                if (!closing && IsHandleCreated) BeginInvoke(() => Fail("Local service stopped. Close any other local edition and reopen Booksite."));
+                if (!closing && IsHandleCreated) BeginInvoke(() => Fail("Local service stopped. Close any other local edition and reopen Booksite.", action: BooksiteAction.Service));
             };
             backend.Start();
             key = await backend.StandardOutput.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(15)) ?? "";
@@ -379,9 +413,9 @@ sealed class LibraryWindow : Form
             bar.Enabled = true;
             Go(test && recoveryCopy ? "/novels/demo/read/first" : "/local");
         }
-        catch { Fail(recoveryCopy
+        catch (Exception error) { Fail(recoveryCopy
             ? "Could not open the recovery copy. Check the WebView2 runtime and recovery folder. Your original library is unchanged."
-            : "Could not start Booksite. Check the WebView2 runtime, local folder and availability of port 41873."); }
+            : "Could not start Booksite. Check the WebView2 runtime, local folder and availability of port 41873.", error); }
     }
     void Configure(CoreWebView2 core)
     {
@@ -397,6 +431,20 @@ sealed class LibraryWindow : Form
             if (Here(e.Request.Uri)) e.Request.Headers.SetHeader("X-Booksite-Device", key);
             else e.Response = core.Environment.CreateWebResourceResponse(null, 403, "Offline", "");
         };
+        if (!test) core.WebResourceResponseReceived += (_, e) => {
+            int status = e.Response.StatusCode;
+            if (closing || !Here(e.Request.Uri) || status is < 500 or > 599) return;
+            var detail = LocalErrors.Record(LocalErrors.Folder, BooksiteAction.LocalRequest, status: status);
+            // WebView2 callbacks must return before opening a modal. Record every
+            // response but show only one dialog during a burst of resource failures.
+            if (requestAlert) return;
+            requestAlert = true;
+            BeginInvoke(() => {
+                try {
+                    if (!closing) Program.Alert($"The local service returned HTTP {status}. Keep unsaved work open and check storage before retrying.", detail);
+                } finally { requestAlert = false; }
+            });
+        };
         core.NewWindowRequested += async (_, e) => {
             e.Handled = true;
             if (checking || !e.IsUserInitiated || (!Here(e.Uri) && e.Uri != "about:blank")) return;
@@ -411,7 +459,13 @@ sealed class LibraryWindow : Form
                 Configure(child.CoreWebView2);
                 e.NewWindow = child.CoreWebView2;
                 preview.Show(this);
-            } catch { preview.Dispose(); }
+            } catch (Exception error) {
+                preview.Dispose();
+                if (!test && !closing) {
+                    var detail = LocalErrors.Record(LocalErrors.Folder, BooksiteAction.Preview, error);
+                    BeginInvoke(() => Program.Alert("Could not open the preview. Keep your editor open and retry.", detail));
+                }
+            }
         };
         if (test) core.NavigationCompleted += async (_, e) => {
             try {
@@ -485,7 +539,7 @@ sealed class LibraryWindow : Form
             var site = uri.GetLeftPart(UriPartial.Authority);
             Process.Start(new ProcessStartInfo(site + "/novels") { UseShellExecute = true });
             File.WriteAllText(path, site);
-        } catch { MessageBox.Show("Online library unavailable. Local reading still works."); }
+        } catch (Exception error) { Program.Report(BooksiteAction.Online, "Could not open or remember the online library. Local reading still works.", error); }
     }
     async Task Import(bool online)
     {
@@ -518,6 +572,6 @@ sealed class LibraryWindow : Form
             var id = await result.EnsureSuccessStatusCode().Content.ReadAsStringAsync();
             if (!Regex.IsMatch(id, "^[0-9a-f]{64}$")) throw new IOException();
             Go("/novels/~" + id);
-        } catch { MessageBox.Show("Could not add this novel. Check the file or server, size (8 MiB maximum) and available space. Existing copies stay on this device."); }
+        } catch (Exception error) { Program.Report(online ? BooksiteAction.Download : BooksiteAction.Import, "Could not add this novel. Check the file or server, size (8 MiB maximum) and available space. Existing copies stay on this device.", error); }
     }
 }

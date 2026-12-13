@@ -268,12 +268,13 @@ internal static class LibraryBackup
     }
 
     // Discovery only. A matching name and marker never replace Transfer's full verification.
-    public static string[] Archives(string home)
+    public static string[] Archives(string home, out int skipped)
     {
+        int failed = 0;
         var prefix = RecoveryPath(home) + "-";
         var parent = Path.GetDirectoryName(prefix)!;
         Local(parent);
-        return Directory.EnumerateDirectories(parent)
+        var result = Directory.EnumerateDirectories(parent)
             .Where(path => path.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
             .Where(path => {
                 var suffix = path.AsSpan(prefix.Length);
@@ -286,13 +287,20 @@ internal static class LibraryBackup
                     Local(path);
                     var manifest = new FileInfo(Path.Combine(path, Manifest));
                     var marker = new FileInfo(Path.Combine(path, RecoveryMarker));
-                    return manifest.Exists && !manifest.Attributes.HasFlag(FileAttributes.ReparsePoint) &&
+                    bool valid = manifest.Exists && !manifest.Attributes.HasFlag(FileAttributes.ReparsePoint) &&
                         marker.Exists && !marker.Attributes.HasFlag(FileAttributes.ReparsePoint) &&
                         marker.Length == RecoveryVersion.Length &&
                         File.ReadAllBytes(marker.FullName).SequenceEqual(RecoveryVersion);
-                } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return false; }
+                    if (!valid) failed++;
+                    return valid;
+                } catch (Exception e) when (e is IOException or UnauthorizedAccessException) {
+                    failed++;
+                    return false;
+                }
             })
             .OrderDescending(StringComparer.OrdinalIgnoreCase).ToArray();
+        skipped = failed;
+        return result;
     }
 
     public static string ArchiveCopy(string home)

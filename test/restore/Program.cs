@@ -116,7 +116,8 @@ foreach (var invalid in new[] { prefix + "20261301-100000-" + Guid.NewGuid().ToS
     File.Copy(Path.Combine(earlier, ".booksite-recovery"), Path.Combine(invalid, ".booksite-recovery"));
     File.Copy(Path.Combine(earlier, "booksite-v1.json"), Path.Combine(invalid, "booksite-v1.json"));
 }
-var choices = LibraryBackup.Archives(probe);
+var choices = LibraryBackup.Archives(probe, out var skipped);
+if (skipped != 0) throw new InvalidOperationException("Unrelated folders reported as failures.");
 if (!choices.SequenceEqual(new[] { archived, earlier })) throw new InvalidOperationException("Archive discovery.");
 try {
     LibraryBackup.RestoreCopy(choices[1], probe);
@@ -124,7 +125,23 @@ try {
 } catch (IOException) { }
 if (Path.Exists(recovery)) throw new InvalidOperationException("Invalid archive occupied recovery.");
 File.WriteAllText(Path.Combine(earlier, ".booksite-recovery"), "unknown");
-if (!LibraryBackup.Archives(probe).SequenceEqual(new[] { archived })) throw new InvalidOperationException("Unknown marker.");
+if (!LibraryBackup.Archives(probe, out skipped).SequenceEqual(new[] { archived }) || skipped != 1) throw new InvalidOperationException("Unknown marker.");
+using (File.Open(Path.Combine(archived, ".booksite-recovery"), FileMode.Open, FileAccess.Read, FileShare.None)) {
+    if (LibraryBackup.Archives(probe, out skipped).Length != 0 || skipped != 2)
+        throw new InvalidOperationException("Unreadable archives silently disappeared.");
+}
+var logs = Path.Combine(args[1], "logs");
+var alert = LocalErrors.Record(logs, BooksiteAction.Restore, new IOException("private-title https://example.invalid/secret"));
+var log = Path.Combine(logs, "errors.jsonl");
+var entry = System.Text.Json.JsonDocument.Parse(File.ReadAllText(log)).RootElement;
+if (!alert.Contains(entry.GetProperty("id").GetString()!) || entry.GetProperty("action").GetString() != "Restore" ||
+    entry.GetProperty("error").GetString() != "IOException" || File.ReadAllText(log).Contains("private-title") ||
+    File.ReadAllText(log).Contains("secret")) throw new InvalidOperationException("Unsafe or missing diagnostics.");
+using (var full = File.OpenWrite(log)) full.SetLength(LocalErrors.Limit);
+LocalErrors.Record(logs, BooksiteAction.LocalRequest, status: 503);
+if (new FileInfo(log + ".1").Length != LocalErrors.Limit || !File.ReadAllText(log).Contains("503") ||
+    !LocalErrors.Record(log, BooksiteAction.Archive).Contains("could not be written"))
+    throw new InvalidOperationException("Log rotation or failure reporting.");
 var resumed = LibraryBackup.RestoreCopy(choices[0], probe);
 if (resumed != recovery || File.ReadAllText(recoveredDraft) != "only in recovery" ||
     Path.Exists(Path.Combine(resumed, "Browser")) || File.ReadAllText(draft) != "later")
