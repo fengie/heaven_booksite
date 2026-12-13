@@ -41,6 +41,18 @@ Before moving your library, select **Check backup...** on the toolbar or its ove
 
 For recovery, close Booksite. Move the whole existing BooksiteLocal data folder to a private location for rollback. Launch `BooksiteLocal.exe --restore` from the package and select your own trusted Booksite backup containing booksite-v1.json. Restore refuses to replace an existing profile. SHA-256 checks detect corruption but cannot authenticate a backup from another person. The new library opens after verification. For rollback close Booksite, set the restored folder aside and return the original to its previous path. Reopen and check titles, drafts, images and comments. Browser data can be private too. To revert app code, close the window and launch the previous build against a compatible copy. Never merge raw account/session directories across devices. A manuscript export is useful for transfer but is not a complete backup. Sessions may require a new sign-in after restarting.
 
+### Restore a retired playtest
+
+For a trusted private build archive with a digest-keyed manifest, use Python 3.11+ on Windows. Supply the SHA-256 recorded when the archive was verified, the exact build folder name and an existing private parent directory.
+
+```powershell
+python -I -B .\local-app\restore-booksite.py $archive $recordedSha256 $buildFolder $parent
+```
+
+The helper stages one build, verifies every file and refuses an existing destination. Run the restored BooksiteLocal.exe with `--self-test` before use. Historical shortcut backups may refer to other retired builds. Keep current shortcuts unchanged. The archive contains application files only. Use Restore Booksite Local for a personal library backup. Keep private archives and their manifests out of Git.
+
+Run `python -I -B local-app/test_restore_build.py` to test recovery, bad digests, unsafe paths and overwrite protection.
+
 ## Online and transfer contract
 
 - **Online** accepts an explicit HTTPS site and opens its novel shelf in the system browser. A separate browser session handles login, cloud posting and other people's work. No local identity or manuscript is sent. Until a compatible site exists, use the local community with test accounts.
