@@ -121,8 +121,12 @@ export async function startLocal(root, key, port = 0, { ffmpeg, fetchImpl } = {}
         } finally { await unlink(temp); }
         return send(200, id);
       }
+      if (route === '/local/continue-writing') {
+        if (req.method !== 'GET') return send(405);
+        return send(303, '', { Location: await app.localDraft() ?? '/studio/novels' });
+      }
       if (route === '/local' && req.method === 'GET') {
-        const local = await app.localShelf();
+        const { books: local, hasDraft } = await app.localShelf();
         const downloads = [];
         for (const name of (await readdir(shelf)).sort()) {
           if (!/^[a-f0-9]{64}\.booksite$/.test(name)) continue;
@@ -152,6 +156,7 @@ export async function startLocal(root, key, port = 0, { ffmpeg, fetchImpl } = {}
         return send(200, layout('My library', '<section class="catalog local-shelf"><h1>My library</h1>' +
           '<p class="actions">' + (resume.length ? '<a class="button primary" data-resume="' +
             resume.join(' ') + '" hidden>Continue reading</a>' : '') +
+          (hasDraft ? '<a class="button primary" href="/local/continue-writing">Continue writing</a>' : '') +
           '<a class="button" href="/studio/novels">Write</a><a href="/studio/novels?view=import-manuscript">Import</a>' +
           '<a href="/studio">Chapters</a><a href="/studio/profile">New post</a><a href="/profile">My profile</a></p>' +
           shelfList('Published on this device', local) + shelfList('Downloads', downloads) +

@@ -383,6 +383,7 @@ const chapterChanged = (a, b) => (a.number !== b.number ||
       (a.illustration === true) !== (b.illustration === true) ||
       (a.opening ?? '') !== (b.opening ?? ''));
 const recordMetadata = record => ({
+  ...(Number.isSafeInteger(record.localDraftSavedAt) ? { localDraftSavedAt: record.localDraftSavedAt } : {}),
   draft: chapterMetadata(record.draft), published: chapterMetadata(record.published),
   // Keep prose, notes and revision history out of the chapter index.
   versions: (record.alternatives ?? []).filter(item => !item.archived).map(item => ({
@@ -560,7 +561,7 @@ export function createLibrary(directory, baseDirectory) {
     });
   }
 
-  function save(slug, chapter, intent, revision) {
+  function save(slug, chapter, intent, revision, { localOwner = false } = {}) {
     return change(slug, previous => {
       if (intent === 'publish' && (chapter?.untitled || !chapter?.title?.trim() || !chapter?.body?.trim())) return false;
       if (intent === 'draft' && isChapterPlan(chapter)) {
@@ -572,6 +573,8 @@ export function createLibrary(directory, baseDirectory) {
       return {
         ...previous,
         revision: randomUUID(),
+        // Commit the resume marker with the draft. A rejected edit cannot advance it.
+        ...(localOwner ? { localDraftSavedAt: intent === 'draft' ? Date.now() : undefined } : {}),
         draft: intent === 'unpublish' ? previous.draft : chapter,
         published: intent === 'publish' ? chapter : intent === 'unpublish' ? null : previous?.published ?? null
       };

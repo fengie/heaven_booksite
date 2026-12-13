@@ -33,6 +33,14 @@ test('local edition keeps writing across restarts and downloads only the publish
     assert.equal(response.status, 200);
     assert.equal(response.headers.get('cache-control'), 'no-store');
   }
+  const resume = async expected => {
+    const response = await get('/local/continue-writing');
+    assert.equal(response.status, 303);
+    assert.equal(response.headers.get('location'), expected);
+    assert.equal(response.headers.get('cache-control'), 'no-store');
+  };
+  assert.doesNotMatch(await (await get('/local')).text(), /Continue writing/);
+  await resume('/studio/novels');
   const login = await post('/studio/local-owner', {});
   assert.equal(login.status, 303);
   assert.match(login.headers.get('set-cookie'), /HttpOnly/);
@@ -45,6 +53,10 @@ test('local edition keeps writing across restarts and downloads only the publish
   const revision = (await (await get(editor + '?chapter=first')).text()).match(/name="revision" value="([^"]+)"/)[1];
   await save('first', '1', 'Later private edit', 'draft', revision);
   await save('third', '3', 'Entirely private chapter', 'draft');
+  await resume(editor + '?chapter=third');
+  assert.equal((await post(editor, { slug: 'first', number: '1', title: 'first',
+    body: 'Stale write', revision, intent: 'draft' })).status, 409);
+  await resume(editor + '?chapter=third');
   const file = await get('/novels/book?download=booksite');
   assert.equal(file.status, 200);
   assert.match(file.headers.get('content-disposition'), /book\.booksite/);
@@ -94,12 +106,17 @@ test('local edition keeps writing across restarts and downloads only the publish
   key = randomBytes(32).toString('hex');
   site = await startLocal(restored, key);
   assert.equal((await get('/studio', { 'x-booksite-device': previous })).status, 403);
+  assert.equal((await get('/local/continue-writing', { 'x-booksite-device': previous })).status, 403);
+  assert.equal((await post('/local/continue-writing', {})).status, 405);
+  await resume(editor + '?chapter=first');
   assert.match(await (await get(editor + '?chapter=first')).text(), /Private after restart/);
   assert.deepEqual(Buffer.from(await (await get(photo)).arrayBuffer()), bytes);
   const publicChapter = await (await get('/novels/book/read/first')).text();
   assert.match(publicChapter, /Reader copy &lt;script&gt;/);
   assert.doesNotMatch(publicChapter, /Private after restart/);
   const shelf = await (await get('/local')).text();
+  assert.ok(shelf.includes('href="/local/continue-writing">Continue writing</a>'));
+  assert.doesNotMatch(shelf, /Private after restart|\?chapter=first/);
   assert.match(shelf, /href="\/novels\/book"><strong>Local book/);
   assert.match(shelf, new RegExp('href="/novels/~' + id + '"'));
   assert.match(shelf, /data-resume="book\/first book\/second /);
@@ -125,6 +142,10 @@ test('local edition keeps writing across restarts and downloads only the publish
         await page.setViewportSize({ width, height: 800 });
         await page.goto('/local');
         assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+        await page.getByRole('link', { name: 'Continue writing' }).click();
+        assert.equal(page.url(), site.origin + editor + '?chapter=first');
+        assert.equal((await page.locator('[data-chapter-editor] [name=body]').inputValue()).trim(), 'Private after restart');
+        await page.goto('/local');
         await page.getByRole('link', { name: 'Continue reading' }).click();
         assert.equal(new URL(page.url()).pathname, chapter);
         await page.evaluate(() => localStorage.setItem('sdh-last-chapter', 'book/third'));
@@ -135,6 +156,14 @@ test('local edition keeps writing across restarts and downloads only the publish
       }
     } finally { await browser.close(); }
   }
+  const otherEditor = '/studio/novels/another';
+  assert.equal((await post('/studio/novels', { title: 'Second novel', slug: 'another', synopsis: '' })).status, 303);
+  const chapter = { slug: 'first', number: '1', title: 'Second novel opening', body: 'Separate draft' };
+  assert.equal((await post(otherEditor, { ...chapter, revision: '', intent: 'draft' })).status, 303);
+  await resume(otherEditor + '?chapter=first');
+  const secondRevision = (await (await get(otherEditor + '?chapter=first')).text()).match(/name="revision" value="([^"]+)"/)[1];
+  assert.equal((await post(otherEditor, { ...chapter, revision: secondRevision, intent: 'publish' })).status, 303);
+  await resume(editor + '?chapter=first');
 });
 
 test('offline files reject invalid paths, duplicate identities and executable fields', () => {
