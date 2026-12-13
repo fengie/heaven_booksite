@@ -54,6 +54,25 @@ try {
     $check.WaitForExit()
     if ($check.ExitCode -ne 0) { throw 'Packaged self-test failed.' }
   } finally { $check.Dispose() }
+  # Exercise the packaged server and native transfer code together without
+  # adding test entry points or files to the distributable app.
+  $suite = Join-Path $runtime 'test'
+  dotnet build "$repo\test\restore\RestoreProbe.csproj" -c Release --artifacts-path "$build\probe" -o $suite -p:NuGetAudit=false
+  if ($LASTEXITCODE) { throw 'Restore probe build failed.' }
+  Copy-Item -LiteralPath "$repo\test\local-library.test.mjs" -Destination $suite
+  $runner = [Diagnostics.ProcessStartInfo]::new("$runtime\node.exe", '--test test/local-library.test.mjs')
+  $runner.WorkingDirectory = $runtime
+  $runner.UseShellExecute = $false
+  $runner.WindowStyle = 'Hidden'
+  $runner.EnvironmentVariables['TEMP'] = $build
+  $runner.EnvironmentVariables['TMP'] = $build
+  $runner.EnvironmentVariables['BOOKSITE_TEST_RESTORE'] = '1'
+  $runner.EnvironmentVariables.Remove('BOOKSITE_TEST_INK')
+  $cycle = [Diagnostics.Process]::Start($runner)
+  try {
+    $cycle.WaitForExit()
+    if ($cycle.ExitCode -ne 0 -or !(Test-Path -LiteralPath (Join-Path $suite 'restore.ok') -PathType Leaf)) { throw 'Packaged restore cycle failed.' }
+  } finally { $cycle.Dispose() }
   Write-Output 'Booksite Local self-test passed.'
 } finally {
   # Never remove a caller's output, a previous build or a redirected directory.

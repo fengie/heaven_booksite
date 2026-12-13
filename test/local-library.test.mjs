@@ -1,5 +1,5 @@
 import { createServer } from 'node:net';
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
@@ -97,10 +97,17 @@ test('local edition keeps writing across restarts and downloads only the publish
 
   // Restore only the two documented folders to a new home, with a fresh device key.
   await close();
-  const restored = await mkdtemp(join(tmpdir(), 'booksite-restore-'));
-  t.after(() => rm(restored, { recursive: true, force: true }));
-  for (const name of ['Library', 'Downloads']) {
-    await cp(join(root, name), join(restored, name), { recursive: true, force: false, errorOnExist: true });
+  const scratch = await mkdtemp(join(tmpdir(), 'booksite-restore-'));
+  t.after(() => rm(scratch, { recursive: true, force: true }));
+  const restored = join(scratch, 'restored');
+  if (process.env.BOOKSITE_TEST_RESTORE === '1') {
+    // Build.ps1 stages this test beside the packaged backend. Fail if the probe is missing.
+    const probe = fileURLToPath(new URL('./RestoreProbe.dll', import.meta.url));
+    execFileSync('dotnet', [probe, root, scratch], { timeout: 30000 });
+  } else {
+    for (const name of ['Library', 'Downloads']) {
+      await cp(join(root, name), join(restored, name), { recursive: true, force: false, errorOnExist: true });
+    }
   }
   const previous = key;
   key = randomBytes(32).toString('hex');
