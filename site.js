@@ -282,6 +282,27 @@ if (writingForms.length || pendingRecovery.size) {
   sync();
 }
 
+// Unlike setRangeText, the browser's insertText command participates in
+// native Undo/Redo and fires input for the unsaved-work guard.
+function insertPassage(editor, position, text, status) {
+  const original = editor.value;
+  const expected = original.slice(0, position) + text + original.slice(position);
+  editor.focus();
+  editor.setSelectionRange(position, position);
+  try {
+    if (document.activeElement === editor) document.execCommand('insertText', false, text);
+  } catch {
+    // Check the actual edit before advising the author to paste manually.
+  }
+  if (editor.value === expected) return true;
+  console.error('Booksite comparison insertion failed');
+  status.setAttribute('role', 'alert');
+  status.textContent = editor.value === original
+    ? 'ERROR. Could not insert the selection. Copy and paste it manually.'
+    : 'ERROR. The inserted text differs. Review the edit before saving.';
+  return false;
+}
+
 if (compositionForm) {
   const editor = compositionForm.elements.body;
   const status = compositionForm.querySelector('[data-compose-status]');
@@ -301,8 +322,7 @@ if (compositionForm) {
         status.textContent = 'The selection would exceed the chapter length limit.';
         return;
       }
-      editor.setRangeText(separator + text, editor.value.length, editor.value.length, 'end');
-      editor.dispatchEvent(new Event('input', { bubbles: true }));
+      if (!insertPassage(editor, editor.value.length, separator + text, status)) return;
       status.textContent = 'Selection added.';
     });
   }
@@ -427,10 +447,7 @@ if (comparison) {
         copyStatus.textContent = 'The selection would exceed the other version’s length limit.';
         return;
       }
-      const position = destination.selectionEnd;
-      destination.setRangeText(text, position, position, 'end');
-      destination.dispatchEvent(new Event('input', { bubbles: true }));
-      destination.focus();
+      if (!insertPassage(destination, destination.selectionEnd, text, copyStatus)) return;
       copyStatus.textContent = 'Selection copied. Save to keep the edit.';
     });
   }
