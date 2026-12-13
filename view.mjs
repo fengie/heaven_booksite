@@ -803,6 +803,8 @@ ${canPlan ? '<p id="plan-help">To plan a chapter, leave the text blank and choos
 <label>Scene<select></select></label>
 <div class="actions"><button class="button" type="button" data-earlier>Move earlier</button>
 <button class="button" type="button" data-later>Move later</button>
+<button class="button" type="button" data-split>Split before paragraph</button>
+<button class="button" type="button" data-join>Join previous scene</button>
 <button class="button" type="button" data-undo>Undo move</button></div>
 <p role="status"></p></details>
 <details><summary>Formatting</summary>Blank line between paragraphs · *** for scene breaks</details>

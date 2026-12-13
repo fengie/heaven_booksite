@@ -455,11 +455,15 @@ function sceneRanges(text) {
   const scenes = [];
   let start = 0;
   let current;
+  let opening = true;
   for (const block of text.split(/(\n\s*\n)/)) {
     const from = start;
     start += block.length;
     if (!block.trim()) continue;
-    if (/^(?:\*\s*){3}$/.test(block)) {
+    // Saving and previewing trim the manuscript before parsing the opening block.
+    const marker = /^(?:\*\s*){3}$/.test(opening ? block.trimStart() : block);
+    opening = false;
+    if (marker) {
       current = undefined;
       continue;
     }
@@ -468,9 +472,10 @@ function sceneRanges(text) {
     const to = start - (block.match(/\n[^\S\n]*$/)?.[0].length ?? 0);
     if (!current) {
       const leading = block.match(/^[^\S\n]*\n/)?.[0].length ?? 0;
-      current = { from: from + leading, to };
+      current = { from: from + leading, to, paragraphs: [] };
       scenes.push(current);
     } else current.to = to;
+    current.paragraphs.push({ from, to });
   }
   return scenes;
 }
@@ -482,13 +487,17 @@ function bindSceneOrder(panel, editor) {
   const later = panel.querySelector('[data-later]');
   const undo = panel.querySelector('[data-undo]');
   const status = panel.querySelector('[role="status"]');
-  const moves = [];
+  const split = panel.querySelector('[data-split]');
+  const join = panel.querySelector('[data-join]');
+  const edits = [];
   let text;
   let ranges = [];
   const controls = () => {
     earlier.disabled = picker.selectedIndex <= 0;
     later.disabled = picker.selectedIndex < 0 || picker.selectedIndex >= ranges.length - 1;
-    undo.disabled = !moves.length;
+    if (join) join.disabled = earlier.disabled;
+    undo.disabled = !edits.length;
+    undo.textContent = 'Undo ' + (edits.at(-1)?.kind ?? 'move');
     picker.disabled = !ranges.length;
   };
   function refresh(index) {
@@ -502,46 +511,91 @@ function bindSceneOrder(panel, editor) {
     picker.replaceChildren(options);
     picker.selectedIndex = index ?? Math.max(0, ranges.findLastIndex(scene => scene.from <= editor.selectionStart));
     controls();
-    status.textContent = ranges.length < 2 ? 'Separate scenes with *** between blank lines.' : '';
+    status.textContent = ranges.length < 2 ? 'Place the cursor in a later paragraph to start a new scene.' : '';
+  }
+  function current() {
+    if (editor.value === text) return true;
+    edits.length = 0;
+    refresh();
+    status.textContent = 'The text changed. Select the scene again.';
+    return false;
+  }
+  function replace(start, end, replacement, index, message) {
+    editor.setRangeText(replacement, start, end, 'start');
+    refresh(index);
+    editor.setSelectionRange(ranges[index].from, ranges[index].from);
+    editor.dispatchEvent(new Event('input', { bubbles: true }));
+    status.textContent = message + ' Scene ' + (index + 1) + ' of ' + ranges.length + '.';
+    if (panel.querySelector(':disabled:focus') || document.activeElement === document.body) picker.focus();
   }
   function swap(from, to, reversing = false) {
-    if (editor.value !== text) {
-      moves.length = 0;
-      refresh();
-      status.textContent = 'The text changed. Select the scene again.';
-      return;
-    }
+    if (!current()) return;
     const left = ranges[Math.min(from, to)];
     const right = ranges[Math.max(from, to)];
     if (!left || !right) return;
     const replacement = text.slice(right.from, right.to) + text.slice(left.to, right.from) +
       text.slice(left.from, left.to);
-    editor.setRangeText(replacement, left.from, right.to, 'start');
-    if (reversing) moves.pop();
-    else moves.push([to, from]);
-    refresh(to);
-    editor.setSelectionRange(ranges[to].from, ranges[to].from);
-    editor.dispatchEvent(new Event('input', { bubbles: true }));
-    status.textContent = (reversing ? 'Move undone. ' : 'Moved. ') + 'Scene ' + (to + 1) + ' of ' + ranges.length + '.';
-    if (panel.querySelector(':disabled:focus') || document.activeElement === document.body) picker.focus();
+    // At the beginning of a chapter the server trims indentation. Moving
+    // indented literal stars there would silently turn prose into a break.
+    if (!text.slice(0, left.from).trim() &&
+        /^(?:\*\s*){3}$/.test(text.slice(right.from, right.paragraphs[0].to).trimStart())) {
+      status.textContent = 'The opening stars would become a scene break. Edit that paragraph first.';
+      return;
+    }
+    if (!reversing) edits.push({ kind: 'move', from: to, to: from });
+    replace(left.from, right.to, replacement, to, reversing ? 'Move undone.' : 'Moved.');
   }
+  split?.addEventListener('click', () => {
+    if (!current()) return;
+    const cursor = editor.selectionStart;
+    const index = ranges.findIndex(scene => scene.from <= cursor && cursor <= scene.to);
+    const scene = ranges[index];
+    const paragraph = scene?.paragraphs.find(p => p.from <= cursor && cursor <= p.to);
+    if (!paragraph || paragraph === scene.paragraphs[0] || cursor !== editor.selectionEnd) {
+      status.textContent = 'Place the cursor in a paragraph after the first in its scene.';
+      return;
+    }
+    const marker = '***\n\n';
+    if (text.length + marker.length > editor.maxLength) {
+      status.textContent = 'This break would exceed the chapter length limit.';
+      return;
+    }
+    const start = paragraph.from;
+    edits.push({ kind: 'split', start, end: start + marker.length, original: '', index });
+    replace(start, start, marker, index + 1, 'Scene split.');
+  });
+  join?.addEventListener('click', () => {
+    if (!current()) return;
+    const index = picker.selectedIndex;
+    if (index < 1) return;
+    const start = ranges[index - 1].to;
+    const end = ranges[index].from;
+    edits.push({ kind: 'join', start, end: start + 2, original: text.slice(start, end), index });
+    replace(start, end, '\n\n', index - 1, 'Scenes joined.');
+  });
+  undo.addEventListener('click', () => {
+    if (!current()) return;
+    const edit = edits.pop();
+    if (!edit) return;
+    if (edit.kind === 'move') swap(edit.from, edit.to, true);
+    else replace(edit.start, edit.end, edit.original, edit.index, 'Undone.');
+  });
   controls();
   panel.hidden = false;
   panel.addEventListener('toggle', () => {
     if (!panel.open) return;
-    if (editor.value !== text) moves.length = 0;
+    if (editor.value !== text) edits.length = 0;
     refresh();
   });
   editor.addEventListener('input', () => {
     if (editor.value === text) return;
-    moves.length = 0;
+    edits.length = 0;
     undo.disabled = true;
     panel.open = false;
   });
   picker.addEventListener('change', controls);
   earlier.addEventListener('click', () => swap(picker.selectedIndex, picker.selectedIndex - 1));
   later.addEventListener('click', () => swap(picker.selectedIndex, picker.selectedIndex + 1));
-  undo.addEventListener('click', () => { if (moves.length) swap(...moves.at(-1), true); });
 }
 
 function bindEditor() {
