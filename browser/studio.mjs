@@ -70,17 +70,41 @@ test('profile edits survive cancelled navigation and competing form submissions'
   await bio.fill('Unsaved bio');
   const dialogs = [];
   page.on('dialog', async dialog => { dialogs.push(dialog.type()); await dialog.dismiss(); });
-  await page.getByRole('button', { name: 'Save bio' }).click();
-  assert.equal(await caption.inputValue(), 'Unsaved caption');
+  const saveBio = page.getByRole('button', { name: 'Save bio' });
+  const attached = async () => {
+    assert.equal(await caption.inputValue(), 'Unsaved caption');
+    assert.equal(await description.inputValue(), 'My drawing');
+    assert.equal(await image.evaluate(async input => input.files[0].text()), 'attachment');
+    assert.equal(await guarded(), true);
+  };
+  await image.setInputFiles({ name: 'sketch.png', mimeType: 'image/png', buffer: Buffer.from('attachment') });
+  await description.fill('My drawing');
+  await saveBio.click();
+  assert.deepEqual(dialogs, []);
+  await page.getByText('Bio saved.', { exact: true }).waitFor();
+  await attached();
   assert.equal(await bio.inputValue(), 'Unsaved bio');
-  assert.equal(await guarded(), true);
-  await bio.fill('');
+  await page.route(origin + '/studio/profile/bio', route => route.abort('connectionreset'), { times: 1 });
+  await bio.fill('Keep this bio too');
+  await saveBio.click();
+  await page.getByText(/Save unconfirmed/).waitFor();
+  assert.equal(await bio.inputValue(), 'Keep this bio too');
+  await attached();
+  await image.setInputFiles([]);
+  await description.fill('');
   await page.getByRole('link', { name: 'Novels', exact: true }).click();
   assert.equal(await caption.inputValue(), 'Unsaved caption');
-  assert.deepEqual(dialogs, ['confirm', 'beforeunload']);
-  await page.getByRole('button', { name: 'Publish post' }).click();
+  assert.deepEqual(dialogs, ['beforeunload']);
+  await publish.click();
   await page.waitForURL('/studio/profile?status=post');
+  assert.equal(await bio.inputValue(), 'Keep this bio too');
+  assert.equal(await guarded(), true);
+  assert.equal(await caption.inputValue(), '');
+  await saveBio.click();
+  await page.getByText('Bio saved.', { exact: true }).waitFor();
   assert.equal(await guarded(), false);
+  assert.match(await (await page.context().request.get('/profile')).text(), /Keep this bio too/);
+  assert.deepEqual(dialogs, ['beforeunload']);
   await page.getByRole('link', { name: 'Edit post' }).click();
   assert.equal(await guarded(), false);
   await caption.fill('Corrected caption');
@@ -105,8 +129,14 @@ test('profile edits survive cancelled navigation and competing form submissions'
   assert.equal(await guarded(), true);
   const stored = await page.context().request.get('/studio/profile');
   assert.equal((await stored.text()).match(/Posted once/g)?.length, 1);
+  await bio.fill('Updated after the lost reply.');
+  await saveBio.click();
+  await page.getByText('Bio saved.', { exact: true }).waitFor();
+  assert.equal(await review.isVisible(), true);
+  assert.equal(await caption.inputValue(), 'Posted once');
+  assert.equal(await guarded(), true);
   assert.equal(attempts, 1);
-  assert.deepEqual(dialogs, ['confirm', 'beforeunload']);
+  assert.deepEqual(dialogs, ['beforeunload']);
 });
 
 test('edition comparison wraps long chapter titles on narrow screens', { timeout: 45000 }, async t => {
@@ -1745,8 +1775,13 @@ test('the owner can upload, preview, publish and withdraw a chapter from a real 
 
   await page.goto('/studio/profile');
   await page.getByLabel('Cover artwork (optional)').selectOption(ownerPost.split('/').at(-1));
+  await page.getByLabel('Caption').fill('Unfinished alongside the cover');
   await page.getByRole('button', { name: 'Save front-page cover' }).click();
   await page.getByRole('status').filter({ hasText: 'Shattered Dao Heart cover saved.' }).waitFor();
+  assert.equal(await page.getByLabel('Caption').inputValue(), 'Unfinished alongside the cover');
+  await page.getByLabel('Caption').fill('');
+  assert.equal(await page.evaluate(() =>
+    window.dispatchEvent(new Event('beforeunload', { cancelable: true }))), true);
   await page.goto('/');
   const frontCover = page.getByRole('img', { name: 'Small red test tile' });
   await frontCover.evaluate(image => image.decode());

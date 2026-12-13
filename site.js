@@ -1,7 +1,8 @@
 // Owner and member forms use the same close check in browsers and WebView2.
-// A profile can have two independent edits. Creating a novel has one form.
-const guardedStudio = document.querySelector('.studio.profile, [data-novel-creation]');
-if (guardedStudio) {
+bindGuardedStudio();
+function bindGuardedStudio() {
+  const guardedStudio = document.querySelector('.studio.profile, [data-novel-creation]');
+  if (!guardedStudio) return;
   const forms = [...guardedStudio.querySelectorAll('form')];
   const dirty = form => [...form.elements].some(field => {
     if (field instanceof HTMLSelectElement) {
@@ -22,34 +23,87 @@ if (guardedStudio) {
   const sync = () => window.addEventListener('beforeunload', guard);
   window.addEventListener('pageshow', sync);
   const post = guardedStudio.querySelector('form[enctype="multipart/form-data"][action$="/posts"]');
-  const result = document.createElement('p');
-  result.setAttribute('role', 'status');
   const novel = guardedStudio.matches('[data-novel-creation]') ? forms[0] : null;
-  const submission = novel || post;
-  submission?.after(result);
-  const submitOnce = async () => {
+  const bio = guardedStudio.querySelector('form[action$="/bio"]');
+  const cover = guardedStudio.querySelector('form[action$="/cover"]');
+  const submitOnce = async submission => {
+    const publishing = submission === post;
+    const settings = !novel && !publishing;
+    guardedStudio.querySelector(':scope > [role="status"]:not([data-form-result])')?.remove();
+    if (submission.nextElementSibling?.hasAttribute('data-form-result')) submission.nextElementSibling.remove();
+    const result = document.createElement('p');
+    result.dataset.formResult = '';
+    result.setAttribute('role', 'status');
+    submission.after(result);
     const listing = new URL(location.pathname, location.origin);
     const data = new FormData(submission);
     const expected = novel
       ? new URL(listing.pathname + '/' + encodeURIComponent(data.get('slug')), listing)
-      : new URL('?status=post', listing);
+      : new URL('?status=' + (publishing ? 'post' : submission === bio ? 'bio' : 'cover'), listing);
     const unconfirmed = () => {
       const review = document.createElement('a');
       review.href = listing.href;
       review.target = '_blank';
       review.rel = 'noopener';
-      review.textContent = novel ? 'Check your novels in another tab' : 'Check published posts in another tab';
-      result.replaceChildren(novel ? 'Creation unconfirmed. ' : 'Publication unconfirmed. ', review, ' before trying again.');
+      review.textContent = novel ? 'Check your novels in another tab' :
+        publishing ? 'Check published posts in another tab' : 'Check your profile in another tab';
+      result.replaceChildren(novel ? 'Creation unconfirmed. ' :
+        publishing ? 'Publication unconfirmed. ' : 'Save unconfirmed. ', review, ' before trying again.');
     };
     // Keep the original fields mounted until the same editor confirms publication.
     for (const form of forms) form.inert = true;
-    result.textContent = novel ? 'Creating…' : 'Publishing…';
+    result.textContent = novel ? 'Creating…' : publishing ? 'Publishing…' : 'Saving…';
     try {
       const response = await fetch(submission.action, {
-        method: 'POST', mode: 'same-origin', body: novel ? new URLSearchParams(data) : data, cache: 'no-store',
+        method: 'POST', mode: 'same-origin', body: publishing ? data : new URLSearchParams(data), cache: 'no-store',
         signal: AbortSignal.timeout(120000)
       });
       if (response.ok && response.redirected && response.url === expected.href) {
+        if (!novel && (settings || forms.some(form => form !== submission && dirty(form)))) {
+          const doc = new DOMParser().parseFromString(await response.text(), 'text/html');
+          const fresh = doc.querySelector('.studio.profile');
+          const match = form => [...(fresh?.querySelectorAll('form') || [])].find(candidate =>
+            candidate.getAttribute('action') === form.getAttribute('action'));
+          const saved = match(submission);
+          const key = submission === bio ? 'body' : 'coverPostId';
+          if (!saved || !fresh.querySelector('[role="status"]') ||
+              (settings && saved.elements.namedItem(key)?.value !== data.get(key).trim())) {
+            unconfirmed();
+            return;
+          }
+          // A settings save owns only its own control. Keep the file picker
+          // and any warning about an unconfirmed post mounted and untouched.
+          if (settings) {
+            const field = submission.elements.namedItem(key);
+            const value = saved.elements.namedItem(key).value;
+            const current = field.value;
+            if (field instanceof HTMLSelectElement) {
+              for (const option of field.options) option.defaultSelected = option.value === value;
+            } else field.defaultValue = value;
+            field.value = current === data.get(key) ? value : current;
+            result.textContent = fresh.querySelector('[role="status"]').textContent;
+            return;
+          }
+          // Refresh the published list without discarding unfinished settings.
+          const pending = forms.filter(form => form !== submission && dirty(form));
+          if (pending.some(form => !match(form))) {
+            unconfirmed();
+            return;
+          }
+          for (const form of pending) {
+            form.inert = false;
+            const note = form.nextElementSibling;
+            if (note?.hasAttribute('data-form-result')) match(form).replaceWith(form, note);
+            else match(form).replaceWith(form);
+          }
+          window.removeEventListener('pageshow', sync);
+          window.removeEventListener('beforeunload', guard);
+          guardedStudio.replaceWith(fresh);
+          bindGuardedStudio();
+          history.replaceState(null, '', expected);
+          fresh.querySelector('[role="status"]').scrollIntoView({ block: 'nearest' });
+          return;
+        }
         submission.reset();
         result.textContent = novel ? 'Novel created.' : 'Post published.';
         window.removeEventListener('beforeunload', guard);
@@ -79,14 +133,14 @@ if (guardedStudio) {
       event.preventDefault();
       return;
     }
+    if ([novel, post, bio, cover].includes(event.target)) {
+      event.preventDefault();
+      void submitOnce(event.target);
+      return;
+    }
     const other = forms.find(form => form !== event.target && dirty(form));
     if (other && !window.confirm('Discard unsaved changes in the other profile form?')) {
       event.preventDefault();
-      return;
-    }
-    if (event.target === submission) {
-      event.preventDefault();
-      void submitOnce();
       return;
     }
     window.removeEventListener('beforeunload', guard);
