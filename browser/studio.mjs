@@ -1225,7 +1225,7 @@ test('the owner can upload, preview, publish and withdraw a chapter from a real 
   await page.waitForFunction(() => document.querySelector('[data-comparison-text="draft"]').scrollTop > 100);
   const savedPosition = await rightEditor.evaluate(editor =>
     [editor.scrollTop, editor.selectionStart, editor.selectionEnd]);
-  await page.getByRole('button', { name: 'Save right' }).click();
+  await Promise.all([page.waitForEvent('load'), rightEditor.press('Control+s')]);
   assert.equal(await rightEditor.inputValue(), alternativeText);
   const restoredPosition = await rightEditor.evaluate(editor =>
     [editor.scrollTop, editor.selectionStart, editor.selectionEnd]);
@@ -1372,7 +1372,17 @@ test('the owner can upload, preview, publish and withdraw a chapter from a real 
     const rightText = 'Private paired ending at width ' + width;
     await leftEditor.fill(leftText);
     await rightEditor.fill(rightText);
-    await savePair(saveBoth);
+    const pane = width === 1200 ? leftEditor : rightEditor;
+    if (width === 1200) {
+      await page.locator('[data-composition] summary').click();
+      const third = page.locator('[data-compose-alternative] textarea');
+      await third.fill('Unfinished third version');
+      await pane.press('Control+s');
+      assert.match(await page.locator('[data-alternative-save-status]').first().innerText(), /combined alternative/);
+      assert.equal(await third.inputValue(), 'Unfinished third version');
+      await third.fill('');
+    }
+    await Promise.all([page.waitForEvent('load'), pane.press(width === 1200 ? 'Control+s' : 'Meta+s')]);
     await page.reload();
     assert.equal(await leftEditor.inputValue(), leftText);
     assert.equal(await rightEditor.inputValue(), rightText);
@@ -1443,9 +1453,11 @@ test('the owner can upload, preview, publish and withdraw a chapter from a real 
     page.waitForResponse(result => result.request().method() === 'POST' &&
       new URL(result.url()).searchParams.get('alternative') === 'save-both'),
     page.waitForEvent('load'),
-    saveBoth.click()
+    rightEditor.press('Control+s')
   ]);
   assert.equal(stalePair.status(), 409);
+  await rightEditor.press('Control+s');
+  assert.match(await page.locator('[data-alternative-save-status]').last().innerText(), /recover/i);
   assert.equal(await rightEditor.inputValue(), 'Newer saved ending from another tab.');
   async function keepRecovery(button) {
     const warning = page.waitForEvent('dialog', { timeout: 3000 });

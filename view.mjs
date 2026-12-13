@@ -594,7 +594,8 @@ export function studioAlternatives(record, links, left, right, { unsaved, compos
     <input type="hidden" name="id" value="${choice.id}"><input type="hidden" name="revision" value="${choice.revision}">
     ${isDraft ? `<input type="hidden" name="name" value="${safe(choice.name)}">`
       : `<label>${side} name<input name="name" value="${safe(choice.name)}" maxlength="80" required></label>`}
-    ${text}<button class="button" type="submit">${isDraft ? 'Save draft' : 'Save ' + side.toLowerCase()}</button></form>
+    ${text}<button class="button" type="submit">${isDraft ? 'Save draft' : 'Save ' + side.toLowerCase()}</button>
+    <span role="status" data-alternative-save-status></span></form>
     <div class="actions">
     <button class="button" type="button" data-read-comparison hidden>Read ${side.toLowerCase()} version</button>
     ${second ? `<button class="button" type="button" data-compose-selection hidden>Add ${side.toLowerCase()} selection</button>` : ''}
