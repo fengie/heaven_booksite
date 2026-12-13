@@ -1,4 +1,4 @@
-function showSaveError(feedback, action, reason, target) {
+function showSaveError(feedback, action, reason, target, error, stage = 'confirmation') {
   // A lost reply may follow a committed write. Never replay or log the payload.
   const heading = document.createElement('strong');
   heading.textContent = 'ERROR';
@@ -7,14 +7,30 @@ function showSaveError(feedback, action, reason, target) {
   dismiss.className = 'button';
   dismiss.textContent = 'Dismiss';
   const detail = document.createElement('small');
+  const id = Array.from(crypto.getRandomValues(new Uint8Array(6)),
+    byte => byte.toString(16).padStart(2, '0')).join('');
+  const causes = [];
+  for (let cause = error; cause && causes.length < 3; cause = cause.cause) {
+    // Exception text, stacks and URLs can contain the author's material.
+    causes.push(['TypeError','TimeoutError','AbortError','NetworkError','SyntaxError'].includes(cause.name)
+      ? cause.name : 'Error');
+  }
+  const record = { utc: new Date().toISOString(), id, action, reason, stage, causes,
+    build: typeof booksiteClientBuild === 'string' ? booksiteClientBuild : 'unknown',
+    postcondition: reason === 'conflict' || /^http-4/.test(reason) ? 'rejected' : 'unconfirmed',
+    rollback: 'not-attempted', recovery: 'check-before-retry' };
+  const key = 'booksite-last-save-error';
+  const encoded = JSON.stringify(record);
   try {
-    const id = crypto.randomUUID().replaceAll('-', '').slice(0, 12);
-    localStorage.setItem('booksite-last-save-error', JSON.stringify({
-      utc: new Date().toISOString(), id, action, reason
-    }));
-    detail.textContent = 'Reference ' + id;
+    localStorage.setItem(key, encoded);
+    if (localStorage.getItem(key) !== encoded) record.logFailure = 'readback';
   } catch {
-    detail.textContent = 'The local error log could not be saved.';
+    record.logFailure = 'storage';
+  }
+  detail.textContent = 'Reference ' + id;
+  if (record.logFailure) {
+    detail.textContent += '. The local error log could not be saved. Check the console.';
+    console.error('Booksite save', JSON.stringify(record));
   }
   dismiss.addEventListener('click', () => {
     feedback.setAttribute('role', 'status');
@@ -65,11 +81,11 @@ function bindGuardedStudio() {
     result.dataset.formResult = '';
     result.dataset.saveStatus = '';
     const action = novel ? 'novel' : publishing ? 'post' : submission === bio ? 'bio' : 'cover';
-    const fail = reason => {
+    const fail = (reason, error) => {
       // Keep an earlier recovery link inline instead of stacking fixed alerts.
       for (const prior of guardedStudio.querySelectorAll('[data-form-result][role="alert"]'))
         prior.setAttribute('role', 'status');
-      showSaveError(result, action, reason, result.querySelector('a') || submission.querySelector('button'));
+      showSaveError(result, action, reason, result.querySelector('a') || submission.querySelector('button'), error, stage);
     };
     result.setAttribute('role', 'status');
     submission.after(result);
@@ -78,7 +94,8 @@ function bindGuardedStudio() {
     const expected = novel
       ? new URL(listing.pathname + '/' + encodeURIComponent(data.get('slug')), listing)
       : new URL('?status=' + (publishing ? 'post' : submission === bio ? 'bio' : 'cover'), listing);
-    const unconfirmed = (reason = 'unconfirmed') => {
+    let stage = 'request';
+    const unconfirmed = (reason = 'unconfirmed', error) => {
       const review = document.createElement('a');
       review.href = listing.href;
       review.target = '_blank';
@@ -87,7 +104,7 @@ function bindGuardedStudio() {
         publishing ? 'Check published posts in another tab' : 'Check your profile in another tab';
       result.replaceChildren(novel ? 'Creation unconfirmed. ' :
         publishing ? 'Publication unconfirmed. ' : 'Save unconfirmed. ', review, ' before trying again.');
-      fail(reason);
+      fail(reason, error);
     };
     // Keep the original fields mounted until the same editor confirms publication.
     for (const form of forms) form.inert = true;
@@ -97,6 +114,7 @@ function bindGuardedStudio() {
         method: 'POST', mode: 'same-origin', body: publishing ? data : new URLSearchParams(data), cache: 'no-store',
         signal: AbortSignal.timeout(120000)
       });
+      stage = 'confirmation';
       if (response.ok && response.redirected && response.url === expected.href) {
         if (!novel && (settings || forms.some(form => form !== submission && dirty(form)))) {
           const doc = new DOMParser().parseFromString(await response.text(), 'text/html');
@@ -160,8 +178,8 @@ function bindGuardedStudio() {
         }
       }
       unconfirmed();
-    } catch {
-      unconfirmed('connection');
+    } catch (error) {
+      unconfirmed('connection', error);
     } finally {
       for (const form of forms) form.inert = false;
       result.scrollIntoView({ block: 'nearest' });
@@ -766,7 +784,8 @@ function bindEditor() {
     data.set('intent', intent);
     feedback.textContent = intent === 'publish' ? 'Publishing…' : 'Saving…';
     for (const button of buttons) button.disabled = true;
-    const check = (message, reason) => {
+    let stage = 'request';
+    const check = (message, reason, error) => {
       // The server may have committed a different revision, even if the author
       // undid their edit back to the original values while waiting for the reply.
       if (submittedChanges) isUnsavedCopy = true;
@@ -778,14 +797,16 @@ function bindEditor() {
       feedback.replaceChildren(message + ' ', link);
       if (!reason) return;
 
-      showSaveError(feedback, intent === 'publish' ? 'publish' : 'draft', reason, editor);
+      showSaveError(feedback, intent === 'publish' ? 'publish' : 'draft', reason, editor, error, stage);
     };
     try {
       const response = await fetch(form.action, {
         method: 'POST', mode: 'same-origin', body: data, cache: 'no-store',
         signal: AbortSignal.timeout(30000)
       });
+      stage = 'response';
       const html = await response.text();
+      stage = 'confirmation';
       const currentData = new URLSearchParams(new FormData(form));
       const edited = currentData.toString() !== original;
       currentData.set('body', data.get('body'));
@@ -886,8 +907,8 @@ function bindEditor() {
       check(response.status === 409 ? 'Chapter address already in use. Your edits are still here.' :
         'Save not confirmed. Your edits are still here. Check before retrying.',
         response.status === 409 ? 'conflict' : 'unconfirmed');
-    } catch {
-      check('Connection interrupted. Your edits are still here. Check before retrying.', 'connection');
+    } catch (error) {
+      check('Connection interrupted. Your edits are still here. Check before retrying.', 'connection', error);
     } finally {
       queueDraft = undefined;
       saving = false;

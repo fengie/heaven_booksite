@@ -815,7 +815,12 @@ export function createBooksite({ directory, origin, ownerToken, allowLoopbackPre
       }
       if (assets.has(route) && reading) {
         const [file, type] = assets.get(route);
-        return send(200, await readFile(file), { 'Content-Type': type, 'Cache-Control': localEdition ? 'no-store' : 'public, max-age=600' });
+        const bytes = await readFile(file);
+        // Identify the exact editor source without including any page or account data.
+        const asset = route === '/site.js'
+          ? "const booksiteClientBuild = '" + digest(bytes).toString('hex').slice(0, 16) + "';\n" + bytes
+          : bytes;
+        return send(200, asset, { 'Content-Type': type, 'Cache-Control': localEdition ? 'no-store' : 'public, max-age=600' });
       }
 
       const ownerProfileEditor = route === '/studio/profile' || route.startsWith('/studio/profile/');
