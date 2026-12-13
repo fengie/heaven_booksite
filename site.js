@@ -868,9 +868,48 @@ function bindStudio() {
     document.querySelector('[data-studio-chapter-status]'), row => row.firstElementChild.textContent);
 }
 
+// Position updates can run on every scroll. Keep trying after a failure, but
+// report once per page without recording chapter names, keys or browser errors.
+let storageReported = false;
+function reportStorageFailure(action) {
+  if (storageReported) return;
+  storageReported = true;
+  const id = Array.from(crypto.getRandomValues(new Uint8Array(6)),
+    byte => byte.toString(16).padStart(2, '0')).join('');
+  const record = JSON.stringify({ utc: new Date().toISOString(), id, action });
+  console.error('Booksite storage', record);
+  const detail = document.createElement('small');
+  try {
+    sessionStorage.setItem('booksite-last-storage-error', record);
+    detail.textContent = 'Reference ' + id;
+  } catch {
+    detail.textContent = 'Session log unavailable. Console reference ' + id;
+  }
+  const panel = document.createElement('div');
+  panel.dataset.storageError = '';
+  panel.setAttribute('role', 'alert');
+  const heading = document.createElement('strong');
+  heading.textContent = 'ERROR';
+  const message = action === 'read'
+    ? 'Booksite could not load your reading position or preferences.'
+    : 'Your reading position or preferences may not be saved.';
+  const dismiss = document.createElement('button');
+  dismiss.type = 'button';
+  dismiss.className = 'button';
+  dismiss.textContent = 'Dismiss';
+  dismiss.addEventListener('click', () => panel.remove());
+  panel.append(heading, message + ' Check browser storage and free space.', detail, dismiss);
+  document.body.append(panel);
+}
 const prefs = {
-    get(key) { try { return localStorage.getItem(key); } catch { return null; } },
-    set(key, value) { try { localStorage.setItem(key, value); } catch {} }
+  get(key) {
+    try { return localStorage.getItem(key); }
+    catch { reportStorageFailure('read'); return null; }
+  },
+  set(key, value) {
+    try { localStorage.setItem(key, value); }
+    catch { reportStorageFailure('write'); }
+  }
 };
 function bindStudioList() {
   const studioChapterList = document.querySelector('[data-studio-chapter-list]');

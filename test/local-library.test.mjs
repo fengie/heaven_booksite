@@ -325,6 +325,50 @@ test('local edition keeps writing across restarts and downloads only the publish
     const browser = await chromium.launch();
     try {
       const context = await browser.newContext({ baseURL: site.origin, extraHTTPHeaders: { 'x-booksite-device': key } });
+      for (const [width, colorScheme, operation] of [[320, 'dark', 'setItem'], [1280, 'light', 'getItem']]) {
+        const page = await context.newPage();
+        page.setDefaultTimeout(4000);
+        await page.setViewportSize({ width, height: 640 });
+        await page.emulateMedia({ colorScheme });
+        const logs = [];
+        page.on('console', message => {
+          if (message.type() === 'error' && message.text().startsWith('Booksite storage')) logs.push(message.text());
+        });
+        await page.addInitScript(method => {
+          const original = Storage.prototype[method];
+          Storage.prototype[method] = function (...args) {
+            if (this === localStorage && !window.recovered)
+              throw new DOMException('private diagnostic', 'QuotaExceededError');
+            return original.apply(this, args);
+          };
+        }, operation);
+        await page.goto('/novels/book/read/first');
+        const alert = page.getByRole('alert').filter({ hasText: 'ERROR' });
+        await alert.waitFor();
+        const record = await page.evaluate(() => JSON.parse(sessionStorage.getItem('booksite-last-storage-error')));
+        assert.equal(record.action, operation === 'setItem' ? 'write' : 'read');
+        assert.ok((await alert.innerText()).includes(record.id));
+        assert.equal(logs.length, 1);
+        assert.doesNotMatch(JSON.stringify([record, logs]), /private diagnostic|book\/first|sdh-|novels/);
+        assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+        await alert.getByRole('button', { name: 'Dismiss' }).click();
+        await page.locator('[data-reading-theme]').selectOption('ink');
+        assert.equal(await alert.count(), 0);
+        assert.equal(logs.length, 1);
+        await page.evaluate(() => { window.recovered = true; });
+        await page.locator('[data-reading-theme]').selectOption('paper');
+        assert.equal(await page.evaluate(() => localStorage.getItem('sdh-theme')), 'paper');
+        // A browser policy can also deny the separate diagnostic store.
+        await page.addInitScript(() => Object.defineProperty(window, 'sessionStorage', {
+          get() { throw new DOMException('private diagnostic', 'SecurityError'); }
+        }));
+        await page.reload();
+        await alert.waitFor();
+        assert.match(await alert.innerText(), /Session log unavailable.*[a-f0-9]{12}/);
+        assert.equal(logs.length, 2);
+        assert.doesNotMatch(logs.join(' '), /private diagnostic|book\/first|sdh-|novels/);
+        await page.close();
+      }
       for (const [width, chapter] of [[1280, '/novels/book/read/first'], [360, path + '/read/second']]) {
         const reader = await context.newPage();
         await reader.goto(chapter);
