@@ -84,6 +84,83 @@ const dividerShape = locator => locator.evaluate(node => {
   return [mark.borderTopStyle, mark.borderLeftWidth, mark.transform];
 });
 
+test('scene order is reversible and only an explicit draft save persists it', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'booksite-scenes-'));
+  const ownerToken = randomBytes(24).toString('base64url');
+  const listener = createServer();
+  let browser;
+  t.after(async () => {
+    await browser?.close();
+    if (listener.listening) await new Promise(resolve => listener.close(resolve));
+    await rm(directory, { recursive: true, force: true, maxRetries: 3 });
+  });
+  await once(listener.listen(0, '127.0.0.1'), 'listening');
+  const origin = 'http://127.0.0.1:' + listener.address().port;
+  const site = createBooksite({ directory, origin, ownerToken, allowLoopbackPreview: true });
+  listener.on('request', site.listeners('request')[0]);
+  browser = await chromium.launch();
+  const page = await browser.newPage({ baseURL: origin, httpCredentials: { username: 'owner', password: ownerToken, origin },
+    viewport: { width: 360, height: 800 } });
+  page.setDefaultTimeout(4000);
+  await page.goto('/studio');
+  const body = page.getByLabel('Chapter text');
+  const first = 'Opening *** in dialogue.\n\nSecond paragraph.';
+  const second = 'A turn 🐉';
+  const third = 'Finale';
+  const gap = '\n\n* * *\n\n';
+  const next = '\n\n***\n\n';
+  const original = first + gap + second + next + third;
+  const moved = second + gap + first + next + third;
+  await page.getByLabel('Chapter URL slug').fill('scene-order');
+  await page.getByLabel('Title', { exact: true }).fill('Scenes');
+  await body.fill(original);
+  await page.getByRole('button', { name: 'Save draft', exact: true }).click();
+  await page.getByText('Draft saved.', { exact: true }).waitFor();
+  const guarded = () => page.evaluate(() => !window.dispatchEvent(new Event('beforeunload', { cancelable: true })));
+  const menu = page.getByText('Reorder scenes', { exact: true });
+  await menu.click();
+  const picker = page.getByRole('combobox', { name: 'Scene', exact: true });
+  await picker.locator('option').nth(2).waitFor({ state: 'attached' });
+  assert.equal(await picker.locator('option').count(), 3);
+  await picker.selectOption({ index: 1 });
+  const earlier = page.getByRole('button', { name: 'Move earlier' });
+  const undo = page.getByRole('button', { name: 'Undo move' });
+  await earlier.press('Enter');
+  assert.equal(await body.inputValue(), moved);
+  assert.equal(await guarded(), true);
+  assert.equal(await earlier.isDisabled(), true);
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+  await page.getByRole('button', { name: 'Move later' }).click();
+  await undo.click();
+  assert.equal(await body.inputValue(), moved);
+  await undo.click();
+  assert.equal(await body.inputValue(), original);
+  assert.equal(await guarded(), false);
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await earlier.click();
+  await body.fill(moved + ' changed');
+  await menu.click();
+  await picker.waitFor();
+  assert.equal(await undo.isDisabled(), true);
+  assert.equal(await body.inputValue(), moved + ' changed');
+  const saved = page.waitForResponse(r => r.request().method() === 'POST' && r.status() === 303);
+  await body.press('Control+s');
+  await saved;
+  await page.getByText('Draft saved.', { exact: true }).waitFor();
+  await page.goto('/studio?chapter=scene-order');
+  assert.equal(await body.inputValue(), moved + ' changed');
+  assert.doesNotMatch(await (await page.request.get('/')).text(), /scene-order/);
+
+  const edgeLines = '\n  First.\n\n***\n\n***\n\nSecond.\n  ';
+  await body.fill(edgeLines);
+  await menu.click();
+  await picker.selectOption({ index: 1 });
+  await earlier.click();
+  assert.equal(await body.inputValue(), '\nSecond.\n\n***\n\n***\n\n  First.\n  ');
+  await undo.click();
+  assert.equal(await body.inputValue(), edgeLines);
+});
+
 test('profile edits survive cancelled navigation and competing form submissions', { timeout: 30000 }, async t => {
   const directory = await mkdtemp(join(tmpdir(), 'booksite-profile-edits-'));
   const ownerToken = randomBytes(24).toString('base64url');
