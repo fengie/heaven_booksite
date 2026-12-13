@@ -103,6 +103,24 @@ test('comparison position failures are visible, private and recoverable', async 
   assert.equal(JSON.parse(record).action, 'comparison-write');
   assert.doesNotMatch(record, /private|other text/);
   await page.evaluate(() => window.restoreStorage());
+  await error.getByRole('button').click();
+  const sync = page.locator('[data-sync-comparison]');
+  await sync.uncheck();
+  await page.evaluate(() => {
+    const set = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (key, value) {
+      if (key !== 'booksite-comparison-position') set.call(this, key, value);
+    };
+    window.restoreStorage = () => { Storage.prototype.setItem = set; };
+  });
+  await sync.check();
+  assert.equal(await error.count(), 1);
+  const dropped = await page.evaluate(() => JSON.parse(sessionStorage.getItem('booksite-last-storage-error')));
+  assert.equal(dropped.cause, 'readback');
+  assert.equal(dropped.action, 'comparison-write');
+  assert.notEqual(dropped.id, JSON.parse(record).id);
+  assert.doesNotMatch(JSON.stringify(dropped), /private|other text/);
+  await page.evaluate(() => window.restoreStorage());
   await page.reload();
   assert.equal(await page.locator('[data-sync-comparison]').isChecked(), true);
   assert.equal(await error.count(), 0);
@@ -2718,4 +2736,55 @@ test('browser install failures have a recovery path while dismissal stays quiet'
   await prompt(false);
   assert.equal(errors.length, 1);
   assert.equal(await alert.count(), 0);
+});
+
+test('silent position loss is reported, rearmed after recovery and private on reload', async t => {
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  for (const width of [360, 1280]) {
+    const page = await browser.newPage({ viewport: { width, height: 760 } });
+    const script = await readFile(new URL('../site.js', import.meta.url), 'utf8');
+    const errors = [];
+    page.on('console', msg => { if (msg.type() === 'error') errors.push(msg.text()); });
+    await page.route('http://localhost/**', route => route.request().url().endsWith('/site.js')
+      ? route.fulfill({ contentType: 'application/javascript', body: script })
+      : route.fulfill({ contentType: 'text/html', body: `
+        <main data-reader data-chapter="private-book/secret">
+          <select data-text-size><option>regular</option><option>large</option></select>
+          <div class="prose"><p id="first" data-passage="private">excerpt</p></div>
+        </main><script src="/site.js"></script>` }));
+    await page.addInitScript(() => {
+      const set = Storage.prototype.setItem;
+      Storage.prototype.setItem = function(key, value) {
+        if (window.drop && this === localStorage) return;
+        set.call(this, key, value);
+      };
+      window.drop = !sessionStorage.getItem('restored');
+    });
+    await page.goto('http://localhost/read#first');
+    const alert = page.locator('[data-storage-error]');
+    assert.equal(await alert.count(), 1);
+    assert.equal(errors.length, 1);
+    const first = await page.evaluate(() => JSON.parse(sessionStorage.getItem('booksite-last-storage-error')));
+    assert.ok((await alert.innerText()).includes(first.id));
+    assert.equal(first.cause, 'readback');
+    assert.equal(first.logFailure, undefined);
+    assert.doesNotMatch(errors.join(' '), /private|secret|excerpt/);
+    await alert.getByRole('button').click();
+    await page.evaluate(() => {
+      window.drop = false;
+      sessionStorage.setItem('restored', '1');
+      window.dispatchEvent(new HashChangeEvent('hashchange'));
+    });
+    assert.match(await page.evaluate(() => localStorage.getItem('sdh-reading-position')), /#first#/);
+    await page.locator('select').selectOption('large');
+    await page.evaluate(() => { window.drop = true; });
+    await page.locator('select').selectOption('regular');
+    assert.equal(await alert.count(), 1);
+    assert.ok(!(await alert.innerText()).includes(first.id));
+    await page.reload();
+    assert.equal(await page.locator('select').inputValue(), 'large');
+    assert.equal(await alert.count(), 0);
+    await page.close();
+  }
 });
