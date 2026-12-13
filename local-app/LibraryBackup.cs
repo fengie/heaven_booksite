@@ -179,7 +179,7 @@ internal static class LibraryBackup
             currentOnly, changed, backupOnly, !Folders(saved).SequenceEqual(Folders(current)));
     }
 
-    static void Transfer(string source, string destination, bool restore)
+    static void Transfer(string source, string destination, bool restore, bool recovery = false)
     {
         var parent = Directory.GetParent(destination)!.FullName;
         Local(source);
@@ -198,6 +198,11 @@ internal static class LibraryBackup
             var manifest = JsonSerializer.SerializeToUtf8Bytes(entries);
             if (restore) {
                 CheckManifest(source, manifest);
+                if (recovery) {
+                    using var marker = new MemoryStream(RecoveryVersion);
+                    stage.Write(Path.Combine(staging, RecoveryMarker), marker,
+                        Convert.ToHexString(SHA256.HashData(RecoveryVersion)));
+                }
             } else {
                 var path = Path.Combine(staging, Manifest);
                 using var bytes = new MemoryStream(manifest);
@@ -220,7 +225,7 @@ internal static class LibraryBackup
 
     public static void Restore(string backup, string root) => Transfer(backup, root, true);
 
-    // One private sibling per device. Never merge into or reuse an old recovery.
+    // One private sibling per device. A new restore never writes into an existing copy.
     public static string RecoveryPath(string home) =>
         Path.TrimEndingDirectorySeparator(Path.GetFullPath(home)) + ".recovery";
 
@@ -228,8 +233,38 @@ internal static class LibraryBackup
     {
         Local(home);
         var destination = RecoveryPath(home);
-        Restore(backup, destination);
+        Transfer(backup, destination, restore: true, recovery: true);
         return destination;
+    }
+
+    // A format marker distinguishes a completed restore from a stray folder.
+    // This is a mutable local workspace, not a verified backup or a trust token.
+    const string RecoveryMarker = ".booksite-recovery";
+    static readonly byte[] RecoveryVersion = "Booksite recovery v1"u8.ToArray();
+
+    public static string ResumeCopy(string home)
+    {
+        Local(home);
+        var path = RecoveryPath(home);
+        Local(path);
+        Local(Path.Combine(path, "Library"));
+        Local(Path.Combine(path, "Downloads"));
+        var marker = new FileInfo(Path.Combine(path, RecoveryMarker));
+        if (!marker.Exists || marker.Attributes.HasFlag(FileAttributes.ReparsePoint) ||
+            marker.Length != RecoveryVersion.Length || !File.ReadAllBytes(marker.FullName).SequenceEqual(RecoveryVersion))
+            throw new IOException();
+
+        // Include the browser profile and hidden entries. Check each directory
+        // before descending, without reading the manuscript or hashing media.
+        var pending = new Stack<DirectoryInfo>();
+        pending.Push(new DirectoryInfo(path));
+        while (pending.TryPop(out var folder)) {
+            foreach (var item in folder.EnumerateFileSystemInfos()) {
+                if (item.Attributes.HasFlag(FileAttributes.ReparsePoint)) throw new IOException();
+                if (item is DirectoryInfo child) pending.Push(child);
+            }
+        }
+        return path;
     }
 
     public static void SelfTest(string root)

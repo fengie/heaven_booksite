@@ -55,6 +55,25 @@ if (recovery != probe + ".recovery" || !LibraryBackup.Compare(backup, recovery).
     throw new InvalidOperationException("Recovery copy failed.");
 var recoveredDraft = Path.Combine(recovery, "Library", "private-comparison-name");
 File.WriteAllText(recoveredDraft, "only in recovery");
+if (LibraryBackup.ResumeCopy(probe) != recovery) throw new InvalidOperationException("Wrong recovery.");
+void MustRefuseResume()
+{
+    try { LibraryBackup.ResumeCopy(probe); }
+    catch (IOException) { return; }
+    throw new InvalidOperationException("Invalid recovery accepted.");
+}
+var marker = Path.Combine(recovery, ".booksite-recovery");
+var savedMarker = File.ReadAllBytes(marker);
+File.Delete(marker);
+MustRefuseResume();
+File.WriteAllText(marker, "other");
+MustRefuseResume();
+File.WriteAllBytes(marker, savedMarker);
+var downloads = Path.Combine(recovery, "Downloads");
+Directory.Move(downloads, downloads + ".aside");
+MustRefuseResume();
+Directory.Move(downloads + ".aside", downloads);
+if (LibraryBackup.ResumeCopy(probe) != recovery) throw new InvalidOperationException("Recovery inaccessible.");
 try {
     LibraryBackup.RestoreCopy(backup, probe);
     throw new InvalidOperationException("Second restore accepted.");
