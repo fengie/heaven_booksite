@@ -174,6 +174,11 @@ async function checkInk(page) {
       await page.goto(path);
       await page.evaluate(() => document.fonts.ready);
       assert.equal(await page.evaluate(() => getComputedStyle(document.body).backgroundColor), 'rgb(238, 231, 218)');
+      const target = { '/': '.recent h2', '/local': '.actions a[href="/studio/novels"]' }[path];
+      if (target) {
+        const box = await page.locator(target).boundingBox();
+        assert(box && box.y + box.height <= 600, path + ' action below first viewport at ' + width);
+      }
       assert.doesNotMatch(await page.locator('body').innerText(), /Space for the author|A cultivation novel|will appear here/);
       assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), path + ' ' + width);
     }
@@ -203,7 +208,7 @@ test('ink design fits phone and desktop and honors reduced motion', {
   const key = randomBytes(32).toString('hex');
   const app = await startLocal(root, key, 0);
   t.after(() => app.server.close());
-  const browser = await chromium.launch();
+  const browser = await chromium.launch({ channel: process.env.BOOKSITE_BROWSER_CHANNEL });
   t.after(() => browser.close());
   const page = await browser.newPage({ baseURL: app.origin, extraHTTPHeaders: { 'x-booksite-device': key } });
   page.setDefaultTimeout(7000);
