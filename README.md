@@ -44,6 +44,8 @@ In **Manage novels → Import manuscript**, choose local UTF-8 `.txt` or `.md` f
 
 You can also choose several local chapter files in a single selection. Put an explicit heading in each file. Booksite orders complete chapter ranges in your browser and asks you to review the combined text before preview. Keep separate editions in separate imports when they use the same chapter numbers. For Google Docs, download local plain text or Markdown copies using **File → Download**. [Supported Google Docs export formats](https://developers.google.com/workspace/drive/api/guides/ref-export-formats)
 
+Open **Reorder scenes** below the chapter text. Put a blank line on each side of a standalone `***` to separate scenes. Pick a scene and choose **Move earlier** or **Move later**. **Undo move** steps back through moves until you edit the prose, load a file or save. Moving scenes changes only the open editor. Use **Save draft** to keep the new order privately.
+
 Use **Manage novels → Compare editions** to compare saved drafts from two novels you author. Select the corresponding chapters yourself, including split chapters or an unmatched passage. The comparison reads the saved revisions and does not change either edition or its published chapters.
 
 Choose **Download selected chapters for review** for a private JSON file, or **Download readable review copy** for plain text that opens offline. Both include just those saved chapters and their revision IDs in reading order. They exclude unselected chapters, alternative history, and worldbuilding notes. Reopen the comparison if the saved text changed before export.

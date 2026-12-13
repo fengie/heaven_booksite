@@ -449,6 +449,101 @@ if (comparison) {
   }
 }
 
+// Match chapterProse's paragraph and break rules. Leave the original separators
+// in their slots, including blank lines and repeated breaks.
+function sceneRanges(text) {
+  const scenes = [];
+  let start = 0;
+  let current;
+  for (const block of text.split(/(\n\s*\n)/)) {
+    const from = start;
+    start += block.length;
+    if (!block.trim()) continue;
+    if (/^(?:\*\s*){3}$/.test(block)) {
+      current = undefined;
+      continue;
+    }
+    // A blank edge line would otherwise become part of the adjacent separator
+    // after a swap, so the inverse move would no longer restore the same text.
+    const to = start - (block.match(/\n[^\S\n]*$/)?.[0].length ?? 0);
+    if (!current) {
+      const leading = block.match(/^[^\S\n]*\n/)?.[0].length ?? 0;
+      current = { from: from + leading, to };
+      scenes.push(current);
+    } else current.to = to;
+  }
+  return scenes;
+}
+
+function bindSceneOrder(panel, editor) {
+  if (!panel) return;
+  const picker = panel.querySelector('select');
+  const earlier = panel.querySelector('[data-earlier]');
+  const later = panel.querySelector('[data-later]');
+  const undo = panel.querySelector('[data-undo]');
+  const status = panel.querySelector('[role="status"]');
+  const moves = [];
+  let text;
+  let ranges = [];
+  const controls = () => {
+    earlier.disabled = picker.selectedIndex <= 0;
+    later.disabled = picker.selectedIndex < 0 || picker.selectedIndex >= ranges.length - 1;
+    undo.disabled = !moves.length;
+    picker.disabled = !ranges.length;
+  };
+  function refresh(index) {
+    text = editor.value;
+    ranges = sceneRanges(text);
+    const options = document.createDocumentFragment();
+    for (const [i, scene] of ranges.entries()) {
+      const label = text.slice(scene.from, Math.min(scene.to, scene.from + 48)).replace(/\s+/g, ' ');
+      options.append(new Option((i + 1) + ' · ' + label, String(i)));
+    }
+    picker.replaceChildren(options);
+    picker.selectedIndex = index ?? Math.max(0, ranges.findLastIndex(scene => scene.from <= editor.selectionStart));
+    controls();
+    status.textContent = ranges.length < 2 ? 'Separate scenes with *** between blank lines.' : '';
+  }
+  function swap(from, to, reversing = false) {
+    if (editor.value !== text) {
+      moves.length = 0;
+      refresh();
+      status.textContent = 'The text changed. Select the scene again.';
+      return;
+    }
+    const left = ranges[Math.min(from, to)];
+    const right = ranges[Math.max(from, to)];
+    if (!left || !right) return;
+    const replacement = text.slice(right.from, right.to) + text.slice(left.to, right.from) +
+      text.slice(left.from, left.to);
+    editor.setRangeText(replacement, left.from, right.to, 'start');
+    if (reversing) moves.pop();
+    else moves.push([to, from]);
+    refresh(to);
+    editor.setSelectionRange(ranges[to].from, ranges[to].from);
+    editor.dispatchEvent(new Event('input', { bubbles: true }));
+    status.textContent = (reversing ? 'Move undone. ' : 'Moved. ') + 'Scene ' + (to + 1) + ' of ' + ranges.length + '.';
+    if (panel.querySelector(':disabled:focus') || document.activeElement === document.body) picker.focus();
+  }
+  controls();
+  panel.hidden = false;
+  panel.addEventListener('toggle', () => {
+    if (!panel.open) return;
+    if (editor.value !== text) moves.length = 0;
+    refresh();
+  });
+  editor.addEventListener('input', () => {
+    if (editor.value === text) return;
+    moves.length = 0;
+    undo.disabled = true;
+    panel.open = false;
+  });
+  picker.addEventListener('change', controls);
+  earlier.addEventListener('click', () => swap(picker.selectedIndex, picker.selectedIndex - 1));
+  later.addEventListener('click', () => swap(picker.selectedIndex, picker.selectedIndex + 1));
+  undo.addEventListener('click', () => { if (moves.length) swap(...moves.at(-1), true); });
+}
+
 function bindEditor() {
   const fileInput = document.querySelector('[data-import]');
   if (!fileInput) return;
@@ -641,6 +736,7 @@ function bindEditor() {
   };
   const discard = () => window.removeEventListener('beforeunload', guard);
   if (form.hasAttribute('data-chapter-editor')) {
+    bindSceneOrder(form.querySelector('[data-scene-order]'), editor);
     const draft = form.querySelector('button[name="intent"][value="draft"]');
     draft.setAttribute('aria-keyshortcuts', 'Control+S Meta+S');
     editor.addEventListener('keydown', event => {
@@ -734,7 +830,7 @@ function bindEditor() {
         return;
       }
       editor.value = text;
-      syncGuard();
+      editor.dispatchEvent(new Event('input', { bubbles: true }));
       status.textContent = files.length === 1
         ? 'File loaded into the editor. Review it before saving or publishing.'
         : files.length + ' files loaded in chapter order. Review the text, then preview the chapters.';

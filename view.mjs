@@ -799,6 +799,12 @@ ${chapter ? '' : '<p>URL locked after first save.</p>'}
 <p data-file-status role="status"></p>
 ${canPlan ? '<p id="plan-help">To plan a chapter, leave the text blank and choose Save draft. Planned chapters are private.</p>' : ''}
 <label>Chapter text<textarea name="body" rows="16" ${canPlan ? 'aria-describedby="plan-help"' : 'required'} maxlength="180000">${editorText.startsWith('\n') ? '\n' : ''}${safe(editorText)}</textarea></label>
+<details data-scene-order hidden><summary>Reorder scenes</summary>
+<label>Scene<select></select></label>
+<div class="actions"><button class="button" type="button" data-earlier>Move earlier</button>
+<button class="button" type="button" data-later>Move later</button>
+<button class="button" type="button" data-undo>Undo move</button></div>
+<p role="status"></p></details>
 <details><summary>Formatting</summary>Blank line between paragraphs · *** for scene breaks</details>
 <p role="status" data-save-status></p>
 <div class="actions"><button class="button" name="intent" value="draft">${recoveredDraft ? 'Save recovered draft' : 'Save draft'}</button>
