@@ -47,7 +47,7 @@ export function installApp(links) {
 <code id="preview-digest">620b31e320bd24d76d98afe0c7575e57a0256a6debea7912472bbff2dfb84f53</code></details>
 <p>Only after the hash matches, extract the entire ZIP and open HeavenBooksite.exe.</p>
 <p>The Windows app needs a reachable Booksite HTTPS address trusted by Windows. Enter the address supplied by your Booksite host when prompted.</p>
-<h2>Install from your browser</h2>
+<h2 data-install-instructions tabindex="-1">Install from your browser</h2>
 <p><button class="button primary" type="button" data-install-app hidden>Install Booksite</button></p>
 <h2>iPhone and iPad</h2>
 <p>In Safari, open Share, choose Add to Home Screen, then turn on Open as Web App when shown.</p>

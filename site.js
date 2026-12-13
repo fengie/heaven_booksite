@@ -1,3 +1,26 @@
+// Keep passive failures from interrupting edits or changing the selection.
+document.addEventListener('keydown', event => {
+  if (event.key !== 'Escape' || event.defaultPrevented || event.repeat || event.isComposing ||
+      event.ctrlKey || event.shiftKey || event.altKey || event.metaKey ||
+      event.target.closest?.('select, input[type=search], [role=combobox]') ||
+      document.querySelector('dialog[open]')) return;
+  const buttons = [...document.querySelectorAll('[role=alert] [data-dismiss-error]')]
+    .filter(button => button.getClientRects().length).reverse();
+  const button = buttons.find(item => item === document.activeElement) ||
+    buttons.find(item => !item.closest('[data-storage-error]')) || buttons[0];
+  if (!button) return;
+  event.preventDefault();
+  button.dispatchEvent(new Event('dismiss-error'));
+});
+
+function bindDismiss(button, close) {
+  button.dataset.dismissError = '';
+  button.setAttribute('aria-keyshortcuts', 'Escape');
+  button.addEventListener('click', () => close(true));
+  button.addEventListener('dismiss-error', () =>
+    close(document.activeElement === button || document.activeElement === document.body));
+}
+
 function safeCauses(error) {
   const causes = [];
   for (let cause = error; cause && causes.length < 3; cause = cause.cause) {
@@ -37,12 +60,12 @@ function showSaveError(feedback, action, reason, target, error, stage = 'confirm
     detail.textContent += '. The local error log could not be saved. Check the console.';
     console.error('Booksite save', JSON.stringify(record));
   }
-  dismiss.addEventListener('click', () => {
+  bindDismiss(dismiss, restore => {
     feedback.setAttribute('role', 'status');
     heading.remove();
     dismiss.remove();
     detail.remove();
-    target?.focus({ preventScroll: !feedback.hasAttribute('data-form-result') });
+    if (restore) target?.focus({ preventScroll: !feedback.hasAttribute('data-form-result') });
   });
   feedback.setAttribute('role', 'alert');
   feedback.prepend(heading);
@@ -1218,12 +1241,13 @@ function reportSessionFailure(category, action, message, target, details = {}) {
   dismiss.type = 'button';
   dismiss.className = 'button';
   dismiss.textContent = 'Dismiss';
-  dismiss.addEventListener('click', () => {
+  bindDismiss(dismiss, restore => {
     panel.remove();
-    target?.focus();
+    if (restore) target?.focus();
   });
   panel.append(heading, message, detail, dismiss);
   document.body.append(panel);
+  return dismiss;
 }
 const prefs = {
   get(key) {
@@ -1457,17 +1481,21 @@ if (installButton) {
     installButton.hidden = false;
   });
   installButton.addEventListener('click', async () => {
+    const instructions = document.querySelector('[data-install-instructions]');
+    const lostFocus = () => document.activeElement === installButton || document.activeElement === document.body;
     const prompt = installPrompt;
     installPrompt = undefined;
     installButton.hidden = true;
     try {
       await prompt.prompt();
+      if (lostFocus()) instructions?.focus();
     } catch (error) {
-      reportSessionFailure('install', 'install',
+      const dismiss = reportSessionFailure('install', 'install',
         'Booksite could not confirm installation. Check your apps before retrying from the browser menu.',
-        null, { stage: 'prompt', causes: safeCauses(error),
+        instructions, { stage: 'prompt', causes: safeCauses(error),
           build: typeof booksiteClientBuild === 'string' ? booksiteClientBuild : 'unknown',
           postcondition: 'unconfirmed', rollback: 'not-attempted', recovery: 'browser-menu' });
+      if (lostFocus()) dismiss.focus();
     }
   });
   window.addEventListener('appinstalled', () => {
