@@ -1,6 +1,6 @@
 import { createServer } from 'node:http';
 import { createHash, randomBytes } from 'node:crypto';
-import { mkdir, readFile, readdir, writeFile, link, unlink } from 'node:fs/promises';
+import { lstat, mkdir, readFile, readdir, writeFile, link, unlink } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { desktopDrive } from './drive.mjs';
 import { encodeShort } from './video.mjs';
@@ -47,10 +47,55 @@ export async function startLocal(root, key, port = 0, { ffmpeg, fetchImpl } = {}
     googleDrive: { deviceDrive: drive, fetchImpl }, encodeVideo: ffmpeg ? file => encodeShort(file, ffmpeg) : undefined,
     allowLoopbackPreview: true, localEdition: true });
   const serve = app.listeners('request')[0];
+  // Keep the content digest as the public identity, including in bookmarks.
+  // Recovery adds a verified sibling and never replaces the damaged bytes.
+  const copies = async () => {
+    const groups = new Map();
+    for (const name of (await readdir(shelf)).sort()) {
+      const match = /^([a-f0-9]{64})(?:\.repair-[1-9][0-9]*)?\.booksite$/.exec(name);
+      if (!match) continue;
+      if (!groups.has(match[1])) groups.set(match[1], []);
+      groups.get(match[1]).push(name);
+    }
+    return groups;
+  };
+  const verified = async (id, names) => {
+    for (const name of names) {
+      const path = join(shelf, name);
+      try {
+        const info = await lstat(path);
+        if (!info.isFile() || info.size > max) continue;
+        const bytes = await readFile(path);
+        if (digest(bytes) === id) return parseBook(bytes);
+      } catch (error) {
+        if (error.code !== 'ENOENT') throw error;
+      }
+    }
+    return null;
+  };
   const load = async id => {
-    const bytes = await readFile(join(shelf, id + '.booksite'));
-    if (digest(bytes) !== id) throw Error('Integrity');
-    return parseBook(bytes);
+    // Ordinary chapter changes should not enumerate the whole shelf.
+    const primary = id + '.booksite';
+    const original = await verified(id, [primary]);
+    if (original) return original;
+    const names = (await copies()).get(id) ?? [];
+    const book = await verified(id, names.filter(name => name !== primary));
+    if (!book) throw Error('Integrity');
+    return book;
+  };
+  const storeDownload = async (id, temp) => {
+    const names = (await copies()).get(id) ?? [];
+    if (await verified(id, names)) return;
+    const used = new Set(names);
+    let name = id + '.booksite';
+    for (let n = 1; used.has(name); n++) name = id + '.repair-' + n + '.booksite';
+    try {
+      await link(temp, join(shelf, name));
+    } catch (error) {
+      // Two imports can choose the same free slot. Only accept an exact winner.
+      if (error.code !== 'EEXIST') throw error;
+    }
+    await load(id);
   };
   server.on('request', async (req, res) => {
     const send = (status, html = '', extra = {}) => {
@@ -114,10 +159,7 @@ export async function startLocal(root, key, port = 0, { ffmpeg, fetchImpl } = {}
         const temp = join(shelf, randomBytes(16).toString('hex') + '.tmp');
         await writeFile(temp, data, { flag: 'wx', flush: true, mode: 0o600 });
         try {
-          await link(temp, join(shelf, id + '.booksite'));
-        } catch (error) {
-          if (error.code !== 'EEXIST') throw error;
-          await load(id);
+          await storeDownload(id, temp);
         } finally { await unlink(temp); }
         return send(200, id);
       }
@@ -128,11 +170,10 @@ export async function startLocal(root, key, port = 0, { ffmpeg, fetchImpl } = {}
       if (route === '/local' && req.method === 'GET') {
         const { books: local, hasDraft } = await app.localShelf();
         const downloads = [];
-        for (const name of (await readdir(shelf)).sort()) {
-          if (!/^[a-f0-9]{64}\.booksite$/.test(name)) continue;
-          const id = name.slice(0, 64);
+        for (const [id, names] of await copies()) {
           try {
-            const book = await load(id);
+            const book = await verified(id, names);
+            if (!book) throw Error('Integrity');
             downloads.push({ title: book.title, author: book.author, slug: '~' + id,
               chapters: book.chapters.map(ch => ch.slug) });
           } catch { downloads.push({ damaged: id.slice(0, 8) }); }
@@ -145,12 +186,12 @@ export async function startLocal(root, key, port = 0, { ffmpeg, fetchImpl } = {}
         for (const book of downloads) editions.set(identity(book), (editions.get(identity(book)) ?? 0) + 1);
         const shelfList = (label, books) => !books.length ? '' :
           '<h2>' + label + '</h2><ul class="novel-shelf">' + books.map(book => {
-            if (book.damaged) return '<li>Damaged copy · ' + book.damaged + ' · Download again</li>';
+            if (book.damaged) return '<li>Damaged copy Â· ' + book.damaged + ' Â· Open the same edition again to repair it.</li>';
             const href = book.slug ? '/novels/' + book.slug : '/chapters';
             const version = book.slug?.startsWith('~') && editions.get(identity(book)) > 1
-              ? ' · ' + book.slug.slice(1, 9) : '';
+              ? ' Â· ' + book.slug.slice(1, 9) : '';
             return '<li><a href="' + href + '"><strong>' + safe(book.title) + '</strong></a>' +
-              '<div class="shelf-meta">' + (book.author ? safe(book.author) + ' · ' : '') +
+              '<div class="shelf-meta">' + (book.author ? safe(book.author) + ' Â· ' : '') +
               book.chapters.length + (book.chapters.length === 1 ? ' chapter' : ' chapters') + version + '</div></li>';
           }).join('') + '</ul>';
         return send(200, layout('My library', '<section class="catalog local-shelf"><h1>My library</h1>' +
@@ -168,7 +209,7 @@ export async function startLocal(root, key, port = 0, { ffmpeg, fetchImpl } = {}
         if (req.method !== 'GET') return send(405);
         const book = await load(match[1]);
         links.novel = { title: book.title, authorName: book.author, slug: '~' + match[1], offline: true,
-          synopsis: 'Offline copy · ' + match[1].slice(0, 8) };
+          synopsis: 'Offline copy Â· ' + match[1].slice(0, 8) };
         const chapters = book.chapters;
         if (!match[2]) return send(200, index(chapters, links));
         const i = chapters.findIndex(ch => ch.slug === match[2]);
