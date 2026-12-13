@@ -67,7 +67,7 @@ internal static class LibraryBackup
         }
     }
 
-    static SortedDictionary<string,string> Inventory(string root, Staging? copy = null)
+    static SortedDictionary<string,string> Inventory(string root, Staging? copy = null, bool live = false)
     {
         var entries = new SortedDictionary<string,string>(StringComparer.Ordinal);
         void Visit(string path)
@@ -82,8 +82,20 @@ internal static class LibraryBackup
                 if (dest != null) copy!.Create(dest);
                 foreach (var child in Directory.EnumerateFileSystemEntries(path)) Visit(child);
             } else {
-                using var file = File.OpenRead(path);
+                // The open editor may atomically replace a file. Don't hold up a save.
+                // Preserve the exclusive writer checks for backup and restore.
+                var before = live ? new FileInfo(path) : null;
+                var modified = before?.LastWriteTimeUtc;
+                using var file = live
+                    ? File.Open(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete)
+                    : File.OpenRead(path);
                 entries.Add(key, Convert.ToHexString(SHA256.HashData(file)));
+                if (live) {
+                    var after = new FileInfo(path);
+                    if (!after.Exists || after.Attributes.HasFlag(FileAttributes.ReparsePoint) ||
+                        after.LastWriteTimeUtc != modified || after.Length != before!.Length)
+                        throw new IOException("File changed during comparison.");
+                }
                 if (dest != null) {
                     file.Position = 0;
                     copy!.Write(dest, file, entries[key]);
@@ -109,14 +121,62 @@ internal static class LibraryBackup
         if (!actual.AsSpan().SequenceEqual(entries)) throw new IOException();
     }
 
-    public static int Verify(string backup)
+    static SortedDictionary<string,string> VerifiedInventory(string backup)
     {
         Local(backup);
         // Reject the wrong folder before walking any potentially large library.
         if (!File.Exists(Path.Combine(backup, Manifest))) throw new IOException();
         var entries = Inventory(backup);
         CheckManifest(backup, JsonSerializer.SerializeToUtf8Bytes(entries));
-        return entries.Values.Count(value => value != "directory");
+        return entries;
+    }
+
+    public static int Verify(string backup) => VerifiedInventory(backup).Values.Count(value => value != "directory");
+
+    public sealed record Comparison(int VerifiedFiles, int CurrentOnly, int Changed, int BackupOnly, bool FoldersDiffer)
+    {
+        public bool Matches => CurrentOnly == 0 && Changed == 0 && BackupOnly == 0 && !FoldersDiffer;
+
+        public string Message()
+        {
+            var detail = Matches
+                ? "Saved Library and Downloads matched during this check."
+                : $"Current files missing from backup: {CurrentOnly:N0}\n" +
+                  $"Files with different contents: {Changed:N0}\n" +
+                  $"Files only in backup: {BackupOnly:N0}\n" +
+                  (FoldersDiffer ? "Folder layouts differ.\n" : "") +
+                  "\nKeep the current library. Save your edits and make a new backup before restoring.";
+            return $"Backup intact ({VerifiedFiles:N0} {(VerifiedFiles == 1 ? "file" : "files")}).\n\n{detail}\n\n" +
+                "Unsaved edits are not checked. Only restore backups you trust.";
+        }
+    }
+
+    public sealed class CurrentLibraryUnavailable(Exception cause) : IOException("Cannot compare saved files.", cause);
+
+    public static Comparison Compare(string backup, string root)
+    {
+        var saved = VerifiedInventory(backup);
+        SortedDictionary<string,string> current;
+        try {
+            Local(root);
+            current = Inventory(root, live: true);
+        } catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException) {
+            throw new CurrentLibraryUnavailable(e);
+        }
+        static bool IsFile(SortedDictionary<string,string> entries, string key) =>
+            entries.TryGetValue(key, out var value) && value != "directory";
+        int changed = 0, currentOnly = 0, backupOnly = 0;
+        foreach (var (key, value) in current) {
+            if (value == "directory") continue;
+            if (!IsFile(saved, key)) currentOnly++;
+            else if (saved[key] != value) changed++;
+        }
+        foreach (var (key, value) in saved)
+            if (value != "directory" && !IsFile(current, key)) backupOnly++;
+        static IEnumerable<string> Folders(SortedDictionary<string,string> entries) =>
+            entries.Where(entry => entry.Value == "directory").Select(entry => entry.Key);
+        return new Comparison(saved.Values.Count(value => value != "directory"),
+            currentOnly, changed, backupOnly, !Folders(saved).SequenceEqual(Folders(current)));
     }
 
     static void Transfer(string source, string destination, bool restore)
@@ -168,6 +228,7 @@ internal static class LibraryBackup
             if (!original.Any(x => x.Value != "directory")) throw new IOException();
             var backup = Save(root, scratch);
             if (Verify(backup) != original.Values.Count(value => value != "directory")) throw new IOException();
+            if (!Compare(backup, root).Matches) throw new IOException();
             var restored = Path.Combine(scratch, "restored");
             Restore(backup, restored);
             if (!original.SequenceEqual(Inventory(restored)) || Directory.Exists(Path.Combine(backup, "Browser")))
@@ -180,6 +241,10 @@ internal static class LibraryBackup
             using (File.Create(Path.Combine(restored, "Downloads", "locked-" + Guid.NewGuid().ToString("N"))))
                 Refused(() => Save(restored, scratch));
             if (Directory.EnumerateFileSystemEntries(scratch, "*.partial").Any()) throw new IOException();
+            // The retained download is newer than the still-valid backup.
+            var difference = Compare(backup, restored);
+            if (difference is not { CurrentOnly: 1, Changed: 0, BackupOnly: 0, Matches: false } ||
+                !difference.Message().Contains("new backup")) throw new IOException();
 
             var mixed = new Staging(Path.Combine(scratch, "mixed.partial"));
             mixed.Create(mixed.Root);
