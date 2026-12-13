@@ -13,11 +13,14 @@ internal static class Program
         bool test = args.SequenceEqual(new[] { "--self-test" });
         bool probe = args.SequenceEqual(new[] { "--self-test-return" });
         bool restore = args.SequenceEqual(new[] { "--restore" });
-        string name = "Local\\HeavenBooksiteLocal" + (test || probe ? "-test" : "");
+        // Choose once before acquiring the lock. A copy launch must never fall
+        // back to a full restore if the original disappears during selection.
+        bool separate = restore && Directory.Exists(LibraryWindow.Home);
+        string name = "Local\\HeavenBooksiteLocal" + (test || probe ? "-test" : separate ? "-recovery" : "");
         using var instance = new Mutex(true, name, out var first);
         if (probe || !first) {
             if (test || first) { Environment.ExitCode = 1; return; }
-            if (restore) {
+            if (restore && !separate) {
                 MessageBox.Show("Close Booksite before restoring a library.", "Booksite");
                 return;
             }
@@ -32,7 +35,6 @@ internal static class Program
         string? recovery = null;
         if (restore) {
             var root = LibraryWindow.Home;
-            bool separate = Path.Exists(root);
             if (separate) {
                 var path = LibraryBackup.RecoveryPath(root);
                 if (Path.Exists(path)) {
@@ -41,7 +43,7 @@ internal static class Program
                 }
                 if (MessageBox.Show("Open a separate recovery copy? Your current library will stay in place. " +
                     "The copy includes private drafts, media and accounts and stays on this device after closing. " +
-                    "Export anything you need before closing. Normal launch returns to your current library.\n\n" + path,
+                    "You can copy text back to the normal window. Export anything you need before closing.\n\n" + path,
                     "Booksite", MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
             }
             using var picker = new FolderBrowserDialog { Description = "Choose your own trusted Booksite backup folder" };
@@ -109,7 +111,7 @@ sealed class LibraryWindow : Form
     public static string Home => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Heaven", "BooksiteLocal");
     readonly string root;
     string? backupParent;
-    readonly bool test, testRecovery;
+    readonly bool test, recoveryCopy;
     string key = "";
     bool closing, checking;
     int pages;
@@ -125,7 +127,7 @@ sealed class LibraryWindow : Form
     public LibraryWindow(DirectoryInfo? scratch, string? recovery)
     {
         test = scratch != null;
-        testRecovery = test && recovery != null;
+        recoveryCopy = recovery != null;
         root = recovery ?? scratch?.FullName ?? Home;
         Text = "Heaven Booksite  ·  On this device";
         if (recovery != null) {
@@ -286,7 +288,8 @@ sealed class LibraryWindow : Form
             info.Environment.Remove("NODE_PATH");
             info.ArgumentList.Add("local-app/local.mjs");
             info.ArgumentList.Add(root);
-            if (test) info.ArgumentList.Add("--self-test");
+            if (recoveryCopy) info.ArgumentList.Add("--recovery");
+            else if (test) info.ArgumentList.Add("--self-test");
             backend.StartInfo = info;
             backend.EnableRaisingEvents = true;
             backend.Exited += (_, _) => {
@@ -295,7 +298,7 @@ sealed class LibraryWindow : Form
             backend.Start();
             key = await backend.StandardOutput.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(15)) ?? "";
             if (!Regex.IsMatch(key, "^[a-f0-9]{64}$")) throw new IOException();
-            if (test)
+            if (test || recoveryCopy)
             {
                 var line = await backend.StandardOutput.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(15));
                 if (!ushort.TryParse(line, out var port) || port == 0) throw new IOException();
@@ -307,9 +310,11 @@ sealed class LibraryWindow : Form
             await web.CoreWebView2.Profile.ClearBrowsingDataAsync(CoreWebView2BrowsingDataKinds.DiskCache);
             Configure(web.CoreWebView2);
             bar.Enabled = true;
-            Go(testRecovery ? "/novels/demo/read/first" : "/local");
+            Go(test && recoveryCopy ? "/novels/demo/read/first" : "/local");
         }
-        catch { Fail("Could not start Booksite. Check the WebView2 runtime, local folder and availability of port 41873."); }
+        catch { Fail(recoveryCopy
+            ? "Could not open the recovery copy. Check the WebView2 runtime and recovery folder. Your original library is unchanged."
+            : "Could not start Booksite. Check the WebView2 runtime, local folder and availability of port 41873."); }
     }
     void Configure(CoreWebView2 core)
     {
@@ -346,7 +351,7 @@ sealed class LibraryWindow : Form
                 if (!e.IsSuccess) throw new IOException();
                 // The self-test always uses a fresh directory. Exercise real forms and HTTP writes.
                 // Reopen the saved chapter in a fresh browser on the second launch.
-                int step = testRecovery ? 4 : pages++;
+                int step = recoveryCopy ? 4 : pages++;
                 string script = step switch {
                     0 => "document.querySelector(\"form[action='/studio/local-owner'] button\").click()",
                     1 => "if(!document.querySelector(\"form[action='/account/sign-out']\")) throw Error();document.querySelector(\"a[href='/studio/novels']\").click()",
