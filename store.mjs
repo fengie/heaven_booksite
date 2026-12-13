@@ -632,7 +632,7 @@ export function createLibrary(directory, baseDirectory) {
     }
   }
 
-  function editAlternatives(slug, edits) {
+  function editAlternatives(slug, edits, { localOwner = false } = {}) {
     return change(slug, async previous => {
       if (!previous || new Set(edits.map(edit => edit.id)).size !== edits.length) return false;
       const draftEdit = edits.find(edit => edit.id === 'draft');
@@ -661,6 +661,8 @@ export function createLibrary(directory, baseDirectory) {
       return {
         ...previous,
         ...(draftChanged ? {
+          // Save resume state in the same chapter replacement as the draft, never for a side-only edit.
+          ...(localOwner ? { localDraftSavedAt: Date.now() } : {}),
           revision: randomUUID(), draft: { ...previous.draft, body: draftText.body }
         } : {}),
         ...(updated.size ? { alternatives: previous.alternatives.map(item => updated.get(item.id) ?? item) } : {})
@@ -668,9 +670,9 @@ export function createLibrary(directory, baseDirectory) {
     });
   }
 
-  const saveAlternatives = (slug, edits) =>
+  const saveAlternatives = (slug, edits, options) =>
     editAlternatives(slug, edits.map(({ id, revision, name, body }) =>
-      ({ id, revision, selectText: () => ({ name, body }) })));
+      ({ id, revision, selectText: () => ({ name, body }) })), options);
 
   const restoreAlternativeCheckpoint = (slug, id, revision, checkpoint) =>
     editAlternatives(slug, [{ id, revision,
