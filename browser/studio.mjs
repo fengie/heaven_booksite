@@ -124,6 +124,10 @@ test('scene order is reversible and only an explicit draft save persists it', as
   await picker.locator('option').nth(2).waitFor({ state: 'attached' });
   assert.equal(await picker.locator('option').count(), 3);
   await picker.selectOption({ index: 1 });
+  const jump = page.getByRole('button', { name: 'Go to scene', exact: true });
+  await jump.click();
+  assert.equal(await body.evaluate(el => el.selectionStart), first.length + gap.length);
+  assert.equal(await guarded(), false);
   const earlier = page.getByRole('button', { name: 'Move earlier' });
   const undo = page.getByRole('button', { name: 'Undo move' });
   await earlier.press('Enter');
@@ -131,6 +135,10 @@ test('scene order is reversible and only an explicit draft save persists it', as
   assert.equal(await guarded(), true);
   assert.equal(await earlier.isDisabled(), true);
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+  await jump.press('Enter');
+  assert.equal(await body.evaluate(el => el === document.activeElement && el.selectionStart === 0), true);
+  assert.equal(await body.inputValue(), moved);
+  assert.equal(await guarded(), true);
   await page.getByRole('button', { name: 'Move later' }).click();
   await undo.click();
   assert.equal(await body.inputValue(), moved);
@@ -184,6 +192,30 @@ test('scene order is reversible and only an explicit draft save persists it', as
   await page.getByText(/opening stars would become a scene break/).waitFor();
   assert.equal(await body.inputValue(), literal);
   assert.equal(await undo.isDisabled(), true);
+
+  // Identical scene openings require offsets, not a text search.
+  const long = ('🐉 A long paragraph with wrapping. '.repeat(250) + next).repeat(2) + third;
+  for (const [width, colorScheme] of [[360, 'dark'], [1280, 'light']]) {
+    await page.setViewportSize({ width, height: 800 });
+    await page.emulateMedia({ colorScheme });
+    await body.fill(long);
+    await body.evaluate(el => { el.setSelectionRange(0, 0); el.scrollTop = 0; });
+    if (!(await picker.isVisible())) await menu.click();
+    for (const index of [2, 0, 1]) {
+      await picker.selectOption({ index });
+      await jump.press('Enter');
+      const offset = index * (long.length - third.length) / 2;
+      await page.waitForFunction(({ index, offset }) => {
+        const el = document.querySelector('textarea[name="body"]');
+        const fraction = el.scrollTop / (el.scrollHeight - el.clientHeight);
+        return el === document.activeElement && el.selectionStart === offset && el.selectionEnd === offset &&
+          Math.abs(fraction - index / 2) < 0.1;
+      }, { index, offset }, { timeout: 2000 });
+      assert.equal(await body.inputValue(), long);
+      assert.equal(await undo.isDisabled(), true);
+      assert.equal(await guarded(), true);
+    }
+  }
 
   const full = 'a'.repeat(179997) + '\n\nb';
   await body.fill(full);
