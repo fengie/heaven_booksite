@@ -30,6 +30,33 @@ async function checkStudioError(page, action, reason) {
   assert.equal(await alert.count(), 0);
 }
 
+test('refused passage insertion reports the error without logging or changing prose', async t => {
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  const errors = [];
+  page.on('console', message => {
+    if (message.type() === 'error') errors.push(message.text());
+  });
+  await page.route('http://localhost/**', route => route.fulfill({ contentType: 'text/html', body: `
+    <div data-comparison-chapter="chapter">
+      <section><textarea maxlength="200" data-comparison-text="a">private passage</textarea>
+        <button data-copy-selection hidden>Copy</button></section>
+      <section><textarea maxlength="200" data-comparison-text="b">earlier typing</textarea></section>
+      <span data-copy-status></span>
+    </div>` }));
+  await page.goto('http://localhost/studio');
+  await page.addScriptTag({ content: await readFile(new URL('../site.js', import.meta.url), 'utf8') });
+  await page.evaluate(() => {
+    document.execCommand = () => { throw new Error('private detail'); };
+    document.querySelector('textarea').select();
+  });
+  await page.getByRole('button', { name: 'Copy' }).click();
+  assert.match(await page.getByRole('alert').innerText(), /ERROR.*paste/);
+  assert.equal(await page.locator('textarea').last().inputValue(), 'earlier typing');
+  assert.deepEqual(errors, ['Booksite comparison insertion failed']);
+});
+
 test('comparison position failures are visible, private and recoverable', async t => {
   const browser = await chromium.launch();
   t.after(() => browser.close());
@@ -1712,6 +1739,20 @@ test('the owner can upload, preview, publish and withdraw a chapter from a real 
     assert.equal(response.status(), 303);
   }
   await page.setViewportSize({ width: 1200, height: 900 });
+  // A transfer is one undoable edit, separate from earlier typing.
+  await leftEditor.fill('One.\n\nTwo.');
+  await rightEditor.fill('Before. ');
+  await rightEditor.press('End');
+  await rightEditor.pressSequentially('After.');
+  await rightEditor.evaluate(field => field.setSelectionRange(2, 8));
+  await leftEditor.evaluate(field => field.setSelectionRange(0, field.value.length));
+  await page.getByRole('button', { name: 'Copy left selection to right' }).click();
+  assert.equal(await rightEditor.inputValue(), 'Before. One.\n\nTwo.After.');
+  await page.keyboard.press('Control+z');
+  assert.equal(await rightEditor.inputValue(), 'Before. After.');
+  await page.keyboard.press('Control+y');
+  assert.equal(await rightEditor.inputValue(), 'Before. One.\n\nTwo.After.');
+  assert.equal(await leftEditor.inputValue(), 'One.\n\nTwo.');
   await leftEditor.fill('Keep the source paragraph.');
   await rightEditor.fill('Before. After.');
   await leftEditor.evaluate(field => field.setSelectionRange(0, 0));
@@ -1878,6 +1919,9 @@ test('the owner can upload, preview, publish and withdraw a chapter from a real 
   await page.setViewportSize({ width: 360, height: 900 });
   await rightEditor.evaluate((field, length) => field.setSelectionRange(0, length), endingSelection.length);
   await page.getByRole('button', { name: 'Add right selection' }).click();
+  await page.keyboard.press('Control+z');
+  assert.equal(await combined.inputValue(), openingSelection);
+  await page.keyboard.press('Control+y');
   assert.equal(await combined.inputValue(), openingSelection + '\n\n' + endingSelection);
   await page.getByLabel('Combined alternative name').fill('Combined browser draft');
   await page.getByRole('button', { name: 'Save combined alternative' }).click();
