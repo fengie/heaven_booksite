@@ -345,7 +345,8 @@ function bindEditor() {
     }
   };
   let pendingReads = 0;
-  const saveChapter = async intent => {
+  let queueDraft;
+  const saveChapter = async (intent, requestedBody) => {
     if (saving) return;
     const feedback = form.querySelector('[data-save-status]');
     if (pendingReads) {
@@ -358,10 +359,30 @@ function bindEditor() {
     document.querySelector('.notice[role="status"]')?.remove();
     const buttons = form.querySelectorAll('button[name="intent"]');
     const data = new URLSearchParams(new FormData(form));
+    if (requestedBody !== undefined) data.set('body', requestedBody);
     const slug = data.get('slug');
     const saved = new URL(form.action);
     saved.searchParams.set('chapter', slug);
     const original = data.toString();
+    // Coalesce explicit shortcuts only. A later keystroke is not permission
+    // to save it, and a publish or conflict must never trigger a second write.
+    let queuedBody, followUp;
+    if (intent === 'draft' && !isUnsavedCopy) {
+      queueDraft = () => {
+        queuedBody = undefined;
+        const snapshot = new URLSearchParams(new FormData(form));
+        const body = snapshot.get('body');
+        snapshot.set('body', data.get('body'));
+        if (pendingReads || snapshot.toString() !== original || !form.checkValidity()) {
+          feedback.textContent = 'Save again after the current request finishes.';
+          return;
+        }
+        if (body !== data.get('body')) {
+          queuedBody = body;
+          feedback.textContent = 'Saving the next draft after this one...';
+        }
+      };
+    }
     data.set('intent', intent);
     feedback.textContent = intent === 'publish' ? 'Publishing…' : 'Saving…';
     for (const button of buttons) button.disabled = true;
@@ -413,7 +434,7 @@ function bindEditor() {
           check('The saved chapter could not be matched to this edit. Your text is still here.');
           return;
         }
-        if (edited) {
+        if (edited || queuedBody !== undefined) {
           // Keep the live textarea and undo stack. A new draft now has a permanent address.
           if (!data.get('revision')) {
             history.replaceState(null, '', saved);
@@ -421,6 +442,7 @@ function bindEditor() {
           }
           form.elements.revision.value = returned.get('revision');
           initialValues[fieldNames.indexOf('body')] = returned.get('body');
+          followUp = queuedBody;
           feedback.textContent = changed()
             ? 'Draft saved. You edited during the request. Save again to keep the latest changes.'
             : 'Draft saved.';
@@ -473,9 +495,11 @@ function bindEditor() {
     } catch {
       check('Connection interrupted. Your edits are still here. Check before retrying.');
     } finally {
+      queueDraft = undefined;
       saving = false;
       if (form.isConnected) syncGuard();
       for (const button of buttons) button.disabled = false;
+      if (form.isConnected && followUp !== undefined) void saveChapter('draft', followUp);
     }
   };
   const discard = () => window.removeEventListener('beforeunload', guard);
@@ -486,7 +510,9 @@ function bindEditor() {
       if (!(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey ||
           event.isComposing || event.key.toLowerCase() !== 's') return;
       event.preventDefault();
-      if (!event.repeat && !saving && !draft.disabled) form.requestSubmit(draft);
+      if (event.repeat) return;
+      if (saving) queueDraft?.();
+      else if (!draft.disabled) form.requestSubmit(draft);
     });
   }
   form.addEventListener('input', syncGuard);
