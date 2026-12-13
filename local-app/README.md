@@ -1,6 +1,6 @@
 # Booksite Local for Windows
 
-Open Booksite Local again to return to the same editor, including unsaved text. Close the app before using Restore. If a previous version is already open, switch to it from the taskbar until you next close it.
+Open Booksite Local again to return to the same editor, including unsaved text. Restore can open a separate copy alongside the working library. If a previous version is already open, switch to it from the taskbar until you next close it.
 
 This is an on-demand playtest build. No domain, LAN share, cloud login, scheduled task or external database is required. The local Windows user is the owner. Anyone using that unlocked account can open the studio. Invite separate test readers only on a machine you control. Switching accounts here is a simulation of the reader experience, not separation from the device owner.
 
@@ -82,3 +82,9 @@ Run `node --test test/local-library.test.mjs`, `npm test` and `npm run test:brow
 The local home, profile and studio use warm ivory paper, charcoal ink, muted gold and a red heart seal. The moon and mountain composition fills an empty cover only. An author-selected image replaces it. Reading preferences still support Paper, Ink and Follow device.
 
 The motion examples and variant ranking live in Heaven Toolbox under tools/knowledge-lifecycle/ui.md (#1877). With Chromium installed, set BOOKSITE_TEST_INK=1 and run node --test test/local-media.test.mjs to check the four layouts at 360 and 1280 pixels, pointer press, keyboard focus and reduced motion.
+
+## Errors on Windows
+
+When an ERROR dialog appears, keep unsaved edits open and use the recovery advice shown. Match the reference to a line in %LOCALAPPDATA%\Heaven\BooksiteLogs\errors.jsonl. The previous log ends in .1. Rotation occurs at 1 MiB. A log write failure is shown in the dialog itself. These diagnostics stay outside the library and its backups.
+
+The desktop launcher records the time in UTC, a random reference, the operation, and available exception type, numeric code or local HTTP 5xx status. It omits exception messages, manuscript text, URLs, paths and credentials. A burst of local server failures shares one open alert. Cancel, normal empty results and unsaved edit confirmations are separate from failures. If archive discovery is incomplete, check permissions and keep the originals. You can still select a readable archive or browse to a trusted backup.

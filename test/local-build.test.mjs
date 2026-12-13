@@ -15,7 +15,7 @@ test('a failed Windows build leaves no partial install and the same output can b
   const incomplete = join(scratch, 'local-app');
   await mkdir(incomplete);
   // Compile the actual launcher, then fail copying the intentionally absent server.mjs.
-  for (const file of ['Build.ps1', 'BooksiteLocal.csproj', 'Program.cs', 'LibraryBackup.cs',
+  for (const file of ['Build.ps1', 'BooksiteLocal.csproj', 'Program.cs', 'LibraryBackup.cs', 'LocalErrors.cs',
     'local.mjs', 'drive.mjs', 'video.mjs']) {
     await copyFile(join(source, file), join(incomplete, file));
   }

@@ -7,5 +7,6 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../../local-app/LibraryBackup.cs" Link="LibraryBackup.cs" />
+    <Compile Include="../../local-app/LocalErrors.cs" Link="LocalErrors.cs" />
   </ItemGroup>
 </Project>
