@@ -6,6 +6,10 @@ This is an on-demand playtest build. No domain, LAN share, cloud login, schedule
 
 ## Start and play
 
+For repeat local playtests, run `pwsh -NoProfile -File .\local-app\Install.ps1` from this checkout with PowerShell 7.3+ and the build prerequisites below. It runs the packaged self-test before switching both Start menu shortcuts. Close your open editor normally to use the new version next launch. Run the same command with `-Rollback` to exchange the current and previous versions without rebuilding. This changes the program only. Library recovery is separate.
+
+Each install retires older unchanged managed copies. Running copies are reconsidered at the next switch. Linked or altered builds, manual outputs and pre-existing versions are preserved. Keep custom shortcuts and edits in separate manual packages. Interrupted shortcuts recover from the local switch record at the next switch. A build interrupted before activation may leave an unregistered trial folder for review.
+
 For a one-off Windows check after installing the prerequisites below, run `.\local-app\Build.ps1 -TestOnly`. It builds and runs the packaged test in temporary storage, then removes the test package, profile and compiler output. Use `-Output` only for an app you will keep. A package build stages beside the requested output and renames the validated folder into place without replacing an existing installation. After a failed build, retry the same unused path. Both modes clean their own intermediate files when the build returns or throws. A forced process termination can leave temporary files behind.
 
 Run `BooksiteLocal.exe --self-test` alongside an open library. The test uses temporary storage, an OS-assigned loopback port and a separate device key. On exit the test removes only the temporary library and browser profile it created. If cleanup fails, the test reports failure. A second simultaneous test exits with failure. Normal launches still use port 41873.
