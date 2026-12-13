@@ -24,36 +24,40 @@ if (guardedStudio) {
   const post = guardedStudio.querySelector('form[enctype="multipart/form-data"][action$="/posts"]');
   const result = document.createElement('p');
   result.setAttribute('role', 'status');
-  post?.after(result);
-  const publish = async () => {
-    const profile = new URL(location.pathname, location.origin);
-    const expected = new URL('?status=post', profile);
+  const novel = guardedStudio.matches('[data-novel-creation]') ? forms[0] : null;
+  const submission = novel || post;
+  submission?.after(result);
+  const submitOnce = async () => {
+    const listing = new URL(location.pathname, location.origin);
+    const data = new FormData(submission);
+    const expected = novel
+      ? new URL(listing.pathname + '/' + encodeURIComponent(data.get('slug')), listing)
+      : new URL('?status=post', listing);
     const unconfirmed = () => {
       const review = document.createElement('a');
-      review.href = profile.href;
+      review.href = listing.href;
       review.target = '_blank';
       review.rel = 'noopener';
-      review.textContent = 'Check published posts in another tab';
-      result.replaceChildren('Publication unconfirmed. ', review, ' before trying again.');
+      review.textContent = novel ? 'Check your novels in another tab' : 'Check published posts in another tab';
+      result.replaceChildren(novel ? 'Creation unconfirmed. ' : 'Publication unconfirmed. ', review, ' before trying again.');
     };
-    const data = new FormData(post);
-    // Keep the form and file input mounted until the same editor confirms publication.
+    // Keep the original fields mounted until the same editor confirms publication.
     for (const form of forms) form.inert = true;
-    result.textContent = 'Publishing…';
+    result.textContent = novel ? 'Creating…' : 'Publishing…';
     try {
-      const response = await fetch(post.action, {
-        method: 'POST', mode: 'same-origin', body: data, cache: 'no-store',
+      const response = await fetch(submission.action, {
+        method: 'POST', mode: 'same-origin', body: novel ? new URLSearchParams(data) : data, cache: 'no-store',
         signal: AbortSignal.timeout(120000)
       });
       if (response.ok && response.redirected && response.url === expected.href) {
-        post.reset();
-        result.textContent = 'Post published.';
+        submission.reset();
+        result.textContent = novel ? 'Novel created.' : 'Post published.';
         window.removeEventListener('beforeunload', guard);
         location.assign(expected);
         setTimeout(sync, 1000);
         return;
       }
-      if (!response.redirected && [400, 403, 413, 503].includes(response.status)) {
+      if (!response.redirected && [400, 403, 404, 409, 413, 503].includes(response.status)) {
         const error = new DOMParser().parseFromString(await response.text(), 'text/html');
         const reason = error.querySelector('main .catalog h1');
         if (reason) {
@@ -80,9 +84,9 @@ if (guardedStudio) {
       event.preventDefault();
       return;
     }
-    if (event.target === post) {
+    if (event.target === submission) {
       event.preventDefault();
-      void publish();
+      void submitOnce();
       return;
     }
     window.removeEventListener('beforeunload', guard);
