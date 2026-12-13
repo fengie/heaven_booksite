@@ -205,6 +205,9 @@ sealed class LibraryWindow : Form
     string key = "";
     bool closing, checking, requestAlert;
     int pages;
+    System.Net.Sockets.Socket? refusedPort;
+    string? retryOrigin;
+    string? testNotice;
     readonly TaskCompletionSource<bool> cancelledDraftClose = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
     public void ReturnToEditor()
@@ -288,6 +291,7 @@ sealed class LibraryWindow : Form
         Shown += async (_, _) => await Start();
         FormClosed += (_, _) => {
             closing = true;
+            refusedPort?.Dispose();
             if (key.Length > 0 && !backend.HasExited) backend.StandardInput.Close();
             try {
                 if (backupParent != null || (test && Environment.ExitCode == 0)) {
@@ -410,6 +414,17 @@ sealed class LibraryWindow : Form
             // responses, preserving reading progress, browser storage and login.
             await web.CoreWebView2.Profile.ClearBrowsingDataAsync(CoreWebView2BrowsingDataKinds.DiskCache);
             Configure(web.CoreWebView2);
+            if (test && !recoveryCopy) {
+                // Exercise a real failed navigation on a reserved, non-listening
+                // loopback port. Never send the device key to the test endpoint.
+                refusedPort = new(System.Net.Sockets.AddressFamily.InterNetwork,
+                    System.Net.Sockets.SocketType.Stream, System.Net.Sockets.ProtocolType.Tcp) { ExclusiveAddressUse = true };
+                refusedPort.Bind(new System.Net.IPEndPoint(System.Net.IPAddress.Loopback, 0));
+                retryOrigin = Origin;
+                Origin = $"http://{refusedPort.LocalEndPoint}";
+                Go("/local?private-probe");
+                return;
+            }
             bar.Enabled = true;
             Go(test && recoveryCopy ? "/novels/demo/read/first" : "/local");
         }
@@ -428,7 +443,9 @@ sealed class LibraryWindow : Form
         core.NavigationStarting += (_, e) => { if (!Here(e.Uri) && e.Uri != "about:blank") e.Cancel = true; };
         core.AddWebResourceRequestedFilter("*", CoreWebView2WebResourceContext.All, CoreWebView2WebResourceRequestSourceKinds.All);
         core.WebResourceRequested += (_, e) => {
-            if (Here(e.Request.Uri)) e.Request.Headers.SetHeader("X-Booksite-Device", key);
+            if (Here(e.Request.Uri)) {
+                if (refusedPort == null) e.Request.Headers.SetHeader("X-Booksite-Device", key);
+            }
             else e.Response = core.Environment.CreateWebResourceResponse(null, 403, "Offline", "");
         };
         if (!test) core.WebResourceResponseReceived += (_, e) => {
@@ -468,8 +485,37 @@ sealed class LibraryWindow : Form
                 }
             }
         };
+        core.NavigationCompleted += (_, e) => {
+            // A transport failure has no server error response. Superseded
+            // navigations and HTTP errors already have their own handling.
+            if (closing || e.IsSuccess || e.HttpStatusCode >= 400 ||
+                e.WebErrorStatus == CoreWebView2WebErrorStatus.OperationCanceled) return;
+            var detail = LocalErrors.Record(test ? Path.Combine(root, "TestLogs") : LocalErrors.Folder,
+                BooksiteAction.Navigation, status: (int)e.WebErrorStatus);
+            var advice = "Booksite could not load this page. Keep unsaved editors open. " +
+                "Choose My library in the main window to retry. If this continues, copy your edits before restarting Booksite.";
+            if (test) testNotice = advice + " " + detail;
+            else BeginInvoke(() => { if (!closing) Program.Alert(advice, detail); });
+        };
         if (test) core.NavigationCompleted += async (_, e) => {
             try {
+                if (refusedPort != null) {
+                    refusedPort.Dispose();
+                    refusedPort = null;
+                    var log = Path.Combine(root, "TestLogs", "errors.jsonl");
+                    if (e.IsSuccess || e.HttpStatusCode != 0 || testNotice == null || !testNotice.Contains("My library") ||
+                        !File.Exists(log)) throw new IOException();
+                    var line = File.ReadAllText(log);
+                    using var record = System.Text.Json.JsonDocument.Parse(line);
+                    var id = record.RootElement.GetProperty("id").GetString();
+                    if (string.IsNullOrEmpty(id) || !testNotice.Contains(id) ||
+                        record.RootElement.GetProperty("action").GetString() != "Navigation" ||
+                        record.RootElement.GetProperty("status").GetInt32() != (int)e.WebErrorStatus ||
+                        line.Contains("private-probe") || line.Contains(Origin)) throw new IOException();
+                    Origin = retryOrigin!;
+                    Go("/local");
+                    return;
+                }
                 if (!e.IsSuccess) throw new IOException();
                 // The self-test always uses a fresh directory. Exercise real forms and HTTP writes.
                 // Reopen the saved chapter in a fresh browser on the second launch.

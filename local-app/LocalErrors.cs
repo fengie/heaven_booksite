@@ -3,7 +3,7 @@ using System.Text.Json;
 internal enum BooksiteAction
 {
     FindArchives, Archive, Reopen, Restore, Compare, Backup, Start, Service,
-    Preview, Online, Import, Download, EditorCheck, Storage, LocalRequest, DriveSignIn
+    Preview, Online, Import, Download, EditorCheck, Storage, LocalRequest, DriveSignIn, Navigation
 }
 
 internal static class LocalErrors
