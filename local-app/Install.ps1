@@ -18,14 +18,7 @@ $lock = [IO.File]::Open($lockPath, 'OpenOrCreate', 'ReadWrite', 'None')
 try {
   if (!$Rollback) {
     $candidate = 'trial-' + [guid]::NewGuid().ToString('N')
-    & "$PSScriptRoot\Build.ps1" -Output "$root\$candidate" | Out-Host
-    $exe = "$root\$candidate\BooksiteLocal.exe"
-    $probe = Start-Process -FilePath $exe -WorkingDirectory "$root\$candidate" -ArgumentList '--self-test' -PassThru -WindowStyle Hidden
-    try {
-      if (!$probe.WaitForExit(120000) -or $probe.ExitCode -ne 0) {
-        throw 'Playtest did not confirm startup. Current shortcuts are unchanged.'
-      }
-    } finally { $probe.Dispose() }
+    & "$PSScriptRoot\Build.ps1" -Output "$root\$candidate" -VerifyStartup | Out-Host
   }
   $running = foreach ($process in Get-CimInstance Win32_Process) {
     if ($process.ExecutablePath -and $process.ExecutablePath.StartsWith("$root\", [StringComparison]::OrdinalIgnoreCase)) {

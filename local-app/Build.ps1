@@ -1,6 +1,7 @@
 [CmdletBinding(DefaultParameterSetName='Package')]
 param(
   [Parameter(Mandatory, ParameterSetName='Package')][string]$Output,
+  [Parameter(ParameterSetName='Package')][switch]$VerifyStartup,
   [Parameter(Mandatory, ParameterSetName='Check')][switch]$TestOnly
 )
 $ErrorActionPreference = 'Stop'
@@ -17,6 +18,7 @@ $encoder = (Get-Command ffmpeg.exe -ErrorAction Stop).Source
 # Keep the staged package on the destination volume for a single non-overwriting rename.
 $tempRoot = if ($TestOnly) { (Get-Item -LiteralPath $env:TEMP).FullName }
             else { [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($target)).FullName }
+$probeRunning = $false
 $leaf = 'BooksiteBuild-' + [guid]::NewGuid()
 $build = (New-Item -ItemType Directory -Path (Join-Path $tempRoot $leaf)).FullName
 try {
@@ -43,32 +45,38 @@ try {
     if ($LASTEXITCODE) { throw 'Runtime validation failed. Install locked dependencies first.' }
   } finally { Pop-Location }
   $exe = Join-Path $dest 'BooksiteLocal.exe'
+  if ($TestOnly -or $VerifyStartup) {
+    # Keep the test WebView profile and library in this invocation's scratch space.
+    $info = [Diagnostics.ProcessStartInfo]::new($exe, '--self-test')
+    $info.UseShellExecute = $false
+    $info.WorkingDirectory = $dest
+    $info.WindowStyle = 'Hidden'
+    $info.EnvironmentVariables['TEMP'] = $build
+    $info.EnvironmentVariables['TMP'] = $build
+    # A standalone self-test must clean only its own library, even beside an older check.
+    $neighbor = New-Item -ItemType Directory -Path (Join-Path $build 'booksite-check-sentinel')
+    $marker = Join-Path $neighbor.FullName 'keep.txt'
+    [IO.File]::WriteAllText($marker, $leaf)
+    $check = [Diagnostics.Process]::Start($info)
+    try {
+      if (!$check.WaitForExit(120000)) {
+        $probeRunning = $true
+        throw "Startup check timed out. Existing installation unchanged. Retained active staging folder $build."
+      }
+      if ($check.ExitCode -ne 0) { throw 'Packaged self-test failed.' }
+    } finally { $check.Dispose() }
+    if ([IO.File]::ReadAllText($marker) -ne $leaf) { throw 'Self-test changed an unrelated directory.' }
+    $left = @(Get-ChildItem -LiteralPath $build -Directory -Force -Filter 'booksite-check-*')
+    if ($left.Count -ne 1 -or $left[0].FullName -ne $neighbor.FullName) {
+      throw 'Self-test left a temporary library or browser profile behind.'
+    }
+  }
   if (!$TestOnly) {
     [IO.Directory]::Move($dest, $target)
     Write-Output (Join-Path $target 'BooksiteLocal.exe')
     return
   }
 
-  # Keep the test WebView profile and library in this invocation's scratch space.
-  $info = [Diagnostics.ProcessStartInfo]::new($exe, '--self-test')
-  $info.UseShellExecute = $false
-  $info.WindowStyle = 'Hidden'
-  $info.EnvironmentVariables['TEMP'] = $build
-  $info.EnvironmentVariables['TMP'] = $build
-  # A standalone self-test must clean only its own library, even beside an older check.
-  $neighbor = New-Item -ItemType Directory -Path (Join-Path $build 'booksite-check-sentinel')
-  $marker = Join-Path $neighbor.FullName 'keep.txt'
-  [IO.File]::WriteAllText($marker, $leaf)
-  $check = [Diagnostics.Process]::Start($info)
-  try {
-    $check.WaitForExit()
-    if ($check.ExitCode -ne 0) { throw 'Packaged self-test failed.' }
-  } finally { $check.Dispose() }
-  if ([IO.File]::ReadAllText($marker) -ne $leaf) { throw 'Self-test changed an unrelated directory.' }
-  $left = @(Get-ChildItem -LiteralPath $build -Directory -Force -Filter 'booksite-check-*')
-  if ($left.Count -ne 1 -or $left[0].FullName -ne $neighbor.FullName) {
-    throw 'Self-test left a temporary library or browser profile behind.'
-  }
   # Exercise the packaged server and native transfer code together without
   # adding test entry points or files to the distributable app.
   $suite = Join-Path $runtime 'test'
@@ -92,7 +100,7 @@ try {
 } finally {
   # Never remove a caller's output, a previous build or a redirected directory.
   if ($build -ne (Join-Path $tempRoot $leaf)) { throw 'Unexpected scratch path.' }
-  for ($attempt = 0; $attempt -lt 10; $attempt++) {
+  for ($attempt = 0; !$probeRunning -and $attempt -lt 10; $attempt++) {
     if (!(Test-Path -LiteralPath $build)) { break }
     if ((Get-Item -LiteralPath $build -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) {
       throw 'Redirected scratch directory.'
