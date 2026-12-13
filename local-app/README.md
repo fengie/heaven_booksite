@@ -13,6 +13,8 @@ Run `BooksiteLocal.exe --self-test` alongside an open library. The test uses tem
 3. Use **Download novel** on a published chapter index. **Open book** adds the .booksite file to the local shelf. A repeated copy is deduplicated. A changed edition is kept separately. This is a read-only text snapshot with chapter navigation and reading controls. It excludes drafts, identity credentials, images, discussions, notes, alternatives and revision history. A downloaded copy remains after withdrawal. Keep it private and respect the author's rights.
 4. Close the app, reopen it and verify your work. When a profile, chapter, manuscript import or comparison has an active unsaved-edit warning, closing the Windows window asks before discarding edits. Choose No to return to the editor. This check does not save a draft or protect against process termination. **Storage** opens the data directory. The local listener ends when the app closes. A second instance or port conflict is refused. Do not open firewall ports.
 
+**Continue reading** on My library opens the last book you read. Open an individual book’s chapter list to return to its own reading position. Downloads keep separate bookmarks, including different editions of the same novel. Positions live in the local browser profile and are not part of the library backup.
+
 **Continue writing** on My library opens the most recent owner chapter saved with Save draft in this version. It works after restarting and restoring a backup, even without browser history. Publishing or withdrawing that chapter removes its shortcut and falls back to the previous saved draft. Use Write for older drafts, imports and alternate versions. Continue reading remains separate.
 
 ## Profile playtest

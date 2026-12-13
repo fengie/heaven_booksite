@@ -668,6 +668,10 @@ if (theme) {
     prefs.set('sdh-theme', theme.value);
   });
 }
+// Keep the library shortcut global. A novel's own index can also resume
+// its previous passage after another book (or another download) was opened.
+const readingKey = book => 'sdh-reading-position:' + book;
+const chapterBook = chapter => chapter.includes('/') ? chapter.split('/')[0] : '';
 const homeResume = document.querySelector('[data-resume]');
 const indexResume = document.querySelector('[data-index-resume]');
 const passageFragment = passage => /^passage-[0-9a-f]{12}-[1-9][0-9]{0,5}$/.test(passage) ? '#' + passage : '';
@@ -678,9 +682,13 @@ if (resume) {
     return [link.getAttribute('href'), link];
   })) : null;
   const publishedSlugs = homeResume ? new Set(homeResume.dataset.resume.split(' ')) : null;
+  const bookKey = indexResume && readingKey(location.pathname.match(/^\/novels\/([^/]+)/)?.[1] ?? '');
   let displayedEntry;
   const syncResume = () => {
-    const lastChapter = prefs.get('sdh-last-chapter');
+    let lastChapter = prefs.get('sdh-last-chapter');
+    const previousBook = bookKey && lastChapter && readingKey(chapterBook(lastChapter)) !== bookKey;
+    const [savedChapter, savedPassage] = (prefs.get(previousBook ? bookKey : 'sdh-reading-position') || '').split('#');
+    if (previousBook) lastChapter = savedChapter;
     const lastChapterUrl = lastChapter?.includes('/') ?
       '/novels/' + lastChapter.replace('/', '/read/') : '/read/' + lastChapter;
     const indexEntry = entries?.get(lastChapterUrl);
@@ -689,7 +697,6 @@ if (resume) {
       resume.removeAttribute('href');
       return;
     }
-    const [savedChapter, savedPassage] = (prefs.get('sdh-reading-position') || '').split('#');
     resume.href = lastChapterUrl + (savedChapter === lastChapter ? passageFragment(savedPassage) : '');
     if (indexEntry && indexEntry !== displayedEntry) {
       indexResume.querySelector('[data-resume-title]').textContent = indexEntry.querySelector('.index-entry strong').textContent;
@@ -701,21 +708,33 @@ if (resume) {
   syncResume();
   window.addEventListener('pageshow', event => { if (event.persisted) syncResume(); });
   window.addEventListener('storage', event => {
-    if (event.key === null || event.key === 'sdh-last-chapter' || event.key === 'sdh-reading-position') syncResume();
+    if (event.key === null || event.key === 'sdh-last-chapter' || event.key === 'sdh-reading-position' || event.key === bookKey) syncResume();
   });
 }
 const publishedReader = document.querySelector('[data-reader]');
 if (publishedReader) {
   const chapter = publishedReader.dataset.chapter;
-  const [savedChapter, savedPassage, savedFingerprint] = (prefs.get('sdh-reading-position') || '').split('#');
+  const bookKey = readingKey(chapterBook(chapter));
+  const latest = prefs.get('sdh-reading-position');
+  // Upgrade an existing single bookmark before another book replaces it.
+  const last = prefs.get('sdh-last-chapter');
+  if (last && last.length <= 256 && chapterBook(last) !== chapterBook(chapter)) {
+    const oldKey = readingKey(chapterBook(last));
+    if (!prefs.get(oldKey)) prefs.set(oldKey, latest?.startsWith(last + '#') ? latest : last);
+  }
+  const saved = latest?.startsWith(chapter + '#') ? latest : prefs.get(bookKey);
+  const [savedChapter, savedPassage, savedFingerprint] = (saved || '').split('#');
   const savedFragment = passageFragment(savedPassage);
   prefs.set('sdh-last-chapter', chapter);
+  prefs.set(bookKey, savedChapter === chapter ? saved : chapter);
   const passages = publishedReader.querySelectorAll('.prose p[id]');
   let previous;
   let jumpScrollY;
   const remember = passage => {
     previous = passage?.id || '';
-    prefs.set('sdh-reading-position', `${chapter}#${previous}#${passage?.dataset.passage || ''}`);
+    const position = `${chapter}#${previous}#${passage?.dataset.passage || ''}`;
+    prefs.set(bookKey, position);
+    prefs.set('sdh-reading-position', position);
   };
   const rememberJump = () => {
     const passage = document.getElementById(location.hash.slice(1));
