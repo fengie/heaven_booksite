@@ -164,6 +164,34 @@ test('edition comparison wraps long chapter titles on narrow screens', { timeout
     await reverting.close();
   }
 
+  // A second writer can commit between the first POST and its redirected GET.
+  const firstWriter = await context.newPage();
+  const secondWriter = await context.newPage();
+  const address = '/studio?chapter=interrupted';
+  const draftButton = tab => tab.getByRole('button', { name: 'Save draft', exact: true });
+  await firstWriter.goto(address);
+  await firstWriter.getByLabel('Chapter text').fill('First author version.');
+  await firstWriter.route(origin + '/studio', async route => {
+    const committed = await route.fetch({ maxRedirects: 0 });
+    assert.equal(committed.status(), 303);
+    await secondWriter.goto(address);
+    assert.equal(await secondWriter.getByLabel('Chapter text').inputValue(), 'First author version.');
+    await secondWriter.getByLabel('Chapter text').fill('Later author version.');
+    await draftButton(secondWriter).click();
+    await secondWriter.getByText('Draft saved.', { exact: true }).waitFor({ timeout: 5000 });
+    await route.fulfill({ response: committed });
+  }, { times: 1 });
+  await draftButton(firstWriter).click();
+  await firstWriter.waitForFunction(() =>
+    !document.querySelector('[data-chapter-editor] [value=draft]').disabled);
+  assert.equal(await firstWriter.getByLabel('Chapter text').inputValue(), 'First author version.');
+  assert.match(await (await context.request.get(address)).text(), /Later author version/);
+  await firstWriter.getByRole('link', { name: /Check the saved chapter/ }).waitFor({ timeout: 5000 });
+  assert.equal(await firstWriter.evaluate(() =>
+    window.dispatchEvent(new Event('beforeunload', { cancelable: true }))), false);
+  await firstWriter.close();
+  await secondWriter.close();
+
   const concurrent = await context.newPage();
   await concurrent.goto('/studio?chapter=interrupted');
   const body = concurrent.getByLabel('Chapter text');

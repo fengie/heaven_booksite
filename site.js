@@ -332,8 +332,17 @@ function bindEditor() {
         const result = new DOMParser().parseFromString(html, 'text/html');
         const main = result.querySelector('main#main');
         const savedForm = main?.querySelector('[data-chapter-editor]');
-        if (savedForm?.elements.slug.value !== slug || !savedForm.elements.revision.value) {
-          check('Save not confirmed. Check the saved chapter before retrying.');
+        // Another tab can commit after our POST but before this redirected GET.
+        // Match the same normalization as readForm before replacing the editor.
+        const returned = savedForm && new FormData(savedForm);
+        if (!returned || returned.get('slug') !== slug || !returned.get('revision') ||
+            returned.get('revision') === data.get('revision') ||
+            returned.get('title') !== data.get('title').trim() ||
+            returned.get('number') !== String(Number(data.get('number'))) ||
+            returned.get('opening') !== data.get('opening') ||
+            returned.get('illustration') !== data.get('illustration') ||
+            returned.get('body') !== data.get('body').replaceAll('\r\n', '\n').trim()) {
+          check('The saved chapter could not be matched to this edit. Your text is still here.');
           return;
         }
         history.replaceState(null, '', expected);
