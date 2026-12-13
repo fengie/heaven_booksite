@@ -23,10 +23,21 @@ test('a failed Windows build leaves no partial install and the same output can b
   const output = join(parent, 'release');
   await mkdir(parent);
   const build = directory => spawnSync('pwsh.exe', ['-NoProfile', '-File', join(directory, 'Build.ps1'),
-    '-Output', output], { encoding: 'utf8', windowsHide: true, timeout: 180000 });
+    '-Output', output, '-VerifyStartup'], { encoding: 'utf8', windowsHide: true, timeout: 180000 });
   const failure = build(incomplete);
   assert.equal(failure.status, 1, failure.stderr);
   assert.match(failure.stderr, /server\.mjs/);
+  assert.deepEqual(await readdir(parent), []);
+  // A second self-test is refused by the actual Windows launcher.
+  const blocked = spawnSync('pwsh.exe', ['-NoProfile', '-Command', String.raw`
+    $ErrorActionPreference = 'Stop'
+    $mutex = [Threading.Mutex]::new($false, 'Local\HeavenBooksiteLocal-test')
+    try { & $env:BUILD_SCRIPT -Output $env:BUILD_TARGET -VerifyStartup }
+    finally { $mutex.Dispose() }
+  `], { encoding: 'utf8', windowsHide: true, timeout: 180000,
+    env: { ...process.env, BUILD_SCRIPT: join(source, 'Build.ps1'), BUILD_TARGET: output } });
+  assert.equal(blocked.status, 1, blocked.stderr);
+  assert.match(blocked.stderr, /Packaged self-test failed/);
   assert.deepEqual(await readdir(parent), []);
   const retry = build(source);
   assert.equal(retry.status, 0, retry.stderr);
