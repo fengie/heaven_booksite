@@ -103,19 +103,23 @@ test('recent drafts reopen the right novel after restart without exposing draft 
     assert.ok(list.includes('Edition ' + slug));
     assert.ok((await (await request(paths[i])).text()).includes('Private sentence ' + slug));
   }
+  const openShelf = async (browser, width, colorScheme) => {
+    const page = await browser.newPage({ baseURL: site.origin, colorScheme, viewport: { width, height: 720 } });
+    await page.route('**/*', route => {
+      const req = route.request();
+      return new URL(req.url()).origin === site.origin
+        ? route.continue({ headers: { ...req.headers(), 'x-booksite-device': key } }) : route.abort();
+    });
+    page.setDefaultTimeout(5000);
+    await page.goto('/local');
+    return page;
+  };
   if (process.env.BOOKSITE_TEST_INK) {
     const { chromium } = await import('playwright');
     const browser = await chromium.launch();
     try {
       for (const [width, colorScheme, slug] of [[320, 'dark', 'east'], [1280, 'light', 'west']]) {
-        const page = await browser.newPage({ baseURL: site.origin, colorScheme, viewport: { width, height: 720 } });
-        await page.route('**/*', route => {
-          const req = route.request();
-          return new URL(req.url()).origin === site.origin
-            ? route.continue({ headers: { ...req.headers(), 'x-booksite-device': key } }) : route.abort();
-        });
-        page.setDefaultTimeout(5000);
-        await page.goto('/local');
+        const page = await openShelf(browser, width, colorScheme);
         await page.getByRole('link', { name: 'Recent drafts' }).click();
         assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
         await page.getByRole('link', { name: new RegExp('Edition ' + slug) }).click();
@@ -124,6 +128,49 @@ test('recent drafts reopen the right novel after restart without exposing draft 
       }
     } finally { await browser.close(); }
   }
+
+  const resume = async () => (await request('/local/continue-writing')).headers.get('location');
+  const revisionOf = async path => (await (await request(path)).text()).match(/name="revision" value="([^"]+)"/)[1];
+  const [west, east] = paths;
+  const revision = await revisionOf(east);
+  const fork = await request(east + '&alternative=fork', { name: 'Option', revision, from: 'saved' });
+  assert.equal(fork.status, 303);
+  const id = new URL(fork.headers.get('location'), site.origin).searchParams.get('right');
+  const comparison = east + '&view=alternatives&left=draft&right=' + id;
+  const rightRevision = async () => (await (await request(comparison)).text())
+    .split('name="id" value="' + id + '"')[1].match(/name="revision" value="([^"]+)"/)[1];
+  const pair = {
+    'left-id': 'draft', 'left-revision': revision, 'left-body': 'Private sentence east',
+    'right-id': id, 'right-revision': await rightRevision(), 'right-name': 'Option', 'right-body': 'Private version'
+  };
+  const savePair = fields => request(comparison + '&alternative=save-both', fields);
+  assert.equal((await savePair(pair)).status, 303);
+  assert.equal(await resume(), west, 'an alternative-only edit must not promote an unchanged draft');
+  pair['left-body'] = 'Edited in comparison';
+  assert.equal((await savePair(pair)).status, 409);
+  assert.equal(await resume(), west, 'conflicted saves must not move the resume marker');
+  pair['right-revision'] = await rightRevision();
+  assert.equal((await savePair(pair)).status, 303);
+  await close();
+  key = randomBytes(32).toString('hex');
+  site = await startLocal(root, key);
+  assert.equal(await resume(), east);
+  assert.match(await (await request(east)).text(), /Edited in comparison/);
+  if (process.env.BOOKSITE_TEST_INK) {
+    const { chromium } = await import('playwright');
+    const browser = await chromium.launch();
+    try {
+      const page = await openShelf(browser, 360, 'dark');
+      await page.getByRole('link', { name: 'Continue writing' }).click();
+      assert.equal(await page.getByLabel('Chapter text').inputValue(), 'Edited in comparison');
+      assert.equal(page.url(), site.origin + east);
+    } finally { await browser.close(); }
+  }
+  assert.equal((await request(west + '&alternative=save', {
+    id: 'draft', revision: await revisionOf(west), body: 'Single pane edit'
+  })).status, 303);
+  assert.equal(await resume(), west);
+  assert.doesNotMatch(await (await request('/local')).text(), /Single pane edit|Edited in comparison/);
 });
 
 test('undated drafts stay reachable without guessing a resume date or exposing the manuscript', async t => {

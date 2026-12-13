@@ -440,6 +440,7 @@ export function createBooksite({ directory, origin, ownerToken, allowLoopbackPre
             return failure(404, 'Note not found', 'Choose a saved worldbuilding note.');
           return send(200, studioWorldbuilding(world, id, scopedNavigation, { saved: url.searchParams.get('saved') === 'yes' }), noStore);
         }
+        const localOwner = localEdition && (route === '/studio' || route.startsWith('/studio/novels/'));
         const slug = url.searchParams.get('chapter');
         const alternativeAction = url.searchParams.get('alternative');
         if (writing && alternativeAction !== null) {
@@ -546,7 +547,7 @@ export function createBooksite({ directory, origin, ownerToken, allowLoopbackPre
             edit.body === undefined || edit.body.length > 180000 || (edit.id === 'draft' && !edit.body))) return invalid();
           if (both && (edits[0].id === edits[1].id || edits[0].id !== comparison.get('left') ||
               edits[1].id !== comparison.get('right'))) return invalid();
-          if (await active.saveAlternatives(slug, edits)) return returnTo();
+          if (await active.saveAlternatives(slug, edits, { localOwner })) return returnTo();
           return send(409, studioAlternatives(await active.read(slug), scopedNavigation,
             comparison.get('left'), comparison.get('right'), { unsaved: edits }), noStore);
         }
@@ -565,7 +566,7 @@ export function createBooksite({ directory, origin, ownerToken, allowLoopbackPre
               { rejected: input }), editorHeaders);
           }
           const saved = await active.save(input.slug, input.chapter, input.intent, input.revision,
-            { localOwner: localEdition && (route === '/studio' || route.startsWith('/studio/novels/')) });
+            { localOwner });
           if (!saved) {
             const current = input.chapter && input.revision ? await active.read(input.slug) : null;
             if (!current) return send(409, studioConflict(input.slug, input.chapter, scopedNavigation), noStore);
