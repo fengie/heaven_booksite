@@ -150,6 +150,13 @@ function bindGuardedStudio() {
   sync();
 }
 
+function saveShortcut(event) {
+  if (!(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey ||
+      event.isComposing || event.key.toLowerCase() !== 's') return false;
+  event.preventDefault();
+  return !event.repeat;
+}
+
 const alternativeForms = Array.from(document.querySelectorAll('[data-alternative-editor]'));
 const compositionForm = document.querySelector('[data-compose-alternative]');
 const writingForms = compositionForm ? [...alternativeForms, compositionForm] : alternativeForms;
@@ -193,6 +200,27 @@ if (writingForms.length || pendingRecovery.size) {
     });
   }
   const saveBoth = document.querySelector('[data-save-both-alternatives]');
+  for (const form of alternativeForms) {
+    const status = form.querySelector('[data-alternative-save-status]');
+    form.addEventListener('keydown', event => {
+      if (!saveShortcut(event)) return;
+      if (pendingRecovery.size) {
+        status.textContent = 'Review the recovered edits before saving.';
+        return;
+      }
+      if (compositionForm && changed(compositionForm)) {
+        status.textContent = 'Keep a copy of your unfinished combined alternative before saving the comparison.';
+        return;
+      }
+      const edited = alternativeForms.filter(changed);
+      if (!edited.length) {
+        status.textContent = 'No changes to save.';
+        return;
+      }
+      const target = edited.length === 1 ? edited[0] : saveBoth;
+      target.requestSubmit();
+    });
+  }
   if (saveBoth && alternativeForms.length === 2) {
     saveBoth.hidden = false;
     saveBoth.addEventListener('submit', event => {
@@ -561,10 +589,7 @@ function bindEditor() {
     const draft = form.querySelector('button[name="intent"][value="draft"]');
     draft.setAttribute('aria-keyshortcuts', 'Control+S Meta+S');
     editor.addEventListener('keydown', event => {
-      if (!(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey ||
-          event.isComposing || event.key.toLowerCase() !== 's') return;
-      event.preventDefault();
-      if (event.repeat) return;
+      if (!saveShortcut(event)) return;
       if (saving) queueDraft?.();
       else if (!draft.disabled) form.requestSubmit(draft);
     });
