@@ -233,6 +233,7 @@ if (writingForms.length || pendingRecovery.size) {
       }
       form.elements.name.value = recovery.querySelector('input').value;
       form.elements.body.value = recovery.querySelector('textarea').value;
+      form.elements.body.dispatchEvent(new Event('input', { bubbles: true }));
       pendingRecovery.delete(recovery);
       form.elements.body.focus();
       status.textContent = 'Unsaved edit loaded. Save when you are ready.';
@@ -242,6 +243,24 @@ if (writingForms.length || pendingRecovery.size) {
   const saveBoth = document.querySelector('[data-save-both-alternatives]');
   for (const form of alternativeForms) {
     const status = form.querySelector('[data-alternative-save-status]');
+    const count = form.closest('section').querySelector('[data-comparison-words]');
+    const updateCount = () => {
+      const words = form.elements.body.value.match(/\S+/g)?.length ?? 0;
+      count.textContent = words + (words === 1 ? ' word' : ' words');
+    };
+    form.elements.body.addEventListener('input', updateCount);
+    window.addEventListener('pageshow', updateCount);
+    if (saveBoth) {
+      form.addEventListener('submit', event => {
+        if (!alternativeForms.some(peer => peer !== form && changed(peer))) return;
+        event.preventDefault();
+        status.textContent = 'The other version has unsaved edits. Use “' +
+          saveBoth.querySelector('button').textContent + '” to keep both.';
+      });
+      for (const pane of alternativeForms) {
+        pane.addEventListener('input', () => { status.textContent = ''; });
+      }
+    }
     form.addEventListener('keydown', event => {
       if (!saveShortcut(event)) return;
       if (pendingRecovery.size) {
