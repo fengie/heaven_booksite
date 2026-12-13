@@ -12,6 +12,52 @@ import { chromium } from 'playwright';
 import sharp from 'sharp';
 import { createBooksite } from '../server.mjs';
 
+test('comparison position failures are visible, private and recoverable', async t => {
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  const faults = [];
+  page.on('pageerror', error => faults.push(error.message));
+  const script = await readFile(new URL('../site.js', import.meta.url), 'utf8');
+  await page.route('http://localhost/**', route => route.request().url().endsWith('/site.js')
+    ? route.fulfill({ contentType: 'application/javascript', body: script })
+    : route.fulfill({ contentType: 'text/html', body: `
+      <input type="checkbox" data-sync-comparison>
+      <div data-comparison-chapter="private-slug">
+        <textarea data-comparison-text="draft">private text</textarea>
+        <textarea data-comparison-text="alternative">other text</textarea>
+      </div><script src="/site.js"></script>` }));
+  await page.addInitScript(() => {
+    if (!sessionStorage.getItem('booksite-comparison-position'))
+      sessionStorage.setItem('booksite-comparison-position', '{bad json');
+  });
+  await page.goto('http://localhost/studio');
+  const error = page.locator('[data-storage-error]');
+  assert.equal(await error.count(), 1);
+  assert.match(await error.innerText(), /comparison position/i);
+  await page.getByRole('button', { name: 'Dismiss' }).click();
+  await page.reload();
+  assert.equal(await error.count(), 0);
+  await page.evaluate(() => {
+    const original = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (key, value) {
+      if (key === 'booksite-comparison-position') throw new Error('private error');
+      return original.call(this, key, value);
+    };
+    window.restoreStorage = () => { Storage.prototype.setItem = original; };
+  });
+  await page.locator('[data-sync-comparison]').check();
+  assert.equal(await error.count(), 1);
+  const record = await page.evaluate(() => sessionStorage.getItem('booksite-last-storage-error'));
+  assert.equal(JSON.parse(record).action, 'comparison-write');
+  assert.doesNotMatch(record, /private|other text/);
+  await page.evaluate(() => window.restoreStorage());
+  await page.reload();
+  assert.equal(await page.locator('[data-sync-comparison]').isChecked(), true);
+  assert.equal(await error.count(), 0);
+  assert.deepEqual(faults, []);
+});
+
 const divider = scope => scope.locator('.prose').getByRole('separator');
 const sealPattern = scope => scope.locator('.chapter-seal').evaluate(node =>
   Array.from(node.children, cell => cell.tagName === 'B' ? '1' : '0').join(''));

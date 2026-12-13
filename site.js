@@ -268,6 +268,7 @@ if (compositionForm) {
   }
 }
 
+let storageReported = false;
 const comparison = document.querySelector('[data-comparison-chapter]');
 if (comparison) {
   const editors = [...comparison.querySelectorAll('[data-comparison-text]')];
@@ -344,14 +345,16 @@ if (comparison) {
       positions = stored.positions;
       if (together) together.checked = stored.together === true;
     }
-  } catch {}
+  } catch {
+    reportStorageFailure('comparison-read');
+  }
   for (const editor of editors) {
     const position = positions[editor.dataset.comparisonText];
     if (!position || ![position.top, position.start, position.end].every(Number.isFinite)) continue;
     editor.setSelectionRange(position.start, position.end);
     setScroll(editor, position.top);
   }
-  window.addEventListener('pagehide', () => {
+  function saveComparisonPosition() {
     for (const editor of editors) {
       positions[editor.dataset.comparisonText] = {
         top: editor.scrollTop, start: editor.selectionStart, end: editor.selectionEnd
@@ -359,8 +362,14 @@ if (comparison) {
     }
     try {
       sessionStorage.setItem(storageKey, JSON.stringify({ chapter, positions, together: together?.checked ?? false }));
-    } catch {}
-  });
+    } catch {
+      reportStorageFailure('comparison-write');
+    }
+  }
+  // Save while the warning is still visible, then capture the final position on exit.
+  together?.addEventListener('change', saveComparisonPosition);
+  comparison.addEventListener('focusout', saveComparisonPosition);
+  window.addEventListener('pagehide', saveComparisonPosition);
   const scrollRange = editor => editor.scrollHeight - editor.clientHeight;
   const copyStatus = document.querySelector('[data-copy-status]');
   for (const button of comparison.querySelectorAll('[data-copy-selection]')) {
@@ -870,7 +879,7 @@ function bindStudio() {
 
 // Position updates can run on every scroll. Keep trying after a failure, but
 // report once per page without recording chapter names, keys or browser errors.
-let storageReported = false;
+
 function reportStorageFailure(action) {
   if (storageReported) return;
   storageReported = true;
@@ -890,9 +899,12 @@ function reportStorageFailure(action) {
   panel.setAttribute('role', 'alert');
   const heading = document.createElement('strong');
   heading.textContent = 'ERROR';
-  const message = action === 'read'
-    ? 'Booksite could not load your reading position or preferences.'
-    : 'Your reading position or preferences may not be saved.';
+  const message = {
+    read: 'Booksite could not load your reading position or preferences.',
+    write: 'Your reading position or preferences may not be saved.',
+    'comparison-read': 'Booksite could not restore your comparison position.',
+    'comparison-write': 'Your comparison position and linked scrolling may not be saved.'
+  }[action];
   const dismiss = document.createElement('button');
   dismiss.type = 'button';
   dismiss.className = 'button';
