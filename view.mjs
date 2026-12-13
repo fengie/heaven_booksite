@@ -589,7 +589,7 @@ export function studioAlternatives(record, links, left, right, { unsaved, compos
     const isDraft = choice.id === 'draft';
     const text = `<label>${side} text<textarea name="body" rows="20" maxlength="180000" data-comparison-text="${choice.id}"${isDraft ? ' required' : ''}>${editorText(choice.body)}</textarea></label>`;
     const base = choice.forkedFrom ?? alternativeBases.find(item => item.revision === choice.baseRevision)?.chapter;
-    return `<section><h2>${safe(choice.name)}</h2><p>${choice.body.match(/\S+/g)?.length ?? 0} words</p>
+    return `<section><h2>${safe(choice.name)}</h2><p data-comparison-words>${choice.body.match(/\S+/g)?.length ?? 0} words</p>
     <form method="post" action="${editor}?${safe(comparison)}&amp;alternative=save" data-alternative-editor>
     <input type="hidden" name="id" value="${choice.id}"><input type="hidden" name="revision" value="${choice.revision}">
     ${isDraft ? `<input type="hidden" name="name" value="${safe(choice.name)}">`

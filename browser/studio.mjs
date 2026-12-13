@@ -1744,14 +1744,26 @@ test('the owner can upload, preview, publish and withdraw a chapter from a real 
   await rightEditor.fill('Before. ');
   await rightEditor.press('End');
   await rightEditor.pressSequentially('After.');
+  const counts = page.locator('[data-comparison-words]');
+  const savePanes = page.locator('[data-alternative-editor]');
+  for (const pane of [savePanes.first(), savePanes.last()]) {
+    await pane.locator('button[type=submit]').click();
+    assert.match(await pane.locator('[data-alternative-save-status]').innerText(), /Save both alternatives/);
+    assert.equal(await leftEditor.inputValue(), 'One.\n\nTwo.');
+    assert.equal(await rightEditor.inputValue(), 'Before. After.');
+  }
+  assert.deepEqual(await counts.allTextContents(), ['2 words', '2 words']);
   await rightEditor.evaluate(field => field.setSelectionRange(2, 8));
   await leftEditor.evaluate(field => field.setSelectionRange(0, field.value.length));
   await page.getByRole('button', { name: 'Copy left selection to right' }).click();
   assert.equal(await rightEditor.inputValue(), 'Before. One.\n\nTwo.After.');
+  assert.deepEqual(await counts.allTextContents(), ['2 words', '3 words']);
   await page.keyboard.press('Control+z');
+  assert.deepEqual(await counts.allTextContents(), ['2 words', '2 words']);
   assert.equal(await rightEditor.inputValue(), 'Before. After.');
   await page.keyboard.press('Control+y');
   assert.equal(await rightEditor.inputValue(), 'Before. One.\n\nTwo.After.');
+  assert.deepEqual(await counts.allTextContents(), ['2 words', '3 words']);
   assert.equal(await leftEditor.inputValue(), 'One.\n\nTwo.');
   await leftEditor.fill('Keep the source paragraph.');
   await rightEditor.fill('Before. After.');
