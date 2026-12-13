@@ -188,7 +188,15 @@ test('lost save acknowledgement retains a private reference even when storage si
   assert.deepEqual(record.causes, ['TypeError']);
   assert.doesNotMatch(messages[0], /private-slug|manuscript|localhost|127\.0\.0\.1/i);
   assert.equal(await body.inputValue(), 'Private manuscript.');
-  await alert.getByRole('button', {name:'Dismiss'}).click();
+  await body.press('Control+a');
+  await page.keyboard.press('Shift+Escape');
+  assert.equal(await alert.count(), 1);
+  await body.evaluate(node => node.dispatchEvent(new KeyboardEvent('keydown', {key:'Escape', bubbles:true, isComposing:true})));
+  assert.equal(await alert.count(), 1);
+  await page.keyboard.press('Escape');
+  assert.equal(await alert.count(), 0);
+  assert.ok(await body.evaluate(node => node === document.activeElement &&
+    node.selectionStart === 0 && node.selectionEnd === node.value.length));
   await page.unroute(origin + '/studio');
   await body.press('Control+s');
   await page.getByText('Draft saved.', {exact:true}).waitFor();
@@ -2714,7 +2722,7 @@ test('browser install failures have a recovery path while dismissal stays quiet'
       };
       window.dispatchEvent(event);
     }, fail);
-    await page.locator('[data-install-app]').click();
+    await page.locator('[data-install-app]').press('Enter');
   };
   await prompt(false);
   const alert = page.locator('[data-install-error][role=alert]');
@@ -2732,7 +2740,10 @@ test('browser install failures have a recovery path while dismissal stays quiet'
   assert.deepEqual(errors[0].causes, ['TypeError']);
   assert.match(errors[0].build, /^[a-f0-9]{16}$/);
   assert.doesNotMatch(JSON.stringify(errors), /private-example|127\.0\.0\.1/);
-  await alert.getByRole('button', { name: 'Dismiss' }).click();
+  assert.equal(await alert.getByRole('button').evaluate(el => el === document.activeElement), true);
+  await page.keyboard.press('Escape');
+  assert.equal(await alert.count(), 0);
+  assert.equal(await page.evaluate(() => document.activeElement.textContent), 'Install from your browser');
   await prompt(false);
   assert.equal(errors.length, 1);
   assert.equal(await alert.count(), 0);
@@ -2770,7 +2781,8 @@ test('silent position loss is reported, rearmed after recovery and private on re
     assert.equal(first.cause, 'readback');
     assert.equal(first.logFailure, undefined);
     assert.doesNotMatch(errors.join(' '), /private|secret|excerpt/);
-    await alert.getByRole('button').click();
+    await page.keyboard.press('Escape');
+    assert.equal(await alert.count(), 0);
     await page.evaluate(() => {
       window.drop = false;
       sessionStorage.setItem('restored', '1');
