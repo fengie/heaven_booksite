@@ -1010,9 +1010,10 @@ export function createBooksite({ directory, origin, ownerToken, allowLoopbackPre
   if (localEdition) site.localDrafts = async catalog => {
     const drafts = [];
     const consider = async (source, editor, book) => {
-      for (const { draft, localDraftSavedAt: saved } of await source.list()) {
-        if (saved > 0 && validSlug(draft.slug)) {
-          drafts.push({ saved, book, number: draft.number, title: draft.title,
+      for (const { draft, published, hasUnpublishedChanges, localDraftSavedAt: saved } of await source.list()) {
+        // Imports and older libraries have no local save time. Never infer one from file dates.
+        if (validSlug(draft.slug) && (saved > 0 || !published || hasUnpublishedChanges)) {
+          drafts.push({ saved: saved > 0 ? saved : 0, book, number: draft.number, title: draft.title,
             href: editor + '?chapter=' + draft.slug });
         }
       }
@@ -1031,7 +1032,8 @@ export function createBooksite({ directory, origin, ownerToken, allowLoopbackPre
     }));
     const primary = await publishedChapters(library);
     if (primary.length) books.unshift({ title, chapters: primary.map(ch => ch.slug) });
-    return { books, hasDraft: (await site.localDrafts(catalog)).length > 0 };
+    const drafts = await site.localDrafts(catalog);
+    return { books, hasDraft: drafts.length > 0, canResume: drafts[0]?.saved > 0 };
   };
   // Keep a single app state while making the public socket unavailable to older images.
   if (directIngress) site.directListener = createServer((request, response) => serve(request, response, true));
