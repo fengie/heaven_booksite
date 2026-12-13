@@ -1,4 +1,47 @@
 // Only built in the disposable Windows test directory. Never packaged.
 var backup = LibraryBackup.Save(args[0], args[1]);
+// Compare without mutating the author's files. Exercise differences on a
+// disposable restored copy and then use the untouched backup for the real replay.
+var same = LibraryBackup.Compare(backup, args[0]);
+if (!same.Matches || same.VerifiedFiles == 0 || !same.Message().Contains("matched during this check"))
+    throw new InvalidOperationException("Expected a current backup.");
+var probe = Path.Combine(args[1], "comparison");
+LibraryBackup.Restore(backup, probe);
+var draft = Path.Combine(probe, "Library", "private-comparison-name");
+var download = Path.Combine(probe, "Downloads", "private-download-name");
+File.WriteAllText(draft, "first");
+File.WriteAllText(download, "original");
+var snapshot = LibraryBackup.Save(probe, args[1]);
+var modified = File.GetLastWriteTimeUtc(draft);
+File.WriteAllText(draft, "later");
+File.SetLastWriteTimeUtc(draft, modified);
+File.Delete(download);
+var extra = Path.Combine(probe, "Downloads", "extra.booksite");
+File.WriteAllText(extra, "new");
+var delta = LibraryBackup.Compare(snapshot, probe);
+if (delta.Matches || delta.CurrentOnly != 1 || delta.Changed != 1 || delta.BackupOnly != 1 ||
+    delta.FoldersDiffer || delta.Message().Contains("private-") || !delta.Message().Contains("new backup"))
+    throw new InvalidOperationException("Incorrect backup difference.");
+using (File.Open(extra, FileMode.Open, FileAccess.ReadWrite, FileShare.None)) {
+    try {
+        LibraryBackup.Compare(snapshot, probe);
+        throw new InvalidOperationException("Unreadable live file reported as checked.");
+    } catch (LibraryBackup.CurrentLibraryUnavailable) { }
+}
+if (File.ReadAllText(draft) != "later" || File.Exists(download) ||
+    File.ReadAllText(Path.Combine(snapshot, "Library", "private-comparison-name")) != "first")
+    throw new InvalidOperationException("Comparison changed saved data.");
+var updated = LibraryBackup.Save(probe, args[1]);
+Directory.CreateDirectory(Path.Combine(probe, "Browser"));
+File.WriteAllText(Path.Combine(probe, "Browser", "preferences"), "excluded");
+if (!LibraryBackup.Compare(updated, probe).Matches) throw new InvalidOperationException("New backup mismatch.");
+Directory.CreateDirectory(Path.Combine(probe, "Downloads", "empty"));
+if (LibraryBackup.Compare(updated, probe) is not { FoldersDiffer: true, Matches: false })
+    throw new InvalidOperationException("Empty folder change missed.");
+File.AppendAllText(Path.Combine(snapshot, "Library", "private-comparison-name"), "corrupted");
+try {
+    LibraryBackup.Compare(snapshot, probe);
+    throw new InvalidOperationException("Corrupt backup reported as valid.");
+} catch (IOException e) when (e is not LibraryBackup.CurrentLibraryUnavailable) { }
 LibraryBackup.Restore(backup, Path.Combine(args[1], "restored"));
 using var receipt = File.Open(Path.Combine(AppContext.BaseDirectory, "restore.ok"), FileMode.CreateNew);

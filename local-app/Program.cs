@@ -140,8 +140,10 @@ sealed class LibraryWindow : Form
             checkBackup.Text = "Checking backup...";
             string message;
             try {
-                int count = await Task.Run(() => LibraryBackup.Verify(path));
-                message = $"All {count:N0} files in Library and Downloads match the backup manifest. Only restore backups you trust.";
+                var check = await Task.Run(() => LibraryBackup.Compare(path, root));
+                message = check.Message();
+            } catch (LibraryBackup.CurrentLibraryUnavailable) {
+                message = "Backup intact. Could not compare it with your saved files. Keep the current library and check again after saving.";
             } catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException) {
                 message = "Could not verify this backup. Check the selected folder, drive and permissions. Keep your current library in place.";
             }
