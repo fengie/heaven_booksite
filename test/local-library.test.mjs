@@ -11,6 +11,54 @@ import { tmpdir } from 'node:os';
 import { randomBytes } from 'node:crypto';
 import { startLocal, parseBook } from '../local-app/local.mjs';
 
+// The Windows package stages this suite under runtime/test alongside its own encoder.
+const packagedRestore = process.env.BOOKSITE_TEST_RESTORE === '1';
+const ffmpeg = packagedRestore ? fileURLToPath(new URL('../ffmpeg.exe', import.meta.url))
+  : process.env.BOOKSITE_TEST_FFMPEG;
+
+async function publishShort(origin, key, get) {
+  const input = execFileSync(ffmpeg, ['-nostdin', '-v', 'error',
+    '-f', 'lavfi', '-i', 'testsrc2=size=180x320:rate=15',
+    '-f', 'lavfi', '-i', 'sine=frequency=440:sample_rate=48000',
+    '-t', '1', '-c:v', 'libx264', '-c:a', 'aac', '-movflags', 'frag_keyframe+empty_moov',
+    '-f', 'mp4', 'pipe:1'], { windowsHide: true, timeout: 15000 });
+  const form = new FormData();
+  form.set('body', 'Recovery clip');
+  form.set('alt', 'Moving test pattern with a tone');
+  form.set('image', '');
+  form.set('video', new Blob([input], { type: 'video/mp4' }), 'motion.mp4');
+  const response = await fetch(origin + '/studio/profile/posts', { method: 'POST', redirect: 'manual',
+    headers: { 'x-booksite-device': key, origin }, body: form });
+  assert.equal(response.status, 303);
+  const feed = await (await get('/profile?view=shorts')).text();
+  const path = feed.match(/href="(\/profile\/posts\/[a-f0-9-]+)"/)[1];
+  const read = async (name, type) => {
+    const asset = await get(path + '/' + name);
+    assert.equal(asset.status, 200);
+    assert.equal(asset.headers.get('content-type'), type);
+    const bytes = Buffer.from(await asset.arrayBuffer());
+    assert.ok(bytes.length > 0);
+    return bytes;
+  };
+  const video = await read('clip.webm', 'video/webm');
+  const poster = await read('image.webp', 'image/webp');
+  return async () => {
+    assert.match(await (await get('/profile?view=shorts')).text(), /Recovery clip/);
+    assert.match(await (await get(path)).text(), /<video controls/);
+    assert.deepEqual(await read('image.webp', 'image/webp'), poster);
+    const restored = await read('clip.webm', 'video/webm');
+    assert.deepEqual(restored, video);
+    // Require moving frames and non-silent audio, even if both copies match.
+    const decode = args => execFileSync(ffmpeg, ['-nostdin', '-v', 'error', '-xerror', '-i', 'pipe:0',
+      ...args, 'pipe:1'], { input: restored, windowsHide: true, timeout: 15000 });
+    const frames = decode(['-map', '0:v:0', '-vf', 'scale=16:16', '-pix_fmt', 'gray', '-f', 'rawvideo']);
+    assert.ok(frames.length >= 12 * 256);
+    assert.ok(!frames.subarray(0, 256).equals(frames.subarray(-256)));
+    const audio = decode(['-map', '0:a:0', '-ac', '1', '-ar', '8000', '-f', 's16le']);
+    assert.ok(audio.length >= 14000 && audio.some(byte => byte !== 0));
+  };
+}
+
 test('local edition keeps writing across restarts and downloads only the published novel', async t => {
   const root = await mkdtemp(join(tmpdir(), 'booksite-local-'));
   let key = randomBytes(32).toString('hex');
@@ -76,7 +124,7 @@ test('local edition keeps writing across restarts and downloads only the publish
   const old = key;
   await close();
   key = randomBytes(32).toString('hex');
-  site = await startLocal(root, key);
+  site = await startLocal(root, key, 0, { ffmpeg });
   assert.equal((await get('/studio', { 'x-booksite-device': old })).status, 403);
   assert.match(await (await get(editor + '?chapter=first')).text(), /Later private edit/);
   const current = (await (await get(editor + '?chapter=first')).text()).match(/name="revision" value="([^"]+)"/)[1];
@@ -95,12 +143,14 @@ test('local edition keeps writing across restarts and downloads only the publish
   const bytes = Buffer.from(await image.arrayBuffer());
   assert.ok(bytes.length > 0);
 
+  const verifyShort = ffmpeg && await publishShort(site.origin, key, get);
+
   // Restore only the two documented folders to a new home, with a fresh device key.
   await close();
   const scratch = await mkdtemp(join(tmpdir(), 'booksite-restore-'));
   t.after(() => rm(scratch, { recursive: true, force: true }));
   const restored = join(scratch, 'restored');
-  if (process.env.BOOKSITE_TEST_RESTORE === '1') {
+  if (packagedRestore) {
     // Build.ps1 stages this test beside the packaged backend. Fail if the probe is missing.
     const probe = fileURLToPath(new URL('./RestoreProbe.dll', import.meta.url));
     execFileSync('dotnet', [probe, root, scratch], { timeout: 30000 });
@@ -111,13 +161,14 @@ test('local edition keeps writing across restarts and downloads only the publish
   }
   const previous = key;
   key = randomBytes(32).toString('hex');
-  site = await startLocal(restored, key);
+  site = await startLocal(restored, key, 0, { ffmpeg });
   assert.equal((await get('/studio', { 'x-booksite-device': previous })).status, 403);
   assert.equal((await get('/local/continue-writing', { 'x-booksite-device': previous })).status, 403);
   assert.equal((await post('/local/continue-writing', {})).status, 405);
   await resume(editor + '?chapter=first');
   assert.match(await (await get(editor + '?chapter=first')).text(), /Private after restart/);
   assert.deepEqual(Buffer.from(await (await get(photo)).arrayBuffer()), bytes);
+  if (verifyShort) await verifyShort();
   const publicChapter = await (await get('/novels/book/read/first')).text();
   assert.match(publicChapter, /Reader copy &lt;script&gt;/);
   assert.doesNotMatch(publicChapter, /Private after restart/);
