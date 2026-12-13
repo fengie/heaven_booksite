@@ -267,6 +267,34 @@ internal static class LibraryBackup
         return path;
     }
 
+    // Discovery only. A matching name and marker never replace Transfer's full verification.
+    public static string[] Archives(string home)
+    {
+        var prefix = RecoveryPath(home) + "-";
+        var parent = Path.GetDirectoryName(prefix)!;
+        Local(parent);
+        return Directory.EnumerateDirectories(parent)
+            .Where(path => path.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+            .Where(path => {
+                var suffix = path.AsSpan(prefix.Length);
+                if (suffix.Length != 48 || suffix[15] != '-' ||
+                    !DateTime.TryParseExact(suffix[..15], "yyyyMMdd-HHmmss",
+                        System.Globalization.CultureInfo.InvariantCulture,
+                        System.Globalization.DateTimeStyles.None, out _) ||
+                    !Guid.TryParseExact(suffix[16..], "N", out _)) return false;
+                try {
+                    Local(path);
+                    var manifest = new FileInfo(Path.Combine(path, Manifest));
+                    var marker = new FileInfo(Path.Combine(path, RecoveryMarker));
+                    return manifest.Exists && !manifest.Attributes.HasFlag(FileAttributes.ReparsePoint) &&
+                        marker.Exists && !marker.Attributes.HasFlag(FileAttributes.ReparsePoint) &&
+                        marker.Length == RecoveryVersion.Length &&
+                        File.ReadAllBytes(marker.FullName).SequenceEqual(RecoveryVersion);
+                } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return false; }
+            })
+            .OrderDescending(StringComparer.OrdinalIgnoreCase).ToArray();
+    }
+
     public static string ArchiveCopy(string home)
     {
         var path = ResumeCopy(home);

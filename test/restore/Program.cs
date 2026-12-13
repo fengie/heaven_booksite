@@ -105,7 +105,27 @@ File.WriteAllText(Path.Combine(browser.FullName, "preferences"), "private");
 var archived = LibraryBackup.ArchiveCopy(probe);
 if (Path.Exists(recovery) || !LibraryBackup.Compare(archived, archived).Matches ||
     !File.Exists(Path.Combine(archived, "Browser", "preferences"))) throw new InvalidOperationException("Archive incomplete.");
-var resumed = LibraryBackup.RestoreCopy(archived, probe);
+var prefix = recovery + "-";
+var earlier = prefix + "20010101-120000-" + Guid.NewGuid().ToString("N");
+Directory.CreateDirectory(earlier);
+File.Copy(Path.Combine(archived, ".booksite-recovery"), Path.Combine(earlier, ".booksite-recovery"));
+File.WriteAllText(Path.Combine(earlier, "booksite-v1.json"), "damaged");
+foreach (var invalid in new[] { prefix + "20261301-100000-" + Guid.NewGuid().ToString("N"),
+    prefix + "partial", earlier + ".partial", probe + "-other.recovery-20010101-120000-" + Guid.NewGuid().ToString("N") }) {
+    Directory.CreateDirectory(invalid);
+    File.Copy(Path.Combine(earlier, ".booksite-recovery"), Path.Combine(invalid, ".booksite-recovery"));
+    File.Copy(Path.Combine(earlier, "booksite-v1.json"), Path.Combine(invalid, "booksite-v1.json"));
+}
+var choices = LibraryBackup.Archives(probe);
+if (!choices.SequenceEqual(new[] { archived, earlier })) throw new InvalidOperationException("Archive discovery.");
+try {
+    LibraryBackup.RestoreCopy(choices[1], probe);
+    throw new InvalidOperationException("Invalid archive restored.");
+} catch (IOException) { }
+if (Path.Exists(recovery)) throw new InvalidOperationException("Invalid archive occupied recovery.");
+File.WriteAllText(Path.Combine(earlier, ".booksite-recovery"), "unknown");
+if (!LibraryBackup.Archives(probe).SequenceEqual(new[] { archived })) throw new InvalidOperationException("Unknown marker.");
+var resumed = LibraryBackup.RestoreCopy(choices[0], probe);
 if (resumed != recovery || File.ReadAllText(recoveredDraft) != "only in recovery" ||
     Path.Exists(Path.Combine(resumed, "Browser")) || File.ReadAllText(draft) != "later")
     throw new InvalidOperationException("Archived draft or privacy boundary lost.");
