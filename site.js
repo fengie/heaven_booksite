@@ -270,19 +270,20 @@ function bindEditor() {
   const fields = fieldNames.map(name => form.elements[name]);
   const value = field => field.type === 'checkbox' ? field.checked : field.value;
   const initialValues = fields.map(value);
+  let saving = false;
   const guard = event => {
     event.preventDefault();
     event.returnValue = true;
   };
+  const changed = () => fields.some((field, index) => value(field) !== initialValues[index]);
   const syncGuard = () => {
-    if (isUnsavedCopy || fields.some((field, index) => value(field) !== initialValues[index])) {
+    if (saving || isUnsavedCopy || changed()) {
       window.addEventListener('beforeunload', guard);
     } else {
       window.removeEventListener('beforeunload', guard);
     }
   };
   let pendingReads = 0;
-  let saving = false;
   const saveChapter = async intent => {
     if (saving) return;
     const feedback = form.querySelector('[data-save-status]');
@@ -290,7 +291,9 @@ function bindEditor() {
       feedback.textContent = 'Wait for the file to load and review the text before saving.';
       return;
     }
+    const submittedChanges = changed();
     saving = true;
+    syncGuard();
     document.querySelector('.notice[role="status"]')?.remove();
     const buttons = form.querySelectorAll('button[name="intent"]');
     const data = new URLSearchParams(new FormData(form));
@@ -302,6 +305,9 @@ function bindEditor() {
     feedback.textContent = intent === 'publish' ? 'Publishing…' : 'Saving…';
     for (const button of buttons) button.disabled = true;
     const check = message => {
+      // The server may have committed a different revision, even if the author
+      // undid their edit back to the original values while waiting for the reply.
+      if (submittedChanges) isUnsavedCopy = true;
       const link = document.createElement('a');
       link.href = saved.href;
       link.target = '_blank';
@@ -365,10 +371,10 @@ function bindEditor() {
       check(response.status === 409 ? 'Chapter address already in use. Your edits are still here.' :
         'Save not confirmed. Your edits are still here. Check before retrying.');
     } catch {
-      syncGuard();
       check('Connection interrupted. Your edits are still here. Check before retrying.');
     } finally {
       saving = false;
+      if (form.isConnected) syncGuard();
       for (const button of buttons) button.disabled = false;
     }
   };
