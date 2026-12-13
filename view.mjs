@@ -801,7 +801,8 @@ ${canPlan ? '<p id="plan-help">To plan a chapter, leave the text blank and choos
 <label>Chapter text<textarea name="body" rows="16" ${canPlan ? 'aria-describedby="plan-help"' : 'required'} maxlength="180000">${editorText.startsWith('\n') ? '\n' : ''}${safe(editorText)}</textarea></label>
 <details data-scene-order hidden><summary>Reorder scenes</summary>
 <label>Scene<select></select></label>
-<div class="actions"><button class="button" type="button" data-earlier>Move earlier</button>
+<div class="actions"><button class="button" type="button" data-go-to-scene>Go to scene</button>
+<button class="button" type="button" data-earlier>Move earlier</button>
 <button class="button" type="button" data-later>Move later</button>
 <button class="button" type="button" data-split>Split before paragraph</button>
 <button class="button" type="button" data-join>Join previous scene</button>

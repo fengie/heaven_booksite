@@ -480,9 +480,29 @@ function sceneRanges(text) {
   return scenes;
 }
 
+function revealText(field, start, end = start) {
+  // Chromium can move the caret without scrolling the textarea. Measure the
+  // wrapped prefix at the same width without touching the text or undo stack.
+  field.focus();
+  field.setSelectionRange(start, end);
+  const measure = field.cloneNode(false);
+  measure.removeAttribute('id');
+  measure.removeAttribute('name');
+  measure.rows = 1;
+  measure.value = field.value.slice(0, end);
+  field.after(measure);
+  try {
+    field.scrollTop = measure.scrollHeight - field.clientHeight / 2;
+  } finally {
+    measure.remove();
+  }
+  field.scrollIntoView({ block: 'center' });
+}
+
 function bindSceneOrder(panel, editor) {
   if (!panel) return;
   const picker = panel.querySelector('select');
+  const jump = panel.querySelector('[data-go-to-scene]');
   const earlier = panel.querySelector('[data-earlier]');
   const later = panel.querySelector('[data-later]');
   const undo = panel.querySelector('[data-undo]');
@@ -499,6 +519,7 @@ function bindSceneOrder(panel, editor) {
     undo.disabled = !edits.length;
     undo.textContent = 'Undo ' + (edits.at(-1)?.kind ?? 'move');
     picker.disabled = !ranges.length;
+    if (jump) jump.disabled = picker.selectedIndex < 0;
   };
   function refresh(index) {
     text = editor.value;
@@ -545,6 +566,12 @@ function bindSceneOrder(panel, editor) {
     if (!reversing) edits.push({ kind: 'move', from: to, to: from });
     replace(left.from, right.to, replacement, to, reversing ? 'Move undone.' : 'Moved.');
   }
+  jump?.addEventListener('click', () => {
+    if (!current()) return;
+    const scene = ranges[picker.selectedIndex];
+    if (!scene) return;
+    revealText(editor, scene.from);
+  });
   split?.addEventListener('click', () => {
     if (!current()) return;
     const cursor = editor.selectionStart;
@@ -977,20 +1004,7 @@ if (sourceSearch) {
     for (let section = field.closest('details'); section; section = section.parentElement.closest('details')) {
       section.open = true;
     }
-    // Selection alone does not scroll a read-only textarea in Chromium.
-    // Measure the wrapped prefix at the same width without editing the source.
-    const measure = field.cloneNode(false);
-    measure.rows = 1;
-    measure.value = field.value.slice(0, pattern.lastIndex);
-    field.after(measure);
-    try {
-      field.scrollTop = measure.scrollHeight - field.clientHeight / 2;
-    } finally {
-      measure.remove();
-    }
-    field.focus();
-    field.setSelectionRange(match.index, pattern.lastIndex);
-    field.scrollIntoView({ block: 'center' });
+    revealText(field, match.index, pattern.lastIndex);
   }
   input.addEventListener('input', filterSources);
   input.addEventListener('keydown', event => {
