@@ -49,11 +49,20 @@ try {
   $info.WindowStyle = 'Hidden'
   $info.EnvironmentVariables['TEMP'] = $build
   $info.EnvironmentVariables['TMP'] = $build
+  # A standalone self-test must clean only its own library, even beside an older check.
+  $neighbor = New-Item -ItemType Directory -Path (Join-Path $build 'booksite-check-sentinel')
+  $marker = Join-Path $neighbor.FullName 'keep.txt'
+  [IO.File]::WriteAllText($marker, $leaf)
   $check = [Diagnostics.Process]::Start($info)
   try {
     $check.WaitForExit()
     if ($check.ExitCode -ne 0) { throw 'Packaged self-test failed.' }
   } finally { $check.Dispose() }
+  if ([IO.File]::ReadAllText($marker) -ne $leaf) { throw 'Self-test changed an unrelated directory.' }
+  $left = @(Get-ChildItem -LiteralPath $build -Directory -Force -Filter 'booksite-check-*')
+  if ($left.Count -ne 1 -or $left[0].FullName -ne $neighbor.FullName) {
+    throw 'Self-test left a temporary library or browser profile behind.'
+  }
   # Exercise the packaged server and native transfer code together without
   # adding test entry points or files to the distributable app.
   $suite = Join-Path $runtime 'test'
