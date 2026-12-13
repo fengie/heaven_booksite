@@ -721,7 +721,7 @@ export function createBooksite({ directory, origin, ownerToken, allowLoopbackPre
           }
           if (reading) {
             const owned = (await novels.list()).filter(novel => (novel.owner ?? 'owner') === owner);
-            return send(200, novelStudio(owned, navigation, person), noStore);
+            return send(200, novelStudio(owned, navigation, person), editorHeaders);
           }
           if (!writing) return allowRead();
           const form = await readFields(request, 24 * 1024);
