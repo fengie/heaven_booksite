@@ -43,5 +43,24 @@ try {
     LibraryBackup.Compare(snapshot, probe);
     throw new InvalidOperationException("Corrupt backup reported as valid.");
 } catch (IOException e) when (e is not LibraryBackup.CurrentLibraryUnavailable) { }
+// The existing profile has independent changes. Recover beside it, never over it.
+try {
+    LibraryBackup.RestoreCopy(snapshot, probe);
+    throw new InvalidOperationException("Corrupt recovery accepted.");
+} catch (IOException) { }
+if (Path.Exists(LibraryBackup.RecoveryPath(probe))) throw new InvalidOperationException("Stranded recovery.");
+var recovery = LibraryBackup.RestoreCopy(backup, probe);
+if (recovery != probe + ".recovery" || !LibraryBackup.Compare(backup, recovery).Matches ||
+    Directory.Exists(Path.Combine(recovery, "Browser")) || File.Exists(Path.Combine(recovery, "online.txt")))
+    throw new InvalidOperationException("Recovery copy failed.");
+var recoveredDraft = Path.Combine(recovery, "Library", "private-comparison-name");
+File.WriteAllText(recoveredDraft, "only in recovery");
+try {
+    LibraryBackup.RestoreCopy(backup, probe);
+    throw new InvalidOperationException("Second restore accepted.");
+} catch (IOException) { }
+if (File.ReadAllText(recoveredDraft) != "only in recovery" || File.ReadAllText(draft) != "later" ||
+    !LibraryBackup.Compare(backup, args[0]).Matches)
+    throw new InvalidOperationException("Recovery isolation failed.");
 LibraryBackup.Restore(backup, Path.Combine(args[1], "restored"));
 using var receipt = File.Open(Path.Combine(AppContext.BaseDirectory, "restore.ok"), FileMode.CreateNew);

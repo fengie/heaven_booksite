@@ -220,6 +220,18 @@ internal static class LibraryBackup
 
     public static void Restore(string backup, string root) => Transfer(backup, root, true);
 
+    // One private sibling per device. Never merge into or reuse an old recovery.
+    public static string RecoveryPath(string home) =>
+        Path.TrimEndingDirectorySeparator(Path.GetFullPath(home)) + ".recovery";
+
+    public static string RestoreCopy(string backup, string home)
+    {
+        Local(home);
+        var destination = RecoveryPath(home);
+        Restore(backup, destination);
+        return destination;
+    }
+
     public static void SelfTest(string root)
     {
         var scratch = Directory.CreateTempSubdirectory("booksite-backup-").FullName;

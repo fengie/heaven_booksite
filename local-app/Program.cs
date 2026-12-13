@@ -29,17 +29,27 @@ internal static class Program
             return;
         }
         using var show = new EventWaitHandle(false, EventResetMode.AutoReset, name + "-show");
+        string? recovery = null;
         if (restore) {
             var root = LibraryWindow.Home;
-            if (Path.Exists(root)) {
-                MessageBox.Show("Library already exists. Move the closed BooksiteLocal folder to a private location before restoring.", "Booksite");
-                return;
+            bool separate = Path.Exists(root);
+            if (separate) {
+                var path = LibraryBackup.RecoveryPath(root);
+                if (Path.Exists(path)) {
+                    MessageBox.Show("A recovery copy already exists. Keep it private and move it to a safe location before restoring another backup.\n\n" + path, "Booksite");
+                    return;
+                }
+                if (MessageBox.Show("Open a separate recovery copy? Your current library will stay in place. " +
+                    "The copy includes private drafts, media and accounts and stays on this device after closing. " +
+                    "Export anything you need before closing. Normal launch returns to your current library.\n\n" + path,
+                    "Booksite", MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
             }
             using var picker = new FolderBrowserDialog { Description = "Choose your own trusted Booksite backup folder" };
             if (picker.ShowDialog() != DialogResult.OK) return;
             try {
                 Directory.CreateDirectory(Path.GetDirectoryName(root)!);
-                LibraryBackup.Restore(picker.SelectedPath, root);
+                if (separate) recovery = LibraryBackup.RestoreCopy(picker.SelectedPath, root);
+                else LibraryBackup.Restore(picker.SelectedPath, root);
             } catch {
                 MessageBox.Show("Restore failed. Check the backup, drive and free space. No existing library was replaced.", "Booksite");
                 Environment.ExitCode = 1;
@@ -48,12 +58,23 @@ internal static class Program
         }
         var scratch = test ? Directory.CreateTempSubdirectory("booksite-check-") : null;
         try {
-            using var window = new LibraryWindow(scratch);
+            var profile = scratch?.CreateSubdirectory("profile");
+            if (test) Environment.ExitCode = 1;
+            using var window = new LibraryWindow(profile, recovery);
             var ui = SynchronizationContext.Current ?? throw new InvalidOperationException();
             var listener = ThreadPool.RegisterWaitForSingleObject(show, (_, _) =>
                 ui.Post(_ => window.ReturnToEditor(), null), null, Timeout.Infinite, false);
             try { Application.Run(window); }
             finally { listener.Unregister(null); }
+            if (profile != null && Environment.ExitCode == 0) {
+                Environment.ExitCode = 1;
+                var backup = LibraryBackup.Save(profile.FullName, scratch!.FullName);
+                var copy = LibraryBackup.RestoreCopy(backup, profile.FullName);
+                using var restored = new LibraryWindow(profile, copy);
+                Application.Run(restored);
+                if (!Directory.Exists(Path.Combine(copy, "Browser")) ||
+                    !LibraryBackup.Compare(backup, profile.FullName).Matches) Environment.ExitCode = 1;
+            }
         } finally {
             if (scratch != null) CleanTestLibrary(scratch);
         }
@@ -88,7 +109,7 @@ sealed class LibraryWindow : Form
     public static string Home => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Heaven", "BooksiteLocal");
     readonly string root;
     string? backupParent;
-    readonly bool test;
+    readonly bool test, testRecovery;
     string key = "";
     bool closing, checking;
     int pages;
@@ -101,11 +122,16 @@ sealed class LibraryWindow : Form
         if (!test) Activate();
     }
 
-    public LibraryWindow(DirectoryInfo? scratch)
+    public LibraryWindow(DirectoryInfo? scratch, string? recovery)
     {
         test = scratch != null;
-        root = scratch?.FullName ?? Home;
+        testRecovery = test && recovery != null;
+        root = recovery ?? scratch?.FullName ?? Home;
         Text = "Heaven Booksite  ·  On this device";
+        if (recovery != null) {
+            Text = "Booksite - Recovery copy";
+            bar.Items.Add(new ToolStripLabel("Recovery copy") { Overflow = ToolStripItemOverflow.Never });
+        }
         Size = new Size(1200, 840);
         StartPosition = FormStartPosition.CenterScreen;
         BackColor = Paper;
@@ -281,7 +307,7 @@ sealed class LibraryWindow : Form
             await web.CoreWebView2.Profile.ClearBrowsingDataAsync(CoreWebView2BrowsingDataKinds.DiskCache);
             Configure(web.CoreWebView2);
             bar.Enabled = true;
-            Go("/local");
+            Go(testRecovery ? "/novels/demo/read/first" : "/local");
         }
         catch { Fail("Could not start Booksite. Check the WebView2 runtime, local folder and availability of port 41873."); }
     }
@@ -319,7 +345,8 @@ sealed class LibraryWindow : Form
             try {
                 if (!e.IsSuccess) throw new IOException();
                 // The self-test always uses a fresh directory. Exercise real forms and HTTP writes.
-                int step = pages++;
+                // Reopen the saved chapter in a fresh browser on the second launch.
+                int step = testRecovery ? 4 : pages++;
                 string script = step switch {
                     0 => "document.querySelector(\"form[action='/studio/local-owner'] button\").click()",
                     1 => "if(!document.querySelector(\"form[action='/account/sign-out']\")) throw Error();document.querySelector(\"a[href='/studio/novels']\").click()",
