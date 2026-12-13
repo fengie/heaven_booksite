@@ -452,6 +452,61 @@ test('edition comparison wraps long chapter titles on narrow screens', { timeout
   assert.equal(await writing.inputValue(), 'First line. Second line.');
   assert.equal(await creating.getByLabel('Title', { exact: true }).inputValue(), '');
   assert.equal((await fetch(origin + '/novels/comparison-edition/read/first-save')).status, 404);
+  // A second explicit save during the very first write must use the newly
+  // confirmed revision. Later keystrokes remain in the live editor only.
+  await creating.goto(novelPath);
+  await creating.getByLabel('Chapter URL slug').fill('double-save');
+  await writing.fill('Initial.');
+  const writes = [];
+  await creating.route(origin + novelPath, async route => {
+    const data = new URLSearchParams(route.request().postData());
+    writes.push([data.get('intent'), data.get('body'), Boolean(data.get('revision'))]);
+    if (writes.length === 1) {
+      await writing.fill('Intermediate.');
+      await writing.press('Control+s');
+      await writing.fill('Explicit save.');
+      await writing.press('Control+s');
+      await writing.fill('Still typing.');
+    }
+    await route.continue();
+  });
+  await writing.press('Control+s');
+  await creating.waitForFunction(() => {
+    const status = document.querySelector('[data-save-status]');
+    return status?.textContent.includes('edited during the request') &&
+      !document.querySelector('button[value="draft"]').disabled;
+  }, null, { timeout: 5000 });
+  assert.deepEqual(writes, [['draft', 'Initial.', false], ['draft', 'Explicit save.', true]]);
+  assert.equal(await writing.inputValue(), 'Still typing.');
+  assert.equal(await creating.evaluate(() =>
+    window.dispatchEvent(new Event('beforeunload', { cancelable: true }))), false);
+  const reopenedDraft = await context.newPage();
+  await reopenedDraft.goto(novelPath + '?chapter=double-save');
+  assert.equal(await reopenedDraft.getByLabel('Chapter text').inputValue(), 'Explicit save.');
+  assert.equal((await fetch(origin + '/novels/comparison-edition/read/double-save')).status, 404);
+  // Do not replay the queued keystroke over another writer's intervening save.
+  await creating.unroute(origin + novelPath);
+  const postCount = writes.length;
+  await creating.route(origin + novelPath, async route => {
+    writes.push(route.request().postData());
+    if (writes.length !== postCount + 1) return route.abort();
+    const response = await route.fetch({ maxRedirects: 0 });
+    assert.equal(response.status(), 303);
+    await writing.fill('My queued edit.');
+    await writing.press('Control+s');
+    await reopenedDraft.reload();
+    await reopenedDraft.getByLabel('Chapter text').fill('Another session.');
+    await reopenedDraft.getByLabel('Chapter text').press('Control+s');
+    await reopenedDraft.getByText('Draft saved.', { exact: true }).waitFor({ timeout: 4000 });
+    await route.fulfill({ response });
+  });
+  await writing.press('Control+s');
+  await creating.getByText(/could not be matched/).waitFor({ timeout: 5000 });
+  assert.equal(await writing.inputValue(), 'My queued edit.');
+  await reopenedDraft.reload();
+  assert.equal(await reopenedDraft.getByLabel('Chapter text').inputValue(), 'Another session.');
+  assert.equal(writes.length, postCount + 1);
+  await reopenedDraft.close();
   await creating.close();
 });
 
