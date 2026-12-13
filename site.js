@@ -327,10 +327,10 @@ function bindEditor() {
       const expected = new URL(saved);
       expected.searchParams.set('status', intent);
       const confirmed = response.ok && response.redirected && response.url === expected.href;
-      // Advance only an ordinary, existing draft whose only later edit was typing.
+      // Advance only an ordinary draft whose only later edit was typing.
       // Never adopt a revision from a conflict, a failed redirect or another writer.
       if (pendingReads || (edited && (!confirmed || intent !== 'draft' || isUnsavedCopy ||
-          !data.get('revision') || currentData.toString() !== original))) {
+          currentData.toString() !== original))) {
         check('You edited during the request. Your latest changes are still here. Check before saving again.');
         return;
       }
@@ -353,6 +353,11 @@ function bindEditor() {
           return;
         }
         if (edited) {
+          // Keep the live textarea and undo stack. A new draft now has a permanent address.
+          if (!data.get('revision')) {
+            history.replaceState(null, '', saved);
+            form.elements.slug.readOnly = true;
+          }
           form.elements.revision.value = returned.get('revision');
           initialValues[fieldNames.indexOf('body')] = returned.get('body');
           feedback.textContent = changed()

@@ -348,6 +348,34 @@ test('edition comparison wraps long chapter titles on narrow screens', { timeout
     await page.setViewportSize({ width, height: 840 });
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
   }
+
+  // A first save must establish the new chapter identity even if typing continues.
+  const creating = await context.newPage();
+  await creating.setViewportSize({ width: 360, height: 800 });
+  const novelPath = '/studio/novels/comparison-edition';
+  await creating.goto(novelPath);
+  await creating.getByLabel('Chapter URL slug').fill('first-save');
+  const writing = creating.getByLabel('Chapter text');
+  await writing.fill('First line.');
+  await creating.route(origin + novelPath, async route => {
+    await writing.press('End');
+    await writing.pressSequentially(' Second line.');
+    await route.continue();
+  }, { times: 1 });
+  await writing.press('Control+s');
+  await creating.getByText(/edited during the request/).waitFor({ timeout: 4000 });
+  assert.equal(await writing.inputValue(), 'First line. Second line.');
+  assert.equal(await creating.getByLabel('Chapter URL slug').isEditable(), false);
+  assert.equal(new URL(creating.url()).searchParams.get('chapter'), 'first-save');
+  assert.equal(await creating.evaluate(() =>
+    window.dispatchEvent(new Event('beforeunload', { cancelable: true }))), false);
+  await writing.press('Control+s');
+  await creating.getByText('Draft saved.', { exact: true }).waitFor({ timeout: 4000 });
+  await creating.reload();
+  assert.equal(await writing.inputValue(), 'First line. Second line.');
+  assert.equal(await creating.getByLabel('Title', { exact: true }).inputValue(), '');
+  assert.equal((await fetch(origin + '/novels/comparison-edition/read/first-save')).status, 404);
+  await creating.close();
 });
 
 test('the owner can upload, preview, publish and withdraw a chapter from a real browser', { timeout: 45000 }, async t => {
