@@ -1,8 +1,8 @@
-// Studio and member profiles share one editor. Saving a bio must never
-// silently discard a post or a file selected in the neighboring form.
-const profileStudio = document.querySelector('.studio.profile');
-if (profileStudio) {
-  const forms = [...profileStudio.querySelectorAll('form')];
+// Owner and member forms use the same close check in browsers and WebView2.
+// A profile can have two independent edits. Creating a novel has one form.
+const guardedStudio = document.querySelector('.studio.profile, [data-novel-creation]');
+if (guardedStudio) {
+  const forms = [...guardedStudio.querySelectorAll('form')];
   const dirty = form => [...form.elements].some(field => {
     if (field instanceof HTMLSelectElement) {
       const selected = [...field.options].findIndex(option => option.defaultSelected);
@@ -21,7 +21,7 @@ if (profileStudio) {
   };
   const sync = () => window.addEventListener('beforeunload', guard);
   window.addEventListener('pageshow', sync);
-  profileStudio.addEventListener('submit', event => {
+  guardedStudio.addEventListener('submit', event => {
     if (event.defaultPrevented) return;
     const other = forms.find(form => form !== event.target && dirty(form));
     if (other && !window.confirm('Discard unsaved changes in the other profile form?')) {

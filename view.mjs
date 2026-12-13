@@ -132,7 +132,7 @@ ${novelCard({ title }, '/chapters')}${novels.map(({ novel }) => novelCard(novel,
 
 export function novelStudio(novels, links, person) {
   const prefix = person ? '/account/novels' : '/studio/novels';
-  return layout('Manage novels', `<section class="studio">${person ? '<a href="/account">← Account</a>' : ''}<h1>Manage novels</h1><ul>
+  return layout('Manage novels', `<section class="studio" data-novel-creation>${person ? '<a href="/account">← Account</a>' : ''}<h1>Manage novels</h1><ul>
 ${person ? '' : `<li><a href="/studio">${title}</a></li>`}${novels.map(novel =>
     `<li><a href="${studioUrl(novel)}">${safe(novel.title)}</a></li>`).join('')}</ul>
 ${novels.length >= (person ? 2 : 1) ? `<p><a href="${prefix}?view=editions">Compare editions</a></p>` : ''}
