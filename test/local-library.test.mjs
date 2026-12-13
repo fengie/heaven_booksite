@@ -154,6 +154,40 @@ test('local edition keeps writing across restarts and downloads only the publish
         assert.equal(await page.locator('[data-resume]').getAttribute('href'), null);
         await page.close();
       }
+      // A downloaded edition and its original share chapter slugs, not progress.
+      const tab = await context.newPage();
+      tab.setDefaultTimeout(5000);
+      const positions = new Map();
+      for (const [book, width] of [['/novels/book', 1280], [path, 360]]) {
+        await tab.setViewportSize({ width, height: 800 });
+        await tab.goto(book + '/read/first');
+        const anchor = await tab.locator('.prose p[data-passage]').first().getAttribute('id');
+        await tab.goto(book + '/read/first#' + anchor);
+        await tab.waitForFunction(id => localStorage.getItem('sdh-reading-position')?.includes('#' + id + '#'), anchor);
+        positions.set(book, book + '/read/first#' + anchor);
+      }
+      for (const [book, expected] of positions) {
+        await tab.goto(book);
+        assert.equal(await tab.locator('[data-index-resume]').getAttribute('href'), expected);
+      }
+      await tab.goto('/local');
+      assert.equal(await tab.locator('[data-resume]').getAttribute('href'), positions.get(path));
+      // An older install only has the global pair. Upgrade it on the next switch.
+      await tab.evaluate(() => {
+        const chapter = localStorage.getItem('sdh-last-chapter');
+        const position = localStorage.getItem('sdh-reading-position');
+        localStorage.clear();
+        localStorage.setItem('sdh-last-chapter', chapter);
+        localStorage.setItem('sdh-reading-position', position);
+      });
+      await tab.goto('/novels/book/read/second');
+      await tab.goto(path);
+      assert.equal(await tab.locator('[data-index-resume]').getAttribute('href'), positions.get(path));
+      await tab.locator('[data-index-resume]').click();
+      assert.equal(tab.url(), site.origin + positions.get(path));
+      await tab.goto('/novels/book');
+      assert.equal(await tab.locator('[data-index-resume]').getAttribute('href'), '/novels/book/read/second');
+      await tab.close();
     } finally { await browser.close(); }
   }
   const otherEditor = '/studio/novels/another';
