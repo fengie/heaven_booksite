@@ -249,7 +249,7 @@ export function createBooksite({ directory, origin, ownerToken, allowLoopbackPre
   const signInLimit = createSignInLimit();
   let activePostUploads = 0;
   const novelVisible = async novel => !novel.owner || Boolean(await community.member(novel.owner));
-  const publishedNovels = async owner => (await Promise.all((await novels.list())
+  const publishedNovels = async (owner, catalog) => (await Promise.all((catalog ?? await novels.list())
     .filter(novel => owner === undefined || (novel.owner ?? 'owner') === owner)
     .map(async novel => await novelVisible(novel) ?
       { novel, chapters: await publishedChapters(novels.chapters(novel)) } : null)))
@@ -564,7 +564,8 @@ export function createBooksite({ directory, origin, ownerToken, allowLoopbackPre
                 ' before publishing. Your edits are still here and have not been saved.',
               { rejected: input }), editorHeaders);
           }
-          const saved = await active.save(input.slug, input.chapter, input.intent, input.revision);
+          const saved = await active.save(input.slug, input.chapter, input.intent, input.revision,
+            { localOwner: localEdition && (route === '/studio' || route.startsWith('/studio/novels/')) });
           if (!saved) {
             const current = input.chapter && input.revision ? await active.read(input.slug) : null;
             if (!current) return send(409, studioConflict(input.slug, input.chapter, scopedNavigation), noStore);
@@ -1005,14 +1006,32 @@ export function createBooksite({ directory, origin, ownerToken, allowLoopbackPre
     }
   }
   const site = createServer(serve);
+  // Only the device-authenticated desktop handler can request this private destination.
+  if (localEdition) site.localDraft = async catalog => {
+    let latest = 0, destination = null;
+    const consider = async (source, editor) => {
+      for (const record of await source.list()) {
+        if (record.localDraftSavedAt > latest && validSlug(record.draft.slug)) {
+          latest = record.localDraftSavedAt;
+          destination = editor + '?chapter=' + record.draft.slug;
+        }
+      }
+    };
+    await consider(library, '/studio');
+    for (const novel of catalog ?? await novels.list()) {
+      if (!novel.owner) await consider(novels.chapters(novel), '/studio/novels/' + novel.slug);
+    }
+    return destination;
+  };
   // The desktop shelf uses the reader's publication and member visibility checks.
   if (localEdition) site.localShelf = async () => {
-    const books = (await publishedNovels()).map(({ novel, chapters }) => ({
+    const catalog = await novels.list();
+    const books = (await publishedNovels(undefined, catalog)).map(({ novel, chapters }) => ({
       title: novel.title, author: novel.authorName, slug: novel.slug, chapters: chapters.map(ch => ch.slug)
     }));
     const primary = await publishedChapters(library);
     if (primary.length) books.unshift({ title, chapters: primary.map(ch => ch.slug) });
-    return books;
+    return { books, hasDraft: Boolean(await site.localDraft(catalog)) };
   };
   // Keep a single app state while making the public socket unavailable to older images.
   if (directIngress) site.directListener = createServer((request, response) => serve(request, response, true));
