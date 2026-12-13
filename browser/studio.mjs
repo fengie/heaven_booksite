@@ -52,9 +52,15 @@ test('refused passage insertion reports the error without logging or changing pr
     document.querySelector('textarea').select();
   });
   await page.getByRole('button', { name: 'Copy' }).click();
-  assert.match(await page.getByRole('alert').innerText(), /ERROR.*paste/);
+  const alert = page.getByRole('alert');
+  assert.match(await alert.innerText(), /ERROR[\s\S]*paste/);
+  const record = await page.evaluate(() => JSON.parse(sessionStorage.getItem('booksite-last-comparison-error')));
+  assert.equal(record?.action, 'insert');
+  assert.deepEqual(Object.keys(record).sort(), ['action', 'id', 'utc']);
+  assert.match(record.id, /^[a-f0-9]{12}$/);
+  assert.ok((await alert.innerText()).includes(record.id));
   assert.equal(await page.locator('textarea').last().inputValue(), 'earlier typing');
-  assert.deepEqual(errors, ['Booksite comparison insertion failed']);
+  assert.deepEqual(errors, ['Booksite comparison ' + JSON.stringify(record)]);
 });
 
 test('comparison position failures are visible, private and recoverable', async t => {
@@ -1842,6 +1848,19 @@ test('the owner can upload, preview, publish and withdraw a chapter from a real 
   const liveDifferences = page.getByRole('dialog', { name: 'Current paragraph differences' });
   const previewRequests = [];
   const recordRequest = request => previewRequests.push([request.method(), new URL(request.url()).pathname]);
+  await page.route('**/chapter-differences.mjs', route => route.abort(), { times: 1 });
+  await previewDifferences.click();
+  const failedPreview = page.locator('[data-comparison-error][role="alert"]');
+  await failedPreview.getByText('ERROR', { exact: true }).waitFor({ timeout: 3000 });
+  const previewLog = await page.evaluate(() => JSON.parse(sessionStorage.getItem('booksite-last-comparison-error')));
+  assert.deepEqual(Object.keys(previewLog).sort(), ['action', 'id', 'utc']);
+  assert.equal(previewLog.action, 'preview');
+  assert.ok((await failedPreview.innerText()).includes(previewLog.id));
+  const alertBounds = await failedPreview.boundingBox();
+  assert.ok(alertBounds.x >= 0 && alertBounds.x + alertBounds.width <= 360 && alertBounds.y >= 0 && alertBounds.y + alertBounds.height <= 900);
+  assert.equal(await leftEditor.inputValue(), previewText);
+  await failedPreview.getByRole('button', { name: 'Dismiss' }).click();
+  assert.ok(await previewDifferences.evaluate(button => document.activeElement === button));
   page.on('request', recordRequest);
   await previewDifferences.press('Enter');
   await liveDifferences.waitFor();
