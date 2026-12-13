@@ -431,6 +431,7 @@ function bindEditor() {
   const saveChapter = async (intent, requestedBody) => {
     if (saving) return;
     const feedback = form.querySelector('[data-save-status]');
+    feedback.setAttribute('role', 'status');
     if (pendingReads) {
       feedback.textContent = 'Wait for the file to load and review the text before saving.';
       return;
@@ -468,7 +469,7 @@ function bindEditor() {
     data.set('intent', intent);
     feedback.textContent = intent === 'publish' ? 'Publishing…' : 'Saving…';
     for (const button of buttons) button.disabled = true;
-    const check = message => {
+    const check = (message, reason) => {
       // The server may have committed a different revision, even if the author
       // undid their edit back to the original values while waiting for the reply.
       if (submittedChanges) isUnsavedCopy = true;
@@ -478,6 +479,36 @@ function bindEditor() {
       link.rel = 'noopener';
       link.textContent = 'Check the saved chapter in a new tab';
       feedback.replaceChildren(message + ' ', link);
+      if (!reason) return;
+
+      // A lost reply may follow a committed write. Never replay or log the payload.
+      const heading = document.createElement('strong');
+      heading.textContent = 'ERROR';
+      const dismiss = document.createElement('button');
+      dismiss.type = 'button';
+      dismiss.className = 'button';
+      dismiss.textContent = 'Dismiss';
+      const detail = document.createElement('small');
+      try {
+        const id = crypto.randomUUID().replaceAll('-', '').slice(0, 12);
+        const action = intent === 'publish' ? 'publish' : 'draft';
+        localStorage.setItem('booksite-last-save-error', JSON.stringify({
+          utc: new Date().toISOString(), id, action, reason
+        }));
+        detail.textContent = 'Reference ' + id;
+      } catch {
+        detail.textContent = 'The local error log could not be saved.';
+      }
+      dismiss.addEventListener('click', () => {
+        feedback.setAttribute('role', 'status');
+        heading.remove();
+        dismiss.remove();
+        detail.remove();
+        editor.focus({ preventScroll: true });
+      });
+      feedback.setAttribute('role', 'alert');
+      feedback.prepend(heading);
+      feedback.append(detail, dismiss);
     };
     try {
       const response = await fetch(form.action, {
@@ -495,7 +526,8 @@ function bindEditor() {
       // Never adopt a revision from a conflict, a failed redirect or another writer.
       if (pendingReads || (edited && (!confirmed || intent !== 'draft' || isUnsavedCopy ||
           currentData.toString() !== original))) {
-        check('You edited during the request. Your latest changes are still here. Check before saving again.');
+        check('You edited during the request. Your latest changes are still here. Check before saving again.',
+          confirmed ? undefined : 'unconfirmed');
         return;
       }
       if (confirmed) {
@@ -513,7 +545,7 @@ function bindEditor() {
             returned.get('opening') !== data.get('opening') ||
             returned.get('illustration') !== data.get('illustration') ||
             returned.get('body') !== data.get('body').replaceAll('\r\n', '\n').trim()) {
-          check('The saved chapter could not be matched to this edit. Your text is still here.');
+          check('The saved chapter could not be matched to this edit. Your text is still here.', 'mismatch');
           return;
         }
         if (edited || queuedBody !== undefined) {
@@ -573,9 +605,10 @@ function bindEditor() {
         return;
       }
       check(response.status === 409 ? 'Chapter address already in use. Your edits are still here.' :
-        'Save not confirmed. Your edits are still here. Check before retrying.');
+        'Save not confirmed. Your edits are still here. Check before retrying.',
+        response.status === 409 ? 'conflict' : 'unconfirmed');
     } catch {
-      check('Connection interrupted. Your edits are still here. Check before retrying.');
+      check('Connection interrupted. Your edits are still here. Check before retrying.', 'connection');
     } finally {
       queueDraft = undefined;
       saving = false;
