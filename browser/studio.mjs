@@ -146,7 +146,54 @@ test('comparison position failures are visible, private and recoverable', async 
   assert.doesNotMatch(JSON.stringify(dropped), /private|other text/);
   await page.evaluate(() => window.restoreStorage());
   await page.reload();
-  assert.equal(await page.locator('[data-sync-comparison]').isChecked(), true);
+  assert.equal(await sync.isChecked(), true);
+  assert.equal(await error.count(), 0);
+
+  // Deny only the initial read. Page exit must not save defaults over a
+  // selection that could not be restored, even when access has returned.
+  const draft = page.locator('[data-comparison-text="draft"]');
+  await draft.evaluate(field => field.setSelectionRange(2, 7));
+  await page.addInitScript(() => {
+    if (sessionStorage.getItem('fault-injected')) return;
+    sessionStorage.setItem('fault-injected', '1');
+    const get = Storage.prototype.getItem;
+    Storage.prototype.getItem = function (key) {
+      if (key === 'booksite-comparison-position' && this === sessionStorage && !window.readable)
+        throw new Error('private storage failure');
+      return get.call(this, key);
+    };
+  });
+  await page.reload();
+  assert.equal(await error.count(), 1);
+  const diagnostic = await page.evaluate(() => sessionStorage.getItem('booksite-last-storage-error'));
+  assert.equal(JSON.parse(diagnostic).action, 'comparison-read');
+  assert.doesNotMatch(diagnostic, /private|other text/);
+  await draft.focus();
+  await draft.blur();
+  await page.evaluate(() => { window.readable = true; });
+  await page.reload();
+  assert.equal(await sync.isChecked(), true);
+  assert.deepEqual(await draft.evaluate(el => [el.selectionStart, el.selectionEnd]), [2, 7]);
+  assert.equal(await error.count(), 0);
+
+  // A denial during an already restored session must block just that save.
+  const before = await page.evaluate(() => {
+    const get = Storage.prototype.getItem;
+    const key = 'booksite-comparison-position';
+    window.positionBytes = () => get.call(sessionStorage, key);
+    Storage.prototype.getItem = function (name) {
+      if (this === sessionStorage && name === key) throw new Error('private');
+      return get.call(this, name);
+    };
+    window.restoreStorage = () => { Storage.prototype.getItem = get; };
+    return window.positionBytes();
+  });
+  await sync.uncheck();
+  assert.equal(await page.evaluate(() => window.positionBytes()), before);
+  assert.match(await error.innerText(), /could not read your comparison position/i);
+  await page.evaluate(() => window.restoreStorage());
+  await page.reload();
+  assert.equal(await sync.isChecked(), false);
   assert.equal(await error.count(), 0);
   assert.deepEqual(faults, []);
 });
