@@ -12,6 +12,12 @@ import { validSlug } from '../store.mjs';
 
 const max = 8 * 1024 * 1024;
 const safe = text => text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
+const shelfSearch = (kind, label, placeholder) =>
+  '<div class="index-search" data-shelf-search="' + kind + '" hidden>' +
+  '<label for="shelf-search">' + label + ' · Ctrl+F</label>' +
+  '<input id="shelf-search" type="search" autocomplete="off" aria-keyshortcuts="Control+f Meta+f" ' +
+  'placeholder="' + placeholder + '" title="Enter opens the first result. Escape clears.">' +
+  '<div role="status"></div></div>';
 const digest = data => createHash('sha256').update(data).digest('hex');
 const validText = (s, limit) => typeof s === 'string' && s.trim() && s.length <= limit;
 
@@ -193,7 +199,7 @@ export async function startLocal(root, key, port = 0, { ffmpeg, fetchImpl } = {}
           : group(drafts);
         return send(200, layout(heading, '<section class="catalog local-shelf">' +
           '<a href="/local">My library</a><h1>' + heading + '</h1>' +
-          (drafts.length ? rows : '<a href="/studio/novels">Write</a>') +
+          (drafts.length ? shelfSearch('drafts', 'Find a draft', 'Chapter or novel') + rows : '<a href="/studio/novels">Write</a>') +
           '</section>', links, true));
       }
       if (route === '/local' && req.method === 'GET') {
@@ -240,6 +246,7 @@ export async function startLocal(root, key, port = 0, { ffmpeg, fetchImpl } = {}
           (groups ? '' : '<p role="alert"><strong>ERROR</strong> Downloads unavailable. ' +
             'Restore the Downloads folder or check access. Writing is still available. ' +
             '<a href="/local">Try again</a></p>') +
+          (available.length ? shelfSearch('books', 'Find a book', 'Title or author') : '') +
           shelfList('Published on this device', local) + shelfList('Downloads', downloads) +
           '<form class="actions" action="/studio/local-owner" method="post"><button class="button">Comment as owner</button>' +
           '<a href="/studio/accounts">Invite reader</a></form></section>', links, true));
