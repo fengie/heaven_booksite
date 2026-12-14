@@ -888,7 +888,7 @@ function bindEditor() {
   });
   editor.addEventListener('input', () => {
     const result = form.querySelector('[data-copy-status]');
-    if (result) result.textContent = '';
+    if (result && result.dataset.copyStatus !== 'blocked') result.textContent = '';
   });
   let queueDraft;
   const saveChapter = async (intent, requestedBody) => {
@@ -951,17 +951,28 @@ function bindEditor() {
       result.setAttribute('role', 'status');
       result.dataset.copyStatus = '';
       copy.addEventListener('click', async () => {
+        result.dataset.copyStatus = '';
         const text = editor.value;
         if (!text) {
           result.textContent = 'No chapter text to copy.';
           return;
         }
         copy.disabled = true;
+        const focus = document.activeElement;
+        const { selectionStart, selectionEnd } = editor;
+        result.textContent = '';
         try {
           await navigator.clipboard.writeText(text);
           result.textContent = editor.value === text ? 'Chapter text copied.' : 'Earlier text copied. Copy again for the latest edits.';
         } catch {
           if (!copy.isConnected) return;
+          // A late refusal must not select over typing or pull focus back from another field.
+          if (document.activeElement !== focus || editor.value !== text ||
+              editor.selectionStart !== selectionStart || editor.selectionEnd !== selectionEnd) {
+            result.dataset.copyStatus = 'blocked';
+            result.textContent = 'Copy blocked. Select the chapter text and use Copy.';
+            return;
+          }
           editor.focus();
           editor.select();
           result.textContent = 'Copy blocked. Use Copy on the selected text.';
