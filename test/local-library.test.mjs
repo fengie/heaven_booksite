@@ -59,6 +59,48 @@ async function publishShort(origin, key, get) {
   };
 }
 
+test('Downloads outage keeps writing available and recovers the original shelf on retry', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'booksite-shelf-'));
+  const key = randomBytes(32).toString('hex');
+  const shelf = join(root, 'Downloads');
+  const moved = join(root, 'private-location');
+  let site = await startLocal(root, key);
+  const close = () => new Promise(resolve => site.server.close(resolve));
+  t.after(async () => {
+    await close();
+    await rm(root, { recursive: true, force: true });
+  });
+  const get = (path, init = {}) => fetch(site.origin + path, { ...init,
+    headers: { 'x-booksite-device': key, origin: site.origin, 'content-type': 'application/octet-stream' } });
+  const body = JSON.stringify({ format: 'heaven-booksite/1', title: 'Shelf test', author: 'Owner',
+    chapters: [{ slug: 'one', number: 1, title: 'First', body: 'Offline text' }] });
+  const id = await (await get('/local/import', { method: 'POST', body })).text();
+  assert.match(id, /^[a-f0-9]{64}$/);
+  const partial = async () => {
+    const response = await get('/local');
+    assert.equal(response.status, 503);
+    const page = await response.text();
+    assert.match(page, /role="alert".*ERROR.*Downloads unavailable/);
+    assert.match(page, /href="\/local">Try again/);
+    assert.match(page, /href="\/studio\/novels">Write/);
+    assert.ok(!page.includes(root) && !page.includes(id));
+    assert.equal((await get('/studio/novels')).status, 200);
+  };
+  await rename(shelf, moved);
+  await partial();
+  await close();
+  await writeFile(shelf, 'preserve me');
+  site = await startLocal(root, key);
+  await partial();
+  assert.equal(await readFile(shelf, 'utf8'), 'preserve me');
+  await rename(shelf, join(root, 'preserved'));
+  await rename(moved, shelf);
+  const recovered = await get('/local');
+  assert.equal(recovered.status, 200);
+  assert.ok((await recovered.text()).includes('/novels/~' + id));
+  assert.equal(await readFile(join(shelf, id + '.booksite'), 'utf8'), body);
+});
+
 test('offline bookmark can use an intact repair while the original is busy', {
   skip: process.platform !== 'win32', timeout: 15000
 }, async t => {

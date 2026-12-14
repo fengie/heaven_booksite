@@ -34,7 +34,12 @@ export function parseBook(data) {
 export async function startLocal(root, key, port = 0, { ffmpeg, fetchImpl } = {}) {
   if (!/^[a-f0-9]{64}$/.test(key)) throw Error('Session');
   const shelf = join(root, 'Downloads');
-  await mkdir(shelf, { recursive: true });
+  // Downloads are independent of the author's Library. Retry access on each
+  // shelf request so restoring the folder never requires restarting Studio.
+  const shelfUnavailable = error => ['ENOENT', 'ENOTDIR', 'EEXIST', 'EACCES', 'EPERM',
+    'EBUSY', 'EIO', 'ENOSPC', 'EROFS'].includes(error.code);
+  try { await mkdir(shelf, { recursive: true }); }
+  catch (error) { if (!shelfUnavailable(error)) throw error; }
   await mkdir(join(root, 'Library'), { recursive: true, mode: 0o700 });
   const server = createServer();
   const token = randomBytes(32).toString('base64url');
@@ -194,7 +199,10 @@ export async function startLocal(root, key, port = 0, { ffmpeg, fetchImpl } = {}
       if (route === '/local' && req.method === 'GET') {
         const { books: local, hasDraft, canResume } = await app.localShelf();
         const downloads = [];
-        for (const [id, names] of await copies()) {
+        let groups;
+        try { groups = await copies(); }
+        catch (error) { if (!shelfUnavailable(error)) throw error; }
+        for (const [id, names] of groups ?? []) {
           try {
             const { book, unavailable, repair } = await verified(id, names);
             if (!book) {
@@ -222,13 +230,16 @@ export async function startLocal(root, key, port = 0, { ffmpeg, fetchImpl } = {}
               '<div class="shelf-meta">' + (book.author ? safe(book.author) + ' · ' : '') +
               book.chapters.length + (book.chapters.length === 1 ? ' chapter' : ' chapters') + version + '</div></li>';
           }).join('') + '</ul>';
-        return send(200, layout('My library', '<section class="catalog local-shelf"><h1>My library</h1>' +
+        return send(groups ? 200 : 503, layout('My library', '<section class="catalog local-shelf"><h1>My library</h1>' +
           '<p class="actions">' + (resume.length ? '<a class="button primary" data-resume="' +
             resume.join(' ') + '" hidden>Continue reading</a>' : '') +
           (canResume ? '<a class="button primary" href="/local/continue-writing">Continue writing</a>' : '') +
           (hasDraft ? '<a href="/local/drafts">' + (canResume ? 'Recent drafts' : 'Drafts') + '</a>' : '') +
           '<a class="button" href="/studio/novels">Write</a><a href="/studio/novels?view=import-manuscript">Import</a>' +
           '<a href="/studio">Chapters</a><a href="/studio/profile">New post</a><a href="/profile">My profile</a></p>' +
+          (groups ? '' : '<p role="alert"><strong>ERROR</strong> Downloads unavailable. ' +
+            'Restore the Downloads folder or check access. Writing is still available. ' +
+            '<a href="/local">Try again</a></p>') +
           shelfList('Published on this device', local) + shelfList('Downloads', downloads) +
           '<form class="actions" action="/studio/local-owner" method="post"><button class="button">Comment as owner</button>' +
           '<a href="/studio/accounts">Invite reader</a></form></section>', links, true));

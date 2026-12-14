@@ -143,6 +143,10 @@ if (busy.Action != BooksiteAction.OfflineRead || !busy.Advice.Contains("folder a
     damagedBook.Action != BooksiteAction.OfflineRead || !damagedBook.Advice.Contains("same edition") ||
     busy.Advice.Contains("secret") || damagedBook.Advice.Contains("secret"))
     throw new InvalidOperationException("Wrong offline copy recovery advice.");
+var shelfFailure = LocalErrors.LocalResponse("/local", 503);
+if (shelfFailure.Action != BooksiteAction.OfflineRead || !shelfFailure.Advice.Contains("Downloads") ||
+    LocalErrors.LocalResponse("/local", 500).Action != BooksiteAction.LocalRequest)
+    throw new InvalidOperationException("Wrong partial library recovery advice.");
 var driveFailure = LocalErrors.LocalResponse("/local/drive", 503);
 if (driveFailure.Action != BooksiteAction.DriveSignIn || !driveFailure.Advice.Contains("retry") ||
     driveFailure.Advice.Contains("storage") || LocalErrors.LocalResponse("/other", 503).Action != BooksiteAction.LocalRequest ||
