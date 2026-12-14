@@ -1,4 +1,4 @@
-import { createHash, timingSafeEqual } from 'node:crypto';
+import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
 import { chmod, chown, open, readFile, realpath, stat } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { isAbsolute, resolve } from 'node:path';
@@ -469,7 +469,8 @@ export function createBooksite({ directory, origin, ownerToken, allowLoopbackPre
             });
           }
 
-          const form = await readFields(request, alternativeAction === 'save-both' ? 2 * maxBodyBytes : maxBodyBytes);
+          const all = alternativeAction === 'save-all';
+          const form = await readFields(request, (all ? 3 : alternativeAction === 'save-both' ? 2 : 1) * maxBodyBytes);
           const field = key => form?.getAll(key).length === 1 ? form.get(key) : null;
           const revision = alternativeAction === 'save-both' ? '' : field('revision');
           const invalid = () => failure(400, 'Check the alternative', 'Use a name of up to 80 characters and text within the chapter limit.');
@@ -539,7 +540,11 @@ export function createBooksite({ directory, origin, ownerToken, allowLoopbackPre
               name: id === 'draft' ? 'Current saved draft' : field(prefix + 'name')?.trim(),
               body: id === 'draft' ? body?.trim() : body };
           };
-          const both = alternativeAction === 'save-both';
+          const both = all || alternativeAction === 'save-both';
+          const composition = all ? { id: randomUUID(), revision, name: field('name')?.trim(),
+            body: field('body')?.replaceAll('\r\n', '\n') } : undefined;
+          if (all && (!validAlternativeId(revision) || !composition.name || composition.name.length > 80 ||
+              !composition.body?.trim() || composition.body.length > 180000)) return invalid();
           if (!both && alternativeAction !== 'save') return invalid();
           const edits = both ? ['left', 'right'].map(side => readEdit(side + '-')) : [readEdit('')];
           if (edits.some(edit => (edit.id !== 'draft' && !validAlternativeId(edit.id)) ||
@@ -547,9 +552,12 @@ export function createBooksite({ directory, origin, ownerToken, allowLoopbackPre
             edit.body === undefined || edit.body.length > 180000 || (edit.id === 'draft' && !edit.body))) return invalid();
           if (both && (edits[0].id === edits[1].id || edits[0].id !== comparison.get('left') ||
               edits[1].id !== comparison.get('right'))) return invalid();
-          if (await active.saveAlternatives(slug, edits, { localOwner })) return returnTo();
+          if (await active.saveAlternatives(slug, edits, { localOwner, composition })) {
+            if (all) comparison.set('right', composition.id);
+            return returnTo();
+          }
           return send(409, studioAlternatives(await active.read(slug), scopedNavigation,
-            comparison.get('left'), comparison.get('right'), { unsaved: edits }), noStore);
+            comparison.get('left'), comparison.get('right'), { unsaved: edits, composition }), noStore);
         }
         if (writing) {
           const input = await readForm(request);

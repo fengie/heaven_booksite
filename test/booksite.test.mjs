@@ -210,7 +210,7 @@ test('chapter alternatives are private, editable independently and survive a res
   assert.match(await openPrivate(compare), /name="name" value="First &lt;private&gt;"/);
   assert.match(await openPrivate(revisionUrl(first, revisionAfterArchive)), /Private alternate passage|Other unsaved passage/);
   const currentComparison = await openPrivate(compare);
-  const revisionOf = id => currentComparison.match(new RegExp('name="id" value="' + id +
+  const revisionOf = (id, html = currentComparison) => html.match(new RegExp('name="id" value="' + id +
     '"><input type="hidden" name="revision" value="([^"]+)"'))[1];
   const pair = {
     'left-id': first, 'left-revision': revisionOf(first), 'left-name': 'Paired first',
@@ -220,6 +220,19 @@ test('chapter alternatives are private, editable independently and survive a res
   };
   assert.equal((await post(compare + '&alternative=save-both', pair, { origin })).status, 401);
   assert.equal((await manage('save-both', { ...pair, 'right-id': first })).status, 400);
+  const triple = { ...pair, revision: currentRevision, name: 'Third choice', body: '\nThird private text' };
+  assert.equal((await post(compare + '&alternative=save-all', triple, { origin })).status, 401);
+  assert.equal((await manage('save-all', { ...triple, body: '  ' })).status, 400);
+  for (const stale of [{ revision }, { 'right-revision': altRevision }]) {
+    const refused = await manage('save-all', { ...triple, ...stale });
+    assert.equal(refused.status, 409);
+    assert.equal(refused.headers.get('cache-control'), 'no-store');
+    const recovered = await refused.text();
+    assert.match(recovered, /Unsaved left text<textarea[^>]*>Private paired opening/);
+    assert.match(recovered, /Unsaved right text<textarea[^>]*>Private paired ending/);
+    assert.match(recovered, /data-unsaved-composition[\s\S]*Third private text/);
+    assert.doesNotMatch(await openPrivate(compare), /Private paired|Third choice/);
+  }
   const stalePair = await manage('save-both', { ...pair, 'right-revision': altRevision });
   assert.equal(stalePair.status, 409);
   assert.equal(stalePair.headers.get('cache-control'), 'no-store');
@@ -309,7 +322,21 @@ test('chapter alternatives are private, editable independently and survive a res
   assert.match(reopenedBranch, /Right text<textarea[^>]*>Independent child change<\/textarea>/);
   assert.match(reopenedBranch, /Saved alternative: Paired first<\/p>\s*<label>Original text<textarea[^>]*>Private paired opening<\/textarea>/);
   assert.match(await openPrivate(chapterPath), /Title<input name="title"[^>]*value="Opening"/);
+  const updatedTriple = { ...triple, ...draftPair, revision: revisionOf('draft', reopenedPair),
+    'left-revision': revisionOf('draft', reopenedPair), 'right-revision': revisionOf(first, reopenedPair),
+    'left-body': 'Private triple baseline', 'right-body': 'Private triple alternative' };
+  const saveAll = () => post(draftComparison + '&alternative=save-all', updatedTriple);
+  const complete = await saveAll();
+  assert.equal(complete.status, 303);
+  assert.equal((await saveAll()).status, 409);
+  await stop();
+  url = await start();
+  const reopenedSources = await openPrivate(draftComparison);
+  assert.match(reopenedSources, /Left text<textarea[^>]*>Private triple baseline/);
+  assert.match(reopenedSources, /Right text<textarea[^>]*>Private triple alternative/);
+  assert.match(await openPrivate(complete.headers.get('location')), /Right text<textarea[^>]*>\s+Third private text/);
   const publicPage = await (await fetch(url + '/read/opening')).text();
+  assert.doesNotMatch(publicPage, /Private triple|Third private text/);
   assert.match(publicPage, /Published river checkpoint/);
   assert.doesNotMatch(publicPage, /alternate passage|unsaved passage|Renamed option|New current draft|Private paired|Private revised baseline/);
   assert.equal((await fetch(url + compare)).status, 401);

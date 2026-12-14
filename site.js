@@ -313,7 +313,7 @@ if (writingForms.length || pendingRecovery.size) {
       if (pendingRecovery.size) {
         status.textContent = 'Review the recovered edits before saving.';
       } else if (alternativeForms.some(changed)) {
-        status.textContent = 'The comparison has unsaved edits. Copy your combined text before saving those edits.';
+        status.textContent = 'The comparison has unsaved edits. Use “Save all three” to keep them with the combined alternative.';
       } else {
         compositionForm.requestSubmit(button);
       }
@@ -349,7 +349,7 @@ if (writingForms.length || pendingRecovery.size) {
         return;
       }
       if (compositionForm && changed(compositionForm)) {
-        status.textContent = 'Keep a copy of your unfinished combined alternative before saving the comparison.';
+        status.textContent = 'Use “Save all three” under the combined alternative to keep all edits.';
         return;
       }
       const edited = alternativeForms.filter(changed);
@@ -375,13 +375,42 @@ if (writingForms.length || pendingRecovery.size) {
       }
       if (!hasUnsavedWork(alternativeForms)) window.removeEventListener('beforeunload', guard);
     });
-    saveBoth.addEventListener('formdata', event => {
+    const addPanes = event => {
       for (const [index, form] of alternativeForms.entries()) {
         const side = index === 0 ? 'left' : 'right';
         for (const name of ['id', 'revision', 'name', 'body'])
           event.formData.set(side + '-' + name, form.elements[name].value);
       }
-    });
+    };
+    saveBoth.addEventListener('formdata', addPanes);
+    const saveAll = document.querySelector('[data-save-all]');
+    if (saveAll && compositionForm) {
+      const feedback = saveAll.querySelector('[role="status"]');
+      const refresh = () => {
+        saveAll.hidden = !alternativeForms.some(changed) || !changed(compositionForm);
+        feedback.textContent = '';
+      };
+      for (const form of writingForms) form.addEventListener('input', refresh);
+      window.addEventListener('pageshow', refresh);
+      refresh();
+      saveAll.addEventListener('submit', event => {
+        if (pendingRecovery.size || saveAll.hidden) {
+          event.preventDefault();
+          feedback.textContent = 'Review the recovered edits before saving.';
+          return;
+        }
+        if (!writingForms.every(form => form.reportValidity())) {
+          event.preventDefault();
+          return;
+        }
+        window.removeEventListener('beforeunload', guard);
+      });
+      saveAll.addEventListener('formdata', event => {
+        addPanes(event);
+        for (const name of ['revision', 'name', 'body'])
+          event.formData.set(name, compositionForm.elements[name].value);
+      });
+    }
   }
   window.addEventListener('pageshow', sync);
   sync();

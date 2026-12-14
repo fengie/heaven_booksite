@@ -656,7 +656,7 @@ export function studioAlternatives(record, links, left, right, { unsaved, compos
   ${second ? '<p role="status" data-copy-status></p>' : ''}
   ${second || composition ? `<details data-composition${composition ? ' open' : ''}>
   <summary>Combine into a new alternative</summary>
-  ${composition ? '<p class="notice">The chapter changed or reached its alternative limit. Your unsaved composition is below.</p>' : ''}
+  ${composition ? '<p class="notice">A version changed or the chapter reached its alternative limit. Your unsaved composition is below.</p>' : ''}
   <form method="post" action="${editor}?${safe(comparison)}&amp;alternative=compose" data-compose-alternative${composition ? ' data-unsaved-composition' : ''}>
   <input type="hidden" name="revision" value="${safe(revision)}">
   <label>Combined alternative name<input name="name" maxlength="80" value="${safe(composition?.name ?? '')}" required></label>
@@ -664,7 +664,12 @@ export function studioAlternatives(record, links, left, right, { unsaved, compos
 ${safe(composition?.body ?? '')}</textarea></label>
   <p role="status" data-compose-status></p>
   <button class="button" type="submit">Save combined alternative</button>
-  </form></details>` : ''}
+  </form>
+  ${second ? `<form method="post" action="${editor}?${safe(comparison)}&amp;alternative=save-all" data-save-all hidden>
+    <button class="button primary" type="submit">Save all three</button>
+    <span role="status"></span>
+  </form>` : ''}
+  </details>` : ''}
   ${second ? `<button class="button" type="button" data-preview-differences hidden>Compare current edits</button>
   <p data-preview-differences-status role="status"></p>
   <dialog class="comparison-reader comparison-difference-preview" aria-labelledby="comparison-difference-title">

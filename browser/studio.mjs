@@ -2319,7 +2319,32 @@ test('the owner can upload, preview, publish and withdraw a chapter from a real 
   assert.equal(await leftEditor.inputValue(), revisedBaseline);
   assert.equal(await rightEditor.inputValue(), 'Private alternate edit from the same comparison.');
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 360);
-  assert.doesNotMatch(await (await fetch(origin + chapter)).text(), /Private baseline edit|Private alternate edit/);
+  const originalComparison = page.url();
+  await page.locator('[data-composition] summary').click();
+  await combinedName.fill('Three pane result');
+  await combined.fill('Third private version');
+  const saveAll = page.getByRole('button', { name: 'Save all three' });
+  assert.equal(await saveAll.isVisible(), false);
+  await leftEditor.fill(revisedBaseline + ' Updated.');
+  await rightEditor.fill('Updated right source.');
+  await combinedName.fill('   ');
+  await saveAll.click();
+  assert.equal(await combinedName.evaluate(field => field.validity.customError), true);
+  await combinedName.fill('Three pane result');
+  const [triple] = await Promise.all([
+    page.waitForResponse(r => new URL(r.url()).searchParams.get('alternative') === 'save-all'),
+    saveAll.click()
+  ]);
+  assert.equal(triple.status(), 303);
+  await page.getByRole('heading', { name: 'Three pane result', exact: true }).waitFor();
+  await page.reload();
+  assert.equal(await rightEditor.inputValue(), 'Third private version');
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 360);
+  await page.goto(originalComparison);
+  assert.equal(await leftEditor.inputValue(), revisedBaseline + ' Updated.');
+  assert.equal(await rightEditor.inputValue(), 'Updated right source.');
+  assert.doesNotMatch(await (await fetch(origin + chapter)).text(),
+    /Private baseline edit|Private alternate edit|Third private version|Updated right source/);
   await page.setViewportSize({ width: 1200, height: 900 });
   await page.getByRole('link', { name: 'Chapter editor' }).click();
   await page.getByText('Take the chapter offline', { exact: true }).click();
