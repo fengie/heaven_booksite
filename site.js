@@ -268,6 +268,16 @@ if (writingForms.length || pendingRecovery.size) {
     else window.removeEventListener('beforeunload', guard);
   };
   for (const form of writingForms) {
+    // Match the server's trimmed required fields. Blank alternative bodies
+    // are valid, but a blank draft or composition would lose the whole editor.
+    for (const field of form.querySelectorAll('[required]')) {
+      const validate = () => field.setCustomValidity(field.value && !field.value.trim()
+        ? (field.name === 'name' ? 'Enter a name with more than spaces.' : 'Enter text with more than spaces.')
+        : '');
+      field.addEventListener('input', validate);
+      window.addEventListener('pageshow', validate);
+      validate();
+    }
     form.addEventListener('input', sync);
     form.addEventListener('submit', () => {
       if (!hasUnsavedWork([form]))
@@ -293,6 +303,22 @@ if (writingForms.length || pendingRecovery.size) {
       status.textContent = 'Unsaved edit loaded. Save when you are ready.';
       sync();
     });
+  }
+  if (compositionForm) {
+    const status = compositionForm.querySelector('[data-compose-status]');
+    const button = compositionForm.querySelector('button[type="submit"]');
+    button.setAttribute('aria-keyshortcuts', 'Control+S Meta+S');
+    compositionForm.addEventListener('keydown', event => {
+      if (!saveShortcut(event)) return;
+      if (pendingRecovery.size) {
+        status.textContent = 'Review the recovered edits before saving.';
+      } else if (alternativeForms.some(changed)) {
+        status.textContent = 'The comparison has unsaved edits. Copy your combined text before saving those edits.';
+      } else {
+        compositionForm.requestSubmit(button);
+      }
+    });
+    for (const form of writingForms) form.addEventListener('input', () => { status.textContent = ''; });
   }
   const saveBoth = document.querySelector('[data-save-both-alternatives]');
   for (const form of alternativeForms) {
