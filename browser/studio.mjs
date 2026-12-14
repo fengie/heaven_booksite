@@ -327,6 +327,42 @@ test('manuscript read failure has a private reference and a keyboard retry', asy
   assert.equal(await editor.inputValue(), 'Recovered');
 });
 
+test('copy unsaved chapter text after a lost reply without sending a second request', async t => {
+  const {page, origin} = await openChapterStudio(t);
+  let posts = 0;
+  await page.route(origin + '/studio', route => { posts++; return route.abort('connectionreset'); });
+  await page.evaluate(() => {
+    window.copies = [];
+    Object.defineProperty(navigator, 'clipboard', {value: {async writeText(value) {
+      if (window.copies.length) throw new DOMException('Private detail', 'NotAllowedError');
+      window.copies.push(value);
+    }}});
+  });
+  const body = page.getByLabel('Chapter text');
+  await page.getByLabel('Chapter URL slug').fill('recovery');
+  await body.fill('Submitted text');
+  await body.press('Control+s');
+  const alert = page.locator('[data-save-status][role=alert]');
+  await alert.waitFor();
+  assert.deepEqual(await page.evaluate(() => window.copies), []);
+  const latest = '  Newer writing\n第二行  ';
+  await body.fill(latest);
+  const copy = alert.getByRole('button', {name:'Copy chapter text'});
+  await copy.press('Enter');
+  await alert.getByText('Chapter text copied.').waitFor();
+  assert.deepEqual(await page.evaluate(() => window.copies), [latest]);
+  await page.setViewportSize({width:1280,height:800});
+  await body.fill('Latest after denial');
+  assert.doesNotMatch(await alert.innerText(), /Chapter text copied/);
+  await copy.click();
+  await alert.getByText(/Copy blocked/).waitFor();
+  assert.deepEqual(await body.evaluate(el => [el.selectionStart, el.selectionEnd]), [0, 'Latest after denial'.length]);
+  assert.doesNotMatch(await alert.innerText(), /Private detail|Latest after denial/);
+  assert.equal(await page.evaluate(() => window.dispatchEvent(new Event('beforeunload', {cancelable:true}))), false);
+  assert.equal(posts, 1);
+  assert.equal(await body.inputValue(), 'Latest after denial');
+});
+
 test('lost save acknowledgement retains a private reference even when storage silently drops writes', async t => {
   const {page, origin} = await openChapterStudio(t);
   const messages = [];

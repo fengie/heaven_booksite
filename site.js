@@ -886,6 +886,10 @@ function bindEditor() {
     status.textContent = 'Import cancelled. Your text is unchanged.';
     editor.focus();
   });
+  editor.addEventListener('input', () => {
+    const result = form.querySelector('[data-copy-status]');
+    if (result) result.textContent = '';
+  });
   let queueDraft;
   const saveChapter = async (intent, requestedBody) => {
     if (saving) return;
@@ -939,6 +943,33 @@ function bindEditor() {
       link.rel = 'noopener';
       link.textContent = 'Check the saved chapter in a new tab';
       feedback.replaceChildren(message + ' ', link);
+      const copy = document.createElement('button');
+      copy.type = 'button';
+      copy.className = 'button';
+      copy.textContent = 'Copy chapter text';
+      const result = document.createElement('span');
+      result.setAttribute('role', 'status');
+      result.dataset.copyStatus = '';
+      copy.addEventListener('click', async () => {
+        const text = editor.value;
+        if (!text) {
+          result.textContent = 'No chapter text to copy.';
+          return;
+        }
+        copy.disabled = true;
+        try {
+          await navigator.clipboard.writeText(text);
+          result.textContent = editor.value === text ? 'Chapter text copied.' : 'Earlier text copied. Copy again for the latest edits.';
+        } catch {
+          if (!copy.isConnected) return;
+          editor.focus();
+          editor.select();
+          result.textContent = 'Copy blocked. Use Copy on the selected text.';
+        } finally {
+          copy.disabled = false;
+        }
+      });
+      feedback.append(copy, result);
       if (!reason) return;
 
       showSaveError(feedback, intent === 'publish' ? 'publish' : 'draft', reason, editor, error, stage);
