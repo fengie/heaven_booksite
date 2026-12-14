@@ -327,6 +327,37 @@ test('manuscript read failure has a private reference and a keyboard retry', asy
   assert.equal(await editor.inputValue(), 'Recovered');
 });
 
+test('late clipboard denial cannot select over resumed typing or steal another field', async t => {
+  const {page, origin} = await openChapterStudio(t);
+  await page.route(origin + '/studio', route => route.abort('connectionreset'));
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, 'clipboard', {value: {writeText() {
+      return new Promise((_, reject) => { window.deny = () => reject(new Error()); });
+    }}});
+  });
+  const body = page.getByLabel('Chapter text');
+  await page.getByLabel('Chapter URL slug').fill('delayed-copy');
+  await body.fill('Original');
+  await body.press('Control+s');
+  const alert = page.locator('[data-save-status][role=alert]');
+  const copy = alert.getByRole('button', {name:'Copy chapter text'});
+  await copy.click();
+  await body.press('Control+End');
+  await page.keyboard.type(' and more');
+  await page.evaluate(() => window.deny());
+  await page.keyboard.type('!');
+  assert.equal(await body.inputValue(), 'Original and more!');
+  await alert.getByText(/Copy blocked/).waitFor();
+
+  await copy.click();
+  const title = page.getByLabel('Title', {exact:true});
+  await title.focus();
+  await page.evaluate(() => window.deny());
+  assert.equal(await title.evaluate(el => el === document.activeElement), true);
+  assert.equal(await body.inputValue(), 'Original and more!');
+  assert.equal(await page.evaluate(() => window.dispatchEvent(new Event('beforeunload', {cancelable:true}))), false);
+});
+
 test('copy unsaved chapter text after a lost reply without sending a second request', async t => {
   const {page, origin} = await openChapterStudio(t);
   let posts = 0;
