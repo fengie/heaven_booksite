@@ -2907,6 +2907,65 @@ test('design review pins each palette and preserves legibility across all varian
     }));
   }
 });
+test('download verification alerts are private, recoverable and scoped to the current file', async t => {
+  const {page} = await openChapterStudio(t);
+  for (const width of [1200, 360]) {
+    await page.setViewportSize({ width, height: 800 });
+    await page.goto('/install');
+    const input = page.locator('#preview-zip');
+    const panel = page.locator('[data-install-error][role=alert]');
+    const sample = { name: 'private-example.zip', mimeType: 'application/zip', buffer: Buffer.from('abc') };
+    const check = async stage => {
+      await input.setInputFiles(sample);
+      await panel.waitFor({timeout: 2000});
+      const log = await page.evaluate(() => JSON.parse(sessionStorage.getItem('booksite-last-install-error')));
+      assert.equal(log.action, 'verify-preview');
+      assert.equal(log.stage, stage);
+      assert.ok((await panel.textContent()).includes(log.id));
+      assert.doesNotMatch(JSON.stringify(log), /private-example|\.zip/);
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
+    };
+    await check('size');
+    await panel.getByRole('button').press('Enter');
+    assert.ok(await input.evaluate(el => el === document.activeElement));
+    await input.evaluate(el => { el.dataset.archiveBytes = '3'; });
+    await check('digest');
+    await page.evaluate(() => {
+      const read = File.prototype.arrayBuffer;
+      File.prototype.arrayBuffer = function () {
+        File.prototype.arrayBuffer = read;
+        throw new DOMException(this.name, 'NotReadableError');
+      };
+    });
+    await check('read');
+    await page.evaluate(() => {
+      const digest = crypto.subtle.digest;
+      crypto.subtle.digest = function () {
+        crypto.subtle.digest = digest;
+        throw new TypeError('private-example');
+      };
+    });
+    await check('hash');
+    await page.evaluate(() => {
+      const read = File.prototype.arrayBuffer;
+      File.prototype.arrayBuffer = function () {
+        File.prototype.arrayBuffer = read;
+        return new Promise((_, reject) => { window.failPreviousRead = reject; });
+      };
+    });
+    await input.setInputFiles(sample);
+    await page.getByText('Checking ZIP…').waitFor();
+    await page.locator('#preview-digest').evaluate(el => {
+      el.textContent = 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad';
+    });
+    await input.setInputFiles(sample);
+    await page.getByText(/ZIP verified/i).waitFor();
+    await page.evaluate(() => window.failPreviousRead(new Error('private-example')));
+    assert.match(await page.locator('#preview-result').textContent(), /ZIP verified/);
+    assert.equal(await panel.count(), 0);
+  }
+});
+
 test('browser install failures have a recovery path while dismissal stays quiet', async t => {
   const {page} = await openChapterStudio(t);
   await page.goto('/install');
