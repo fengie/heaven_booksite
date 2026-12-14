@@ -1275,11 +1275,67 @@ if (sourceSearch) {
   filterSources();
 }
 
+const normalizeSearch = value => value.normalize('NFKC').toLowerCase().trim().replace(/\s+/g, ' ');
+
+function enableShelfSearch(shelf) {
+  const lists = [...shelf.querySelectorAll('.novel-shelf')];
+  const links = lists.flatMap(list => [...list.querySelectorAll('li > a')]);
+  const controls = shelf.querySelector('[data-shelf-search]');
+  if (!controls || !links.length) return;
+  const search = controls.querySelector('input');
+  const status = controls.querySelector('[role="status"]');
+  const drafts = controls.dataset.shelfSearch === 'drafts';
+  const heading = list => list.previousElementSibling?.matches('h2') ? list.previousElementSibling : null;
+  controls.hidden = false;
+
+  // Search displayed metadata only. Damaged and inaccessible copies stay visible.
+  const entries = links.map(link => ({
+    link, row: link.parentElement,
+    label: normalizeSearch([...link.parentElement.querySelectorAll('strong,.shelf-meta')]
+      .map(part => part.textContent).join(' '))
+  }));
+  const filter = () => {
+    const query = normalizeSearch(search.value);
+    let count = 0;
+    for (const { row, label } of entries) {
+      row.hidden = !label.includes(query);
+      if (!row.hidden) count++;
+    }
+    for (const list of lists) {
+      list.hidden = !list.querySelector('li:not([hidden])');
+      const title = heading(list);
+      if (title) title.hidden = list.hidden;
+    }
+    status.textContent = !query ? '' : count ? count + ' of ' + entries.length :
+      drafts ? 'No matching drafts.' : 'No matching books.';
+  };
+  search.addEventListener('input', filter);
+  window.addEventListener('pageshow', filter);
+  document.addEventListener('keydown', event => {
+    if (event.defaultPrevented || event.isComposing || event.altKey || event.shiftKey) return;
+    if (event.ctrlKey || event.metaKey) {
+      if (event.key.toLowerCase() !== 'f') return;
+      event.preventDefault();
+      search.focus();
+      search.select();
+    } else if (event.target === search && event.key === 'Escape') {
+      event.preventDefault();
+      search.value = '';
+      filter();
+    } else if (event.target === search && event.key === 'Enter' && normalizeSearch(search.value)) {
+      event.preventDefault();
+      entries.find(entry => !entry.row.hidden)?.link.click();
+    }
+  });
+}
+const localShelf = document.querySelector('.local-shelf');
+if (localShelf) enableShelfSearch(localShelf);
+
 const chapterIndex = document.querySelector('[data-chapter-index]');
 function enableChapterSearch(list, controls, status, describe) {
   if (!list) return;
   const search = controls.querySelector('input');
-  const normalize = value => value.normalize('NFKC').toLowerCase().trim().replace(/\s+/g, ' ');
+  const normalize = normalizeSearch;
   const entries = Array.from(list.children, row => ({
     row, label: normalize(describe(row)),
     versions: row.querySelector('[data-chapter-versions]'),
@@ -1327,7 +1383,7 @@ function reportStorageFailure(action, key = '', cause) {
   storageFailures.add(identity);
   if (document.querySelector('[data-storage-error]')?.dataset.storageError === action) return;
   const message = {
-    read: 'Booksite could not load your reading position or preferences.',
+    read: 'Booksite could not load your reading position or preferences. Unreadable settings will not be overwritten.',
     write: 'Your reading position or preferences may not be saved.',
     'comparison-read': 'Booksite could not restore your comparison position.',
     'comparison-write': 'Your comparison position and linked scrolling may not be saved.'
@@ -1376,9 +1432,12 @@ const prefs = {
       const value = localStorage.getItem(key);
       storageFailures.delete('read:' + key);
       return value;
-    } catch { reportStorageFailure('read', key); return null; }
+    } catch { reportStorageFailure('read', key); return undefined; }
   },
   set(key, value) {
+    // A denied read is not an empty bookmark. Some stores still accept writes
+    // in this state, so verify access before replacing an unknown value.
+    if (prefs.get(key) === undefined) return;
     savePosition('localStorage', key, value, 'write');
   }
 };

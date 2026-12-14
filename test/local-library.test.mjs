@@ -197,6 +197,7 @@ test('recent drafts reopen the right novel after restart without exposing draft 
     assert.ok(list.includes('Edition ' + slug));
     assert.ok((await (await request(paths[i])).text()).includes('Private sentence ' + slug));
   }
+  assert.match(list, /data-shelf-search="drafts" hidden/);
   const openShelf = async (browser, width, colorScheme) => {
     const page = await browser.newPage({ baseURL: site.origin, colorScheme, viewport: { width, height: 720 } });
     await page.route('**/*', route => {
@@ -212,9 +213,38 @@ test('recent drafts reopen the right novel after restart without exposing draft 
     const { chromium } = await import('playwright');
     const browser = await chromium.launch();
     try {
+      for (const title of ['North', 'South']) {
+        const body = JSON.stringify({ format: 'heaven-booksite/1', title, author: title + ' Author',
+          chapters: [{ slug: 'one', number: 1, title: 'First', body: 'Not searchable' }] });
+        const saved = await fetch(site.origin + '/local/import', { method: 'POST', body,
+          headers: { 'x-booksite-device': key, origin: site.origin, 'content-type': 'application/octet-stream' } });
+        assert.equal(saved.status, 200);
+      }
+      await writeFile(join(root, 'Downloads', '0'.repeat(64) + '.booksite'), 'damaged');
       for (const [width, colorScheme, slug] of [[320, 'dark', 'east'], [1280, 'light', 'west']]) {
         const page = await openShelf(browser, width, colorScheme);
+        const search = page.getByRole('searchbox');
+        await page.keyboard.press('Control+f');
+        assert.ok(await search.evaluate(input => input === document.activeElement));
+        await search.fill('not searchable');
+        assert.ok(await page.getByText('No matching books.').isVisible());
+        assert.ok(await page.getByText(/Damaged copy/).isVisible());
+        await search.press('Enter');
+        assert.equal(page.url(), site.origin + '/local');
+        await search.fill('ＳＯＵＴＨ   author');
+        assert.equal(await page.locator('.novel-shelf a:visible').count(), 1);
+        await search.press('Escape');
+        assert.equal(await page.locator('.novel-shelf a:visible').count(), 2);
+        await search.fill('North');
+        await search.press('Enter');
+        await page.waitForURL('**/novels/~*');
+        await page.goto('/local');
         await page.getByRole('link', { name: 'Recent drafts' }).click();
+        await search.fill('Edition ' + slug);
+        await page.keyboard.press('Control+f');
+        assert.ok(await search.evaluate(input => input.selectionEnd - input.selectionStart === input.value.length));
+        assert.equal(await page.locator('.novel-shelf a:visible').count(), 1);
+        assert.ok(!page.url().includes(slug));
         assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
         await page.getByRole('link', { name: new RegExp('Edition ' + slug) }).click();
         assert.equal(await page.getByLabel('Chapter text').inputValue(), 'Private sentence ' + slug);
@@ -456,6 +486,7 @@ test('local edition keeps writing across restarts and downloads only the publish
   assert.equal(await readFile(join(restored, 'Downloads', repaired), 'utf8'), 'second fault');
   assert.doesNotMatch(shelf, /Damaged copy/);
   assert.equal(shelf.split('href="/novels/~' + id + '"').length - 1, 1);
+  assert.match(shelf, /data-shelf-search="books" hidden/);
   assert.match(shelf, /data-resume="book\/first book\/second /);
   assert.doesNotMatch(shelf, /book\/third|Later private edit|Entirely private chapter|Choose Download novel/);
   await rename(join(restored, 'Downloads', id + '.booksite'), join(restored, 'retained-damaged-copy'));
@@ -481,6 +512,7 @@ test('local edition keeps writing across restarts and downloads only the publish
           if (message.type() === 'error' && message.text().startsWith('Booksite storage')) logs.push(message.text());
         });
         await page.addInitScript(method => {
+          if (method === 'getItem') localStorage.setItem('sdh-last-chapter', 'prior/second');
           const original = Storage.prototype[method];
           Storage.prototype[method] = function (...args) {
             if (this === localStorage && !window.recovered)
@@ -491,6 +523,13 @@ test('local edition keeps writing across restarts and downloads only the publish
         await page.goto('/novels/book/read/first');
         const alert = page.getByRole('alert').filter({ hasText: 'ERROR' });
         await alert.waitFor();
+        if (operation === 'getItem') {
+          assert.equal(await page.evaluate(() => {
+            window.recovered = true;
+            try { return localStorage.getItem('sdh-last-chapter'); }
+            finally { window.recovered = false; }
+          }), 'prior/second');
+        }
         const record = await page.evaluate(() => JSON.parse(sessionStorage.getItem('booksite-last-storage-error')));
         assert.equal(record.action, operation === 'setItem' ? 'write' : 'read');
         assert.ok((await alert.innerText()).includes(record.id));
@@ -498,9 +537,18 @@ test('local edition keeps writing across restarts and downloads only the publish
         assert.doesNotMatch(JSON.stringify([record, logs]), /private diagnostic|book\/first|sdh-|novels/);
         assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
         await alert.getByRole('button', { name: 'Dismiss' }).click();
-        await page.locator('[data-reading-theme]').selectOption('ink');
+        // A newly failed preference write is separate from the initial bookmark write.
+        const theme = page.locator('[data-reading-theme]');
+        await theme.selectOption('ink');
+        if (operation === 'setItem') {
+          assert.equal(logs.length, 2);
+          assert.ok(!(await alert.innerText()).includes(record.id));
+          await alert.getByRole('button', { name: 'Dismiss' }).click();
+        }
+        const expected = operation === 'setItem' ? 2 : 1;
+        await theme.selectOption('device');
         assert.equal(await alert.count(), 0);
-        assert.equal(logs.length, 1);
+        assert.equal(logs.length, expected);
         await page.evaluate(() => { window.recovered = true; });
         await page.locator('[data-reading-theme]').selectOption('paper');
         assert.equal(await page.evaluate(() => localStorage.getItem('sdh-theme')), 'paper');
@@ -511,7 +559,7 @@ test('local edition keeps writing across restarts and downloads only the publish
         await page.reload();
         await alert.waitFor();
         assert.match(await alert.innerText(), /Session log unavailable.*[a-f0-9]{12}/);
-        assert.equal(logs.length, 2);
+        assert.equal(logs.length, expected + 1);
         assert.doesNotMatch(logs.join(' '), /private diagnostic|book\/first|sdh-|novels/);
         await page.close();
       }
