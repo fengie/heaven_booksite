@@ -137,6 +137,12 @@ var entry = System.Text.Json.JsonDocument.Parse(File.ReadAllText(log)).RootEleme
 if (!alert.Contains(entry.GetProperty("id").GetString()!) || entry.GetProperty("action").GetString() != "Restore" ||
     entry.GetProperty("error").GetString() != "IOException" || File.ReadAllText(log).Contains("private-title") ||
     File.ReadAllText(log).Contains("secret")) throw new InvalidOperationException("Unsafe or missing diagnostics.");
+var busy = LocalErrors.LocalResponse("/novels/~secret/read/one", 503);
+var damagedBook = LocalErrors.LocalResponse("/novels/~secret", 500);
+if (busy.Action != BooksiteAction.OfflineRead || !busy.Advice.Contains("folder access") ||
+    damagedBook.Action != BooksiteAction.OfflineRead || !damagedBook.Advice.Contains("same edition") ||
+    busy.Advice.Contains("secret") || damagedBook.Advice.Contains("secret"))
+    throw new InvalidOperationException("Wrong offline copy recovery advice.");
 var driveFailure = LocalErrors.LocalResponse("/local/drive", 503);
 if (driveFailure.Action != BooksiteAction.DriveSignIn || !driveFailure.Advice.Contains("retry") ||
     driveFailure.Advice.Contains("storage") || LocalErrors.LocalResponse("/other", 503).Action != BooksiteAction.LocalRequest ||
