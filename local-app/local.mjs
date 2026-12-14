@@ -59,33 +59,35 @@ export async function startLocal(root, key, port = 0, { ffmpeg, fetchImpl } = {}
     }
     return groups;
   };
-  const verified = async (id, names) => {
+  const verified = async (id, names, result = {}) => {
     for (const name of names) {
       const path = join(shelf, name);
       try {
         const info = await lstat(path);
         if (!info.isFile() || info.size > max) continue;
         const bytes = await readFile(path);
-        if (digest(bytes) === id) return parseBook(bytes);
+        if (digest(bytes) === id) return { ...result, book: parseBook(bytes), repair: name !== id + '.booksite' };
       } catch (error) {
-        if (error.code !== 'ENOENT') throw error;
+        if (['EBUSY', 'EACCES', 'EPERM'].includes(error.code)) result.unavailable = true;
+        else if (error.code !== 'ENOENT') throw error;
       }
     }
-    return null;
+    return result;
   };
   const load = async id => {
     // Ordinary chapter changes should not enumerate the whole shelf.
     const primary = id + '.booksite';
     const original = await verified(id, [primary]);
-    if (original) return original;
+    if (original.book) return original;
     const names = (await copies()).get(id) ?? [];
-    const book = await verified(id, names.filter(name => name !== primary));
-    if (!book) throw Error('Integrity');
-    return book;
+    return verified(id, names.filter(name => name !== primary), original);
   };
   const storeDownload = async (id, temp) => {
     const names = (await copies()).get(id) ?? [];
-    if (await verified(id, names)) return;
+    const existing = await verified(id, names);
+    if (existing.book) return;
+    // A busy copy is not evidence of corruption. Retry before allocating another file.
+    if (existing.unavailable) throw Error('Copy unavailable');
     const used = new Set(names);
     let name = id + '.booksite';
     for (let n = 1; used.has(name); n++) name = id + '.repair-' + n + '.booksite';
@@ -95,7 +97,7 @@ export async function startLocal(root, key, port = 0, { ffmpeg, fetchImpl } = {}
       // Two imports can choose the same free slot. Only accept an exact winner.
       if (error.code !== 'EEXIST') throw error;
     }
-    await load(id);
+    if (!(await load(id)).book) throw Error('Integrity');
   };
   server.on('request', async (req, res) => {
     const send = (status, html = '', extra = {}) => {
@@ -194,9 +196,12 @@ export async function startLocal(root, key, port = 0, { ffmpeg, fetchImpl } = {}
         const downloads = [];
         for (const [id, names] of await copies()) {
           try {
-            const book = await verified(id, names);
-            if (!book) throw Error('Integrity');
-            downloads.push({ title: book.title, author: book.author, slug: '~' + id,
+            const { book, unavailable, repair } = await verified(id, names);
+            if (!book) {
+              downloads.push({ damaged: id.slice(0, 8), unavailable });
+              continue;
+            }
+            downloads.push({ title: book.title, author: book.author, slug: '~' + id, repair,
               chapters: book.chapters.map(ch => ch.slug) });
           } catch { downloads.push({ damaged: id.slice(0, 8) }); }
         }
@@ -208,10 +213,11 @@ export async function startLocal(root, key, port = 0, { ffmpeg, fetchImpl } = {}
         for (const book of downloads) editions.set(identity(book), (editions.get(identity(book)) ?? 0) + 1);
         const shelfList = (label, books) => !books.length ? '' :
           '<h2>' + label + '</h2><ul class="novel-shelf">' + books.map(book => {
-            if (book.damaged) return '<li>Damaged copy · ' + book.damaged + ' · Open the same edition again to repair it.</li>';
+            if (book.unavailable) return '<li role="alert"><strong>ERROR</strong> Copy unavailable · ' + book.damaged + ' · Close other apps using the file and check folder access.</li>';
+            if (book.damaged) return '<li role="alert"><strong>ERROR</strong> Damaged copy · ' + book.damaged + ' · Open the same edition again to repair it.</li>';
             const href = book.slug ? '/novels/' + book.slug : '/chapters';
-            const version = book.slug?.startsWith('~') && editions.get(identity(book)) > 1
-              ? ' · ' + book.slug.slice(1, 9) : '';
+            const version = (book.slug?.startsWith('~') && editions.get(identity(book)) > 1
+              ? ' · ' + book.slug.slice(1, 9) : '') + (book.repair ? ' · Verified repair' : '');
             return '<li><a href="' + href + '"><strong>' + safe(book.title) + '</strong></a>' +
               '<div class="shelf-meta">' + (book.author ? safe(book.author) + ' · ' : '') +
               book.chapters.length + (book.chapters.length === 1 ? ' chapter' : ' chapters') + version + '</div></li>';
@@ -230,7 +236,16 @@ export async function startLocal(root, key, port = 0, { ffmpeg, fetchImpl } = {}
       const match = /^\/novels\/~([a-f0-9]{64})(?:\/read\/([a-z0-9-]+))?$/.exec(route);
       if (match) {
         if (req.method !== 'GET') return send(405);
-        const book = await load(match[1]);
+        const { book, unavailable } = await load(match[1]);
+        if (!book) {
+          const advice = unavailable
+            ? 'Close other apps using this file and check folder access.'
+            : 'No intact copy was found. Open the same edition again to repair it.';
+          return send(unavailable ? 503 : 500, layout('Offline copy unavailable',
+            '<section class="catalog"><h1>Offline copy unavailable</h1><p role="alert"><strong>ERROR</strong> ' +
+            advice + '</p><div class="actions"><a class="button" href="' + route +
+            '">Try again</a><a href="/local">My library</a></div></section>', links));
+        }
         links.novel = { title: book.title, authorName: book.author, slug: '~' + match[1], offline: true,
           synopsis: 'Offline copy · ' + match[1].slice(0, 8) };
         const chapters = book.chapters;

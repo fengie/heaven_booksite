@@ -59,6 +59,58 @@ async function publishShort(origin, key, get) {
   };
 }
 
+test('offline bookmark can use an intact repair while the original is busy', {
+  skip: process.platform !== 'win32', timeout: 15000
+}, async t => {
+  const root = await mkdtemp(join(tmpdir(), 'booksite-lock-'));
+  const key = randomBytes(32).toString('hex');
+  const site = await startLocal(root, key);
+  t.after(async () => {
+    await new Promise(resolve => site.server.close(resolve));
+    await rm(root, { recursive: true, force: true });
+  });
+  const request = (path, init = {}) => fetch(site.origin + path, {
+    ...init, headers: { 'x-booksite-device': key, origin: site.origin, 'content-type': 'application/octet-stream' }
+  });
+  const body = JSON.stringify({format:'heaven-booksite/1',title:'Example',author:'Owner',
+    chapters:[{slug:'one',number:1,title:'First',body:'Offline text'}]});
+  const id = await (await request('/local/import', {method:'POST',body})).text();
+  assert.match(id, /^[a-f0-9]{64}$/);
+  const path = '/novels/~' + id + '/read/one';
+  const original = join(root, 'Downloads', id + '.booksite');
+  const repair = join(root, 'Downloads', id + '.repair-1.booksite');
+  const data = await readFile(original);
+  await writeFile(repair, data);
+  const lock = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
+    "$h=[IO.File]::Open($env:BOOKSITE_LOCK,'Open','Read','None');try{[Console]::WriteLine('ready');[Console]::ReadLine()|Out-Null}finally{$h.Dispose()}"],
+    {windowsHide:true, env:{...process.env,BOOKSITE_LOCK:original}});
+  const done = once(lock, 'exit');
+  try {
+    const lines = createInterface({input:lock.stdout});
+    assert.equal((await lines[Symbol.asyncIterator]().next()).value, 'ready');
+    await assert.rejects(readFile(original), error => ['EBUSY','EPERM','EACCES'].includes(error.code));
+    const opened = await request(path);
+    assert.equal(opened.status, 200);
+    assert.match(await opened.text(), /Offline text/);
+    assert.match(await (await request('/local')).text(), /Verified repair/);
+    await writeFile(repair, 'invalid');
+    const failed = await request(path);
+    assert.equal(failed.status, 503);
+    const html = await failed.text();
+    assert.match(html, /role="alert"/);
+    assert.match(html, /href="\/local"/);
+    assert.doesNotMatch(html, /Offline text|booksite-lock-/);
+    assert.match(await (await request('/local')).text(), /Copy unavailable/);
+    assert.equal((await request('/local/import', {method:'POST',body})).status, 500);
+    assert.equal((await readdir(join(root, 'Downloads'))).length, 2);
+  } finally {
+    lock.stdin.end('\n');
+    await done;
+  }
+  assert.deepEqual(await readFile(original), data);
+  assert.match(await (await request(path)).text(), /Offline text/);
+});
+
 test('recent drafts reopen the right novel after restart without exposing draft metadata on the shelf', async t => {
   const root = await mkdtemp(join(tmpdir(), 'booksite-recent-drafts-'));
   let key = randomBytes(32).toString('hex');
@@ -285,7 +337,12 @@ test('local edition keeps writing across restarts and downloads only the publish
   const edition = await add(other);
   assert.notEqual(edition, id);
   assert.match(await (await get('/local')).text(), /Damaged copy/);
-  assert.notEqual((await get('/novels/~' + id)).status, 200);
+  const unavailable = await get('/novels/~' + id);
+  assert.equal(unavailable.status, 500);
+  const recovery = await unavailable.text();
+  assert.match(recovery, /Open the same edition again/);
+  assert.ok(recovery.includes('href="/novels/~' + id + '">Try again'));
+  assert.match(recovery, /href="\/local"/);
   assert.deepEqual(await Promise.all([add(data), add(data)]), [id, id]);
   assert.deepEqual(await readFile(original), damaged);
   assert.equal((await readdir(shelfDir)).length, 3, 'one preserved original, one repair and one other edition');
