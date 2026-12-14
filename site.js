@@ -1570,25 +1570,44 @@ if (previewZip && window.crypto?.subtle) {
   const result = document.querySelector('#preview-result');
   document.querySelector('#preview-check').hidden = false;
   let selection = 0;
+  let verificationAlert;
+  function rejectPreview(stage, message, error) {
+    result.textContent = message;
+    const dismiss = reportSessionFailure('install', 'verify-preview',
+      error ? 'Verification failed. Check the SHA-256 manually before opening the file.'
+        : 'Verification failed. Do not open this file. Download a fresh copy and check again.',
+      previewZip, { stage, causes: safeCauses(error),
+        build: typeof booksiteClientBuild === 'string' ? booksiteClientBuild : 'unknown',
+        postcondition: error ? 'unconfirmed' : 'rejected',
+        recovery: error ? 'manual-hash' : 'download-again' });
+    verificationAlert = dismiss.parentElement;
+  }
   previewZip.addEventListener('change', async () => {
     const current = ++selection;
+    verificationAlert?.remove();
     const file = previewZip.files[0];
     result.textContent = '';
     if (!file) return;
     if (file.size !== Number(previewZip.dataset.archiveBytes)) {
-      result.textContent = 'Wrong size for this preview. Do not open the ZIP.';
+      rejectPreview('size', 'Wrong size for this preview. Do not open the ZIP.');
       return;
     }
     result.textContent = 'Checking ZIP…';
+    let stage = 'read';
     try {
-      const digest = await crypto.subtle.digest('SHA-256', await file.arrayBuffer());
+      const bytes = await file.arrayBuffer();
+      if (current !== selection) return;
+      stage = 'hash';
+      const digest = await crypto.subtle.digest('SHA-256', bytes);
       if (current !== selection) return;
       const hash = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
-      result.textContent = hash === document.querySelector('#preview-digest').textContent
-        ? 'ZIP verified. The file matches this Windows preview.'
-        : 'The file does not match this preview. Do not open the ZIP.';
-    } catch {
-      if (current === selection) result.textContent = 'Could not check the file. Verify the hash manually before opening it.';
+      if (hash === document.querySelector('#preview-digest').textContent) {
+        result.textContent = 'ZIP verified. The file matches this Windows preview.';
+      } else {
+        rejectPreview('digest', 'The file does not match this preview. Do not open the ZIP.');
+      }
+    } catch (error) {
+      if (current === selection) rejectPreview(stage, 'Could not check the file. Verify the hash manually before opening it.', error);
     }
   });
 }
