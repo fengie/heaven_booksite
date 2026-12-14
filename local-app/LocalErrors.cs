@@ -17,6 +17,8 @@ internal static class LocalErrors
             ? (BooksiteAction.OfflineRead, status == 503
                 ? "Offline copy unavailable. Close other apps using the file and check folder access, then retry."
                 : "Could not open this offline copy. Check storage and open the same edition again to repair it.")
+        : path == "/local" && status == 503
+            ? (BooksiteAction.OfflineRead, "Downloads unavailable. Restore the Downloads folder or check access, then retry. Writing is still available.")
         : path == "/local/drive" && status == 503
             ? (BooksiteAction.DriveSignIn, "Local Drive sign-in could not start. Return to Drive and retry. If this continues, restart Booksite and check local connection permissions.")
             : (BooksiteAction.LocalRequest, $"The local service returned HTTP {status}. Keep unsaved work open and check storage before retrying.");
