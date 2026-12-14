@@ -2219,8 +2219,23 @@ test('the owner can upload, preview, publish and withdraw a chapter from a real 
   await page.getByRole('button', { name: 'Load unsaved left edit' }).click();
   assert.equal(await leftEditor.inputValue(), 'Recovered opening from the stale tab.');
   assert.equal(await rightEditor.inputValue(), recoveredEnding);
+  // Loading both edits for review must not silently rearm replacement.
+  await page.evaluate(() => {
+    window.recoverySubmits = 0;
+    document.addEventListener('submit', () => window.recoverySubmits++, true);
+  });
+  const recoveryPanes = page.locator('[data-alternative-editor]');
+  for (const [field, key, pane] of [[leftEditor, 'Control+s', 0], [rightEditor, 'Meta+s', 1],
+    [recoveryPanes.last().getByLabel('Right name', { exact: true }), 'Enter', 1]]) {
+    await field.press(key);
+    assert.equal(await page.evaluate(() => window.recoverySubmits), 0);
+    const message = recoveryPanes.nth(pane).locator('[data-alternative-save-status]');
+    assert.match(await message.innerText(), /Save both alternatives/);
+  }
   const beforeRecoverySave = await authorContext.request.get(comparisonUrl);
-  assert.doesNotMatch(await beforeRecoverySave.text(), /Recovered (opening|ending) from the stale tab/);
+  const savedComparison = await beforeRecoverySave.text();
+  assert.match(savedComparison, /Newer saved ending from another tab/);
+  assert.doesNotMatch(savedComparison, /Recovered (opening|ending) from the stale tab/);
   await savePair(saveBoth);
   assert.equal(await leftEditor.inputValue(), 'Recovered opening from the stale tab.');
   assert.equal(await rightEditor.inputValue(), recoveredEnding);

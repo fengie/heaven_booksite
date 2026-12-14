@@ -243,10 +243,18 @@ function saveShortcut(event) {
   return !event.repeat;
 }
 
+function implicitSave(event) {
+  return event.key === 'Enter' && !event.isComposing &&
+    event.target.matches('input[type="text"], input:not([type]), input[type="number"]');
+}
+
 const alternativeForms = Array.from(document.querySelectorAll('[data-alternative-editor]'));
 const compositionForm = document.querySelector('[data-compose-alternative]');
 const writingForms = compositionForm ? [...alternativeForms, compositionForm] : alternativeForms;
 const pendingRecovery = new Set(document.querySelectorAll('[data-comparison-recovery]'));
+// Loading an edit dismisses its pending warning, but the form still targets
+// the newer saved revision until an explicit save returns a fresh page.
+const reviewingRecovery = pendingRecovery.size > 0;
 if (writingForms.length || pendingRecovery.size) {
   const changed = form => form.hasAttribute('data-unsaved-composition') || ['name', 'body'].some(key => {
     const field = form.elements[key];
@@ -308,7 +316,8 @@ if (writingForms.length || pendingRecovery.size) {
       }
     }
     form.addEventListener('keydown', event => {
-      if (!saveShortcut(event)) return;
+      if (!saveShortcut(event) && !(reviewingRecovery && implicitSave(event))) return;
+      event.preventDefault();
       if (pendingRecovery.size) {
         status.textContent = 'Review the recovered edits before saving.';
         return;
@@ -323,6 +332,11 @@ if (writingForms.length || pendingRecovery.size) {
         return;
       }
       const target = edited.length === 1 ? edited[0] : saveBoth;
+      if (reviewingRecovery) {
+        status.textContent = 'Review the recovered edits. Choose “' +
+          target.querySelector('button[type="submit"]').textContent + '” to replace the saved text.';
+        return;
+      }
       target.requestSubmit();
     });
   }
@@ -986,8 +1000,7 @@ function bindEditor() {
     form.addEventListener('keydown', event => {
       // The recovery form targets the newer revision. Require deliberate
       // activation of its replacement button, including for keyboard users.
-      const implicit = event.key === 'Enter' && !event.isComposing &&
-        event.target.matches('input[type="text"], input:not([type]), input[type="number"]');
+      const implicit = implicitSave(event);
       const shortcut = saveShortcut(event);
       if (!implicit && !shortcut) return;
       const heading = document.querySelector('[data-chapter-conflict] h2');
