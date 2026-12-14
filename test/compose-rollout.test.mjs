@@ -111,6 +111,13 @@ case "$1 $2" in
           printf '%s' "$BOOKSITE_IMAGE" > "$FIXTURE_STATE"
           printf '%s\\n' "$BOOKSITE_ORIGIN" >> "$FIXTURE_APPLIED_ORIGINS"
           printf '%s' "$BOOKSITE_ORIGIN" > "$FIXTURE_ORIGIN";;
+      exec)
+          test "$7 $8 $9" = '-T booksite node'
+          test "\${10}" = --input-type=module
+          test "\${11}" = -e
+          "$FIXTURE_NODE" --input-type=module --check <<< "\${12}"
+          test "$BOOKSITE_IMAGE" != "\${FIXTURE_NO_LISTENER:-}"
+          printf '%s' "$BOOKSITE_IMAGE" > "$FIXTURE_DIRECTORY/listening";;
       stop) printf 'stop\\n' >> "$FIXTURE_OPERATIONS"; touch "$FIXTURE_BACKUP_STOPPED";;
       start) printf 'start\\n' >> "$FIXTURE_OPERATIONS"; rm "$FIXTURE_BACKUP_STOPPED";;
       *) exit 2;;
@@ -143,7 +150,10 @@ case "$1 $2" in
   *) exit 2;;
 esac
 `);
-  stub('curl', `test "$(cat "$FIXTURE_STATE")" != "$FIXTURE_UNHEALTHY_IMAGE"\n`);
+  stub('curl', `
+test "$(cat "$FIXTURE_STATE")" = "$(cat "$FIXTURE_DIRECTORY/listening")"
+test "$(cat "$FIXTURE_STATE")" != "$FIXTURE_UNHEALTHY_IMAGE"
+`);
   return {
     run(overrides = {}, heldLock = null, previousOrigin = localOrigin) {
       const args = ['bash', command, ...(verifyHttps ? ['--verify-https'] : []),
@@ -341,6 +351,15 @@ test('a normal replacement cannot undo an origin cutover completed before its lo
   assert.equal(rejected.status, 1, rejected.stderr);
   assert.match(rejected.stderr, /previous-release verification/);
   assert.deepEqual(rollout.operations(), []);
+});
+
+test('a missing listener prevents the host probe and verifies rollback readiness', { skip: process.platform !== 'linux' }, t => {
+  const rollout = fixture(t);
+  const failed = rollout.run({ FIXTURE_NO_LISTENER: 'heaven-booksite:sha-' + newSha });
+  assert.equal(failed.status, 1, failed.stderr);
+  assert.match(failed.stderr, /Booksite listener unavailable/);
+  assert.match(failed.stderr, /Restored and verified Booksite release/);
+  assert.deepEqual(rollout.operations(), ['heaven-booksite:sha-' + newSha, 'heaven-booksite:sha-' + oldSha]);
 });
 
 test('a failed candidate check restores the verified previous release and returns failure', { skip: process.platform !== 'linux' }, t => {

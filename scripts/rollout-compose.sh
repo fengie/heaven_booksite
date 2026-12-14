@@ -168,6 +168,30 @@ verify_release() {
 }
 
 wait_for_release() {
+  # Docker can accept and reset a host connection before Node binds the
+  # container port. Check the listener once per start, including rollback.
+  if ! compose "$1" exec -T booksite node --input-type=module -e '
+    import { connect } from "node:net";
+    import { once } from "node:events";
+    import { setTimeout as delay } from "node:timers/promises";
+    const deadline = setTimeout(() => process.exit(1), 15000);
+    for (;;) {
+      const socket = connect(4173, "127.0.0.1");
+      try {
+        await once(socket, "connect");
+        clearTimeout(deadline);
+        break;
+      } catch (error) {
+        if (error.code !== "ECONNREFUSED") throw error;
+        await delay(100);
+      } finally {
+        socket.destroy();
+      }
+    }
+  '; then
+    printf 'Booksite listener unavailable for %s. Check container startup and Compose exec access.\n' "$2" >&2
+    return 1
+  fi
   curl --fail --silent --show-error --retry 10 --retry-delay 1 --retry-max-time 15 \
       --retry-all-errors --max-time 2 "$backend/healthz" >/dev/null &&
     verify_release "$@"
