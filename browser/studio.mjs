@@ -628,9 +628,10 @@ test('scene order is reversible and only an explicit draft save persists it', as
 
   // Identical scene openings require offsets, not a text search.
   const long = ('🐉 A long paragraph with wrapping. '.repeat(250) + next).repeat(2) + third;
-  for (const [width, colorScheme] of [[360, 'dark'], [1280, 'light']]) {
+  for (const [width, colorScheme] of [[360, 'dark'], [360, 'light'], [1280, 'dark'], [1280, 'light']]) {
     await page.setViewportSize({ width, height: 800 });
     await page.emulateMedia({ colorScheme });
+    assert.equal(await page.locator('html').evaluate(el => getComputedStyle(el).colorScheme), colorScheme);
     await body.fill(long);
     await body.evaluate(el => { el.setSelectionRange(0, 0); el.scrollTop = 0; });
     if (!(await picker.isVisible())) await menu.click();
