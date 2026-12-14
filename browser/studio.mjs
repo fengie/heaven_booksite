@@ -12,6 +12,30 @@ import { chromium } from 'playwright';
 import sharp from 'sharp';
 import { createBooksite } from '../server.mjs';
 
+async function checkDraftCopyKeys(page) {
+  const form = page.locator('[data-chapter-editor]');
+  const editor = form.getByLabel('Chapter text');
+  const original = await editor.inputValue();
+  await form.evaluate(node => {
+    node.dataset.submits = '0';
+    node.countSubmit = event => {
+      event.preventDefault();
+      node.dataset.submits = String(Number(node.dataset.submits) + 1);
+    };
+    node.addEventListener('submit', node.countSubmit, true);
+  });
+  for (const [field, key] of [[form.getByLabel('Title', { exact: true }), 'Enter'],
+    [editor, 'Control+s'], [editor, 'Meta+s']]) {
+    await field.press(key);
+    assert.equal(await form.getAttribute('data-submits'), '0', key);
+    assert.ok(await page.evaluate(() => document.activeElement.closest('.notice')
+      ?.querySelector('[data-discard-draft-copy]') != null));
+    assert.equal(await editor.inputValue(), original);
+  }
+  await form.evaluate(node => node.removeEventListener('submit', node.countSubmit, true));
+  assert.equal(await form.locator('[value="draft"]').getAttribute('aria-keyshortcuts'), null);
+}
+
 async function checkStudioError(page, action, reason) {
   const alert = page.locator('[data-form-result][role="alert"]');
   await alert.getByText('ERROR', { exact: true }).waitFor({ timeout: 2500 });
@@ -1023,6 +1047,7 @@ test('edition comparison wraps long chapter titles on narrow screens', { timeout
     await recovery.setViewportSize({ width, height: 800 });
     await recovery.getByText('Review previous draft', { exact: true }).click();
     await recovery.getByText('Compare with current draft', { exact: true }).click();
+    await checkDraftCopyKeys(recovery);
     assert.equal(await recovery.getByLabel('Chapter text').inputValue(), 'Newer typing.');
     assert.equal(await recovery.getByRole('button', { name: 'Publish chapter' }).count(), 0);
     assert.ok(await recovery.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
@@ -1947,6 +1972,7 @@ test('the owner can upload, preview, publish and withdraw a chapter from a real 
 
   await page.getByRole('button', { name: 'Open Alternate opening in editor' }).click();
   await page.getByText('Unsaved text from Alternate opening.', { exact: false }).waitFor();
+  await checkDraftCopyKeys(page);
   assert.equal(await page.getByLabel('Chapter text').inputValue(), alternativeText);
   assert.equal(await page.getByRole('button', { name: 'Publish chapter', exact: true }).count(), 0);
   assert.equal(await page.getByRole('button', { name: 'Save draft', exact: true }).count(), 1);

@@ -994,7 +994,10 @@ function bindEditor() {
   if (form.hasAttribute('data-chapter-editor')) {
     bindSceneOrder(form.querySelector('[data-scene-order]'), editor);
     const draft = form.querySelector('button[name="intent"][value="draft"]');
-    if (!document.querySelector('[data-chapter-conflict]'))
+    // A previous version, alternative or conflict copy targets the current
+    // draft. Resolve this again on keydown because a 409 adds the notice live.
+    const copyNotice = () => document.querySelector('[data-discard-draft-copy]')?.closest('.notice');
+    if (!copyNotice())
       draft.setAttribute('aria-keyshortcuts', 'Control+S Meta+S');
     // Ctrl/Cmd+S always requests a private draft, even from the Publish button.
     form.addEventListener('keydown', event => {
@@ -1003,11 +1006,12 @@ function bindEditor() {
       const implicit = implicitSave(event);
       const shortcut = saveShortcut(event);
       if (!implicit && !shortcut) return;
-      const heading = document.querySelector('[data-chapter-conflict] h2');
-      if (heading) {
+      const notice = copyNotice();
+      if (notice) {
         event.preventDefault();
-        heading.tabIndex = -1;
-        heading.focus();
+        const explanation = notice.querySelector('h2, [role="status"]') ?? notice;
+        explanation.tabIndex = -1;
+        explanation.focus();
         return;
       }
       if (!shortcut) return;
