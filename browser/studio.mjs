@@ -1812,6 +1812,25 @@ test('the owner can upload, preview, publish and withdraw a chapter from a real 
   assert.equal(conflict.headers()['cache-control'], 'no-store');
   await stalePage.getByRole('heading', { name: 'Chapter changed in another session' }).waitFor();
   const recovery = stalePage.getByLabel('Chapter text');
+  // A reflexive second save must not authorize replacing another tab's work.
+  await stalePage.evaluate(() => {
+    window.draftAttempts = 0;
+    document.querySelector('[data-chapter-editor]').addEventListener('submit', event => {
+      if (event.submitter?.value === 'draft') window.draftAttempts++;
+    }, true);
+  });
+  const recoveredTitle = stalePage.getByLabel('Title', { exact: true });
+  for (const [field, key] of [[recovery, 'Control+s'], [recovery, 'Meta+s'], [recoveredTitle, 'Enter']]) {
+    await field.press(key);
+    assert.equal(await stalePage.evaluate(() => window.draftAttempts), 0);
+    assert.ok(await stalePage.locator('[data-chapter-conflict] h2').evaluate(el => el === document.activeElement));
+  }
+  const replace = stalePage.getByRole('button', { name: 'Save recovered draft' });
+  assert.equal(await replace.getAttribute('aria-keyshortcuts'), null);
+  const savedCopy = await page.context().newPage();
+  await savedCopy.goto(studio);
+  assert.match(await savedCopy.getByLabel('Chapter text').inputValue(), /Revised ending\.$/);
+  await savedCopy.close();
   assert.equal(await recovery.inputValue(), unsaved);
   assert.equal(await recovery.getAttribute('readonly'), null);
   assert.equal(await stalePage.getByLabel('Chapter number').inputValue(), '42');
