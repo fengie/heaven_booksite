@@ -469,7 +469,21 @@ if (compositionForm) {
 
 // Suppress repeated scroll faults until the affected value is verified again.
 const storageFailures = new Set();
+// Storage may accept writes even when reading the previous value is denied.
+// null means absent. undefined means preserve the existing value.
+function readPosition(storage, key, action) {
+  try {
+    const value = window[storage].getItem(key);
+    storageFailures.delete(action + ':' + key);
+    return value;
+  } catch {
+    reportStorageFailure(action, key);
+    return undefined;
+  }
+}
 function savePosition(storage, key, value, action) {
+  const readAction = storage === 'sessionStorage' ? 'comparison-read' : 'read';
+  if (readPosition(storage, key, readAction) === undefined) return;
   try {
     const store = window[storage];
     const encoded = String(value);
@@ -555,14 +569,15 @@ if (comparison) {
     expectedScroll.set(editor, editor.scrollTop);
   };
   let positions = {};
+  const restored = readPosition('sessionStorage', storageKey, 'comparison-read');
   try {
-    const stored = JSON.parse(sessionStorage.getItem(storageKey));
+    const stored = JSON.parse(restored ?? null);
     if (stored?.chapter === chapter && stored.positions && typeof stored.positions === 'object') {
       positions = stored.positions;
       if (together) together.checked = stored.together === true;
     }
   } catch {
-    reportStorageFailure('comparison-read');
+    reportStorageFailure('comparison-read', storageKey, 'format');
   }
   for (const editor of editors) {
     const position = positions[editor.dataset.comparisonText];
@@ -571,6 +586,8 @@ if (comparison) {
     setScroll(editor, position.top);
   }
   function saveComparisonPosition() {
+    // A later successful read cannot make the initial default positions valid.
+    if (restored === undefined) return;
     for (const editor of editors) {
       positions[editor.dataset.comparisonText] = {
         top: editor.scrollTop, start: editor.selectionStart, end: editor.selectionEnd
@@ -1385,7 +1402,9 @@ function reportStorageFailure(action, key = '', cause) {
   const message = {
     read: 'Booksite could not load your reading position or preferences. Unreadable settings will not be overwritten.',
     write: 'Your reading position or preferences may not be saved.',
-    'comparison-read': 'Booksite could not restore your comparison position.',
+    'comparison-read': cause === 'format'
+      ? 'The saved comparison position was damaged. The next save can replace it.'
+      : 'Booksite could not read your comparison position. Save your edits, then reopen the comparison to restore it.',
     'comparison-write': 'Your comparison position and linked scrolling may not be saved.'
   }[action];
   reportSessionFailure('storage', action, message + ' Check browser storage and free space.', null,
@@ -1428,16 +1447,9 @@ function reportSessionFailure(category, action, message, target, details = {}) {
 }
 const prefs = {
   get(key) {
-    try {
-      const value = localStorage.getItem(key);
-      storageFailures.delete('read:' + key);
-      return value;
-    } catch { reportStorageFailure('read', key); return undefined; }
+    return readPosition('localStorage', key, 'read');
   },
   set(key, value) {
-    // A denied read is not an empty bookmark. Some stores still accept writes
-    // in this state, so verify access before replacing an unknown value.
-    if (prefs.get(key) === undefined) return;
     savePosition('localStorage', key, value, 'write');
   }
 };
