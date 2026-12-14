@@ -2123,7 +2123,17 @@ test('the owner can upload, preview, publish and withdraw a chapter from a real 
       await pane.press('Control+s');
       assert.match(await page.locator('[data-alternative-save-status]').first().innerText(), /combined alternative/);
       assert.equal(await third.inputValue(), 'Unfinished third version');
+      await third.press('Control+s');
+      assert.match(await page.locator('[data-compose-status]').innerText(), /unsaved edits/);
       await third.fill('');
+      const rightName = page.locator('[data-alternative-editor] input[name="name"]').last();
+      const previousName = await rightName.inputValue();
+      await rightName.fill('   ');
+      await saveBoth.click();
+      assert.equal(await rightName.evaluate(field => field.validity.customError), true);
+      assert.equal(await leftEditor.inputValue(), leftText);
+      assert.equal(await rightEditor.inputValue(), rightText);
+      await rightName.fill(previousName);
     }
     await Promise.all([page.waitForEvent('load'), pane.press(width === 1200 ? 'Control+s' : 'Meta+s')]);
     await page.reload();
@@ -2284,8 +2294,13 @@ test('the owner can upload, preview, publish and withdraw a chapter from a real 
   assert.equal(await combined.inputValue(), openingSelection);
   await page.keyboard.press('Control+y');
   assert.equal(await combined.inputValue(), openingSelection + '\n\n' + endingSelection);
-  await page.getByLabel('Combined alternative name').fill('Combined browser draft');
+  const combinedName = page.getByLabel('Combined alternative name');
+  await combinedName.fill('   ');
   await page.getByRole('button', { name: 'Save combined alternative' }).click();
+  assert.equal(await combinedName.evaluate(field => field.validity.customError), true);
+  assert.equal(await combined.inputValue(), openingSelection + '\n\n' + endingSelection);
+  await combinedName.fill('Combined browser draft');
+  await combined.press('Meta+s');
   await page.getByRole('heading', { name: 'Combined browser draft', exact: true }).waitFor();
   assert.equal(await rightEditor.inputValue(), openingSelection + '\n\n' + endingSelection);
   assert.equal(await leftEditor.inputValue(), 'Private paired opening at width 360');
@@ -2294,6 +2309,9 @@ test('the owner can upload, preview, publish and withdraw a chapter from a real 
   await page.getByLabel('Left version').selectOption('draft');
   await page.getByRole('button', { name: 'Compare versions' }).click();
   const revisedBaseline = await leftEditor.inputValue() + '\n\nPrivate baseline edit from comparison.';
+  await leftEditor.fill('   ');
+  await leftEditor.press('Control+s');
+  assert.equal(await leftEditor.evaluate(field => field.validity.customError), true);
   await leftEditor.fill(revisedBaseline);
   await rightEditor.fill('Private alternate edit from the same comparison.');
   await savePair(page.getByRole('button', { name: 'Save draft and alternative' }));
