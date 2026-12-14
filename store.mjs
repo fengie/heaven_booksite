@@ -581,6 +581,16 @@ export function createLibrary(directory, baseDirectory) {
     });
   }
 
+  function appendAlternative(previous, id, name, body, parent) {
+    const { revision = '', alternatives = [] } = previous;
+    const bases = previous.alternativeBases ?? [];
+    return { ...previous, alternativeBases: bases.some(base => base.revision === revision)
+      ? bases : [...bases, { revision, chapter: previous.draft }], alternatives: [...alternatives, {
+      id, name, revision: randomUUID(), baseRevision: revision, body: parent?.body ?? body ?? previous.draft.body,
+      ...(parent ? { forkedFrom: { id: parent.id, revision: parent.revision, name: parent.name, body: parent.body } } : {})
+    }] };
+  }
+
   async function forkAlternative(slug, name, revision, { body, source } = {}) {
     const id = randomUUID();
     const saved = await change(slug, previous => {
@@ -589,12 +599,7 @@ export function createLibrary(directory, baseDirectory) {
       const parent = source && alternatives.find(item => !item.archived &&
         item.id === source.id && item.revision === source.revision);
       if (source && !parent) return false;
-      const bases = previous.alternativeBases ?? [];
-      return { ...previous, alternativeBases: bases.some(base => base.revision === revision)
-        ? bases : [...bases, { revision, chapter: previous.draft }], alternatives: [...alternatives, {
-        id, name, revision: randomUUID(), baseRevision: revision, body: parent?.body ?? body ?? previous.draft.body,
-        ...(parent ? { forkedFrom: { id: parent.id, revision: parent.revision, name: parent.name, body: parent.body } } : {})
-      }] };
+      return appendAlternative(previous, id, name, body, parent);
     });
     return saved ? id : null;
   }
@@ -632,9 +637,12 @@ export function createLibrary(directory, baseDirectory) {
     }
   }
 
-  function editAlternatives(slug, edits, { localOwner = false } = {}) {
+  function editAlternatives(slug, edits, { localOwner = false, composition } = {}) {
     return change(slug, async previous => {
       if (!previous || new Set(edits.map(edit => edit.id)).size !== edits.length) return false;
+      if (composition && (composition.revision !== previous.revision ||
+          (previous.alternatives?.length ?? 0) >= maxAlternatives ||
+          !validAlternativeText(composition) || !composition.body.trim())) return false;
       const draftEdit = edits.find(edit => edit.id === 'draft');
       if (draftEdit && draftEdit.revision !== previous.revision) return false;
       const draftText = draftEdit ? await draftEdit.selectText(previous.draft) : null;
@@ -658,7 +666,7 @@ export function createLibrary(directory, baseDirectory) {
           history: [...(alternative.history ?? []), checkpoint] });
       }
       const draftChanged = draftText !== null && draftText.body !== previous.draft.body;
-      return {
+      const next = {
         ...previous,
         ...(draftChanged ? {
           // Save resume state in the same chapter replacement as the draft, never for a side-only edit.
@@ -667,6 +675,8 @@ export function createLibrary(directory, baseDirectory) {
         } : {}),
         ...(updated.size ? { alternatives: previous.alternatives.map(item => updated.get(item.id) ?? item) } : {})
       };
+      // The new alternative and any source edits share one chapter replacement.
+      return composition ? appendAlternative(next, composition.id, composition.name, composition.body) : next;
     });
   }
 
