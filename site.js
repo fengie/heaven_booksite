@@ -951,6 +951,7 @@ function bindEditor() {
           form.elements.revision.value = current.elements.revision.value;
           form.querySelector('[value="publish"]')?.remove();
           form.querySelector('[value="draft"]').textContent = 'Save recovered draft';
+          form.querySelector('[value="draft"]').removeAttribute('aria-keyshortcuts');
           isUnsavedCopy = true;
           syncGuard();
           feedback.textContent = 'Review the newer saved draft above before replacing it.';
@@ -979,10 +980,24 @@ function bindEditor() {
   if (form.hasAttribute('data-chapter-editor')) {
     bindSceneOrder(form.querySelector('[data-scene-order]'), editor);
     const draft = form.querySelector('button[name="intent"][value="draft"]');
-    draft.setAttribute('aria-keyshortcuts', 'Control+S Meta+S');
+    if (!document.querySelector('[data-chapter-conflict]'))
+      draft.setAttribute('aria-keyshortcuts', 'Control+S Meta+S');
     // Ctrl/Cmd+S always requests a private draft, even from the Publish button.
     form.addEventListener('keydown', event => {
-      if (!saveShortcut(event)) return;
+      // The recovery form targets the newer revision. Require deliberate
+      // activation of its replacement button, including for keyboard users.
+      const implicit = event.key === 'Enter' && !event.isComposing &&
+        event.target.matches('input[type="text"], input:not([type]), input[type="number"]');
+      const shortcut = saveShortcut(event);
+      if (!implicit && !shortcut) return;
+      const heading = document.querySelector('[data-chapter-conflict] h2');
+      if (heading) {
+        event.preventDefault();
+        heading.tabIndex = -1;
+        heading.focus();
+        return;
+      }
+      if (!shortcut) return;
       if (saving) queueDraft?.();
       else if (!draft.disabled) form.requestSubmit(draft);
     });
