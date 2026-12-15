@@ -6,10 +6,18 @@ import { execFileSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createProfile } from '../profile.mjs';
+import { videoFailureCause } from '../server.mjs';
 import { desktopDrive } from '../local-app/drive.mjs';
 import { mkdtemp, readdir, rm } from 'node:fs/promises';
 import { startLocal } from '../local-app/local.mjs';
 import { DRIVE_READONLY } from '../document-sources/google-authorization.mjs';
+
+test('a missing temporary output is distinct from a missing encoder', () => {
+  for (const syscall of ['open', 'rmdir', 'unlink'])
+    assert.equal(videoFailureCause({ code: 'ENOENT', syscall, path: 'clip.webm' }), 'storage');
+  assert.equal(videoFailureCause({ killed: true }), 'interrupted');
+  assert.equal(videoFailureCause({ code: 1 }), 'encoder');
+});
 
 test('failed post serialization removes only the new clip', async t => {
   const root = await mkdtemp(join(tmpdir(), 'booksite-fail-'));
@@ -60,6 +68,28 @@ async function fixture(t, options) {
   return (path, body, headers) => fetch(origin + path, { method: body ? 'POST' : 'GET', redirect: 'manual',
     body, headers: { origin, 'x-booksite-device': key, ...headers } });
 }
+
+test('missing video processor reports a service failure, keeps posts private and permits retry', async t => {
+  const request = await fixture(t, { ffmpeg: join(tmpdir(), randomBytes(16).toString('hex'), 'missing-encoder.exe') });
+  const form = new FormData();
+  form.set('body', 'Unpublished test caption');
+  form.set('alt', 'Animation');
+  form.set('image', '');
+  form.set('video', new File(['0000ftyp'], 'private-name.mp4'));
+  const publish = () => request('/studio/profile/posts', form);
+  const response = await publish();
+  assert.equal(response.status, 502);
+  assert.match(response.headers.get('X-Booksite-Post'), /^video-rejected:missing:[a-f0-9]{12}$/);
+  const page = await response.text();
+  assert.match(page, /ERROR.*video processing/i);
+  assert.match(page, /extract.*retry/i);
+  assert.doesNotMatch(page, /missing-encoder|private-name|Unpublished test caption/);
+  assert.doesNotMatch(await (await request('/profile')).text(), /Unpublished test caption/);
+  form.delete('video');
+  form.set('body', 'Text still works');
+  assert.equal((await publish()).status, 303);
+  assert.match(await (await request('/profile')).text(), /Text still works/);
+});
 
 test('local Drive listener failure does not blame the client file and permits retry', async t => {
   const request = await fixture(t, { fetchImpl: () => assert.fail('Unexpected network request') });
