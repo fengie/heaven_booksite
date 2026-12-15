@@ -111,6 +111,43 @@ test('comparison position failures are visible, private and recoverable', async 
   assert.equal(await error.count(), 1);
   assert.match(await error.innerText(), /comparison position/i);
   await page.getByRole('button', { name: 'Dismiss' }).click();
+  // Seed after pagehide so the outgoing document cannot repair the bad data.
+  await page.addInitScript(() => {
+    if (!window.name) return;
+    sessionStorage.setItem('booksite-comparison-position', window.name);
+    window.name = '';
+  });
+  const seed = async state => {
+    await page.evaluate(value => { window.name = JSON.stringify(value); }, state);
+    await page.reload();
+  };
+  const chapter = '/studio?chapter=private-slug';
+  const good = { top: 0, start: 2, end: 7 };
+  for (const bad of [{ ...good, start: -1 }, { ...good, end: 99 },
+    { ...good, start: 8 }, { ...good, end: 3.5 }, { ...good, top: 'private' }]) {
+    await seed({ chapter, positions: { draft: good, alternative: bad, hidden: good }, together: true });
+    assert.match(await error.innerText(), /comparison position.*Reselect the passage/i);
+    assert.doesNotMatch(await error.innerText(), /free space/i);
+    assert.deepEqual(await page.locator('textarea').evaluateAll(fields =>
+      fields.map(f => [f.selectionStart, f.selectionEnd])), [[2, 7], [0, 0]]);
+    const log = await page.evaluate(() => sessionStorage.getItem('booksite-last-storage-error'));
+    assert.equal(JSON.parse(log).cause, 'format');
+    assert.doesNotMatch(log, /private|other text/);
+    await error.getByRole('button').click();
+  }
+  await page.reload();
+  assert.equal(await error.count(), 0);
+  const repaired = await page.evaluate(() => JSON.parse(sessionStorage.getItem('booksite-comparison-position')));
+  assert.deepEqual(repaired.positions.hidden, good);
+  assert.deepEqual(repaired.positions.draft, good);
+  assert.equal(repaired.together, true);
+  for (const state of [null, [], { chapter, positions: [] }, { chapter, positions: {}, together: 'yes' }]) {
+    await seed(state);
+    assert.equal(await error.count(), 1);
+  }
+  await seed({ chapter: 'different chapter', positions: { draft: good }, together: true });
+  assert.equal(await error.count(), 0);
+  assert.equal(await page.locator('[data-sync-comparison]').isChecked(), false);
   await page.reload();
   assert.equal(await error.count(), 0);
   await page.evaluate(() => {
