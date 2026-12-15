@@ -1,0 +1,79 @@
+name: Booksite Local
+on: workflow_call
+permissions:
+  contents: read
+jobs:
+  package:
+    outputs:
+      artifact: ${{ steps.upload.outputs.artifact-id }}
+    runs-on: windows-2025
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73
+        with:
+          global-json-file: desktop/global.json
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - run: npm ci --ignore-scripts
+      - name: Build, extract and launch the complete local editor
+        shell: pwsh
+        run: |
+          $encoder = Join-Path $env:RUNNER_TEMP 'encoder.zip'
+          Invoke-WebRequest 'https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/autobuild-2026-12-14-12-45/ffmpeg-n9.1-34-g0cad0744d7-win64-lgpl-shared-9.1.zip' -OutFile $encoder
+          ./local-app/Release.ps1 -Destination "$env:RUNNER_TEMP/playtest" -EncoderZip $encoder
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        id: upload
+        with:
+          name: local-${{ github.sha }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/playtest/BooksiteLocal-win-x64.zip
+            ${{ runner.temp }}/playtest/SHA256SUMS.txt
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 3
+  publish:
+    needs: package
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'fengie/heaven_booksite'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    concurrency:
+      group: booksite-local-publication
+      cancel-in-progress: false
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          artifact-ids: ${{ needs.package.outputs.artifact }}
+          merge-multiple: true
+      - run: sha256sum --strict -c SHA256SUMS.txt
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6
+        with:
+          subject-path: BooksiteLocal-win-x64.zip
+      - name: Publish and verify the stable download
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          tag="local-$GITHUB_SHA"
+          zip=BooksiteLocal-win-x64.zip
+          test "$(gh api "repos/$GH_REPO/commits/main" --jq .sha)" = "$GITHUB_SHA"
+          if ! gh release view "$tag" >/dev/null 2>&1; then
+            gh release create "$tag" --target "$GITHUB_SHA" --latest \
+              --title "Booksite Local · Windows x64 · ${GITHUB_SHA:0:8}" \
+              --notes "Download **$zip**, extract everything into a new folder and open **BooksiteLocal.exe**. Close older copies first. The studio and library run locally. No server or account setup. Requires Microsoft Edge WebView2. Playtest build, no Authenticode signature. Back up your library before switching versions. Source $GITHUB_SHA." \
+              "$zip" SHA256SUMS.txt
+          fi
+          gh api "repos/$GH_REPO/releases/latest" > latest.json
+          jq -e --arg tag "$tag" --arg sha "$GITHUB_SHA" --arg zip "$zip" --arg digest "sha256:$(sha256sum "$zip" | cut -d' ' -f1)" '
+            .tag_name == $tag and .target_commitish == $sha and
+            any(.assets[]; .name == $zip and .state == "uploaded" and .digest == $digest)' latest.json
+          curl -fsSL --retry 3 "https://github.com/$GH_REPO/releases/latest/download/$zip" -o received.zip
+          cmp "$zip" received.zip

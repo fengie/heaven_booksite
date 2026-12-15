@@ -1,0 +1,61 @@
+[CmdletBinding()]
+param([Parameter(Mandatory)][string]$Destination,
+      [Parameter(Mandatory)][string]$EncoderZip)
+$ErrorActionPreference = 'Stop'
+$sha = git rev-parse HEAD
+if ($sha -cnotmatch '^[0-9a-f]{40}$' -or ($env:GITHUB_SHA -and $sha -cne $env:GITHUB_SHA)) { throw 'Wrong checkout' }
+if ((Get-FileHash -LiteralPath $EncoderZip).Hash -ne '8bf817dd094cb899615703aeee9a677483000679261118ad839eaf0a702bb187') { throw 'Encoder checksum mismatch' }
+$dir = (New-Item -ItemType Directory -Path $Destination).FullName
+$encoder = Join-Path $dir 'encoder'
+[IO.Compression.ZipFile]::ExtractToDirectory((Resolve-Path -LiteralPath $EncoderZip).Path,$encoder)
+$bundle = Join-Path $encoder 'ffmpeg-n9.1-34-g0cad0744d7-win64-lgpl-shared-9.1'
+$old = $env:PATH
+Push-Location "$PSScriptRoot/../desktop"
+try {
+  $pin = (Get-Content global.json -Raw | ConvertFrom-Json).sdk.version
+  if ((dotnet --version) -cne $pin) { throw "Expected desktop SDK $pin" }
+  $env:PATH = "$bundle\bin;$old"
+  & "$PSScriptRoot\Build.ps1" -TestOnly
+  $app = Join-Path $dir 'app'
+  & "$PSScriptRoot\Build.ps1" -Output $app -VerifyStartup
+} finally { $env:PATH = $old; Pop-Location }
+$runtime = Join-Path $app 'runtime'
+Copy-Item "$bundle\bin\*.dll" $runtime
+Copy-Item "$bundle\LICENSE.txt" "$runtime\FFmpeg-LICENSE.txt"
+$version = & "$runtime\node.exe" -p 'process.version'
+if ($version -cnotmatch '^v\d+\.\d+\.\d+$') { throw 'Invalid Node version' }
+Invoke-WebRequest "https://raw.githubusercontent.com/nodejs/node/$version/LICENSE" -OutFile "$runtime\Node-LICENSE.txt"
+foreach ($file in 'LICENSE.TXT','THIRD-PARTY-NOTICES.TXT') {
+  Invoke-WebRequest "https://raw.githubusercontent.com/dotnet/runtime/v10.0.0/$file" -OutFile "$runtime\dotnet-$file"
+}
+$cache = (dotnet nuget locals global-packages --list --force-english-output).Split(' ',2)[1]
+foreach ($file in 'LICENSE.txt','NOTICE.txt') {
+  Copy-Item "$cache\microsoft.web.webview2\1.0.4258.31\$file" "$runtime\WebView2-$file"
+}
+@"
+Booksite Local for Windows x64, source $sha
+Extract the entire ZIP to a new folder. Close previous copies and open BooksiteLocal.exe.
+Keep runtime beside it. The WebView2 Runtime is required. The Windows account owns the library.
+Back up before changing versions. To roll back close the app and open the previous folder.
+Program rollback does not revert your library.
+
+Node.js $version https://github.com/nodejs/node/tree/$version
+FFmpeg shared LGPL build, unmodified. You may replace its libraries.
+Source https://github.com/FFmpeg/FFmpeg/tree/0cad0744d7b8346c4100412f72cf338f814862d9
+Build https://github.com/FFmpeg-Builds/FFmpeg-Builds/tree/autobuild-2026-12-14-12-45
+Run runtime\ffmpeg.exe -buildconf for configure options.
+Sharp https://github.com/lovell/sharp/tree/v0.35.6
+libvips https://github.com/libvips/libvips/tree/v8.18.8
+See runtime and node_modules for licenses and notices.
+"@ | Set-Content "$app\README.txt"
+$zip = Join-Path $dir 'BooksiteLocal-win-x64.zip'
+[IO.Compression.ZipFile]::CreateFromDirectory($app,$zip)
+$received = Join-Path $dir 'Extracted playtest'
+[IO.Compression.ZipFile]::ExtractToDirectory($zip,$received)
+& "$received\runtime\ffmpeg.exe" -hide_banner -version | Select-Object -First 1
+if ($LASTEXITCODE) { throw 'Extracted encoder failed' }
+$test = Start-Process -FilePath "$received\BooksiteLocal.exe" -ArgumentList '--self-test' -WorkingDirectory $received -WindowStyle Hidden -PassThru
+if (!$test.WaitForExit(120000) -or $test.ExitCode -ne 0) { throw 'Extracted Booksite Local failed startup' }
+$hash = (Get-FileHash $zip).Hash.ToLowerInvariant()
+"$hash  BooksiteLocal-win-x64.zip" | Set-Content "$dir\SHA256SUMS.txt" -Encoding ascii
+Write-Output "Extracted playtest passed for $sha $hash"

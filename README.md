@@ -1,4 +1,12 @@
-# Shattered Dao Heart
+# Booksite
+
+**[Download Booksite Local for Windows x64](https://github.com/fengie/heaven_booksite/releases/latest/download/BooksiteLocal-win-x64.zip)** · [Build status](https://github.com/fengie/heaven_booksite/actions/workflows/booksite.yml) · [Release history](https://github.com/fengie/heaven_booksite/releases)
+
+Extract the whole ZIP to a fresh folder. Close older copies and double-click **BooksiteLocal.exe**. Keep the runtime folder beside it. No server, terminal, cloud account or LAN setup is needed. Requires Microsoft Edge WebView2. The local Windows user owns this library. Use the [local guide](local-app/README.md) for backups and recovery.
+
+The download follows the latest verified playtest. Compare the revision in the ZIP's README.txt with main if a build is pending or failed. The legacy v0.1.0 server client is separate.
+
+## Shattered Dao Heart
 
 To reserve a chapter before writing, open **New chapter** and choose **Save draft** with the text blank. You can name it now or later. Studio marks it **Planned** until you save prose. A plan cannot replace an existing written draft or be published empty. Manuscript downloads omit empty versions so the file can be imported again. A planned chapter with a written preferred alternative appears in the preferred download.
 
