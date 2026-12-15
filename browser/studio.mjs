@@ -508,6 +508,55 @@ test('chapter shortcuts save metadata privately and restore the active field', a
   assert.equal((await fetch(origin + '/read/shortcut')).status,404);
 });
 
+test('at the alternative limit the author can keep two edits after setting aside a recovered composition', { timeout: 30000 }, async t => {
+  const { page } = await openChapterStudio(t);
+  await page.getByLabel('Chapter URL slug').fill('at-limit');
+  await page.getByLabel('Title', { exact: true }).fill('At limit');
+  await page.getByLabel('Chapter text').fill('Original');
+  await page.getByRole('button', { name: 'Save draft', exact: true }).click();
+  await page.getByText('Draft saved.', { exact: true }).waitFor();
+  await page.getByRole('link', { name: 'Chapter alternatives' }).click();
+  const submit = async (selector, status) => {
+    const [response] = await Promise.all([
+      page.waitForResponse(r => r.request().method() === 'POST'),
+      page.locator(selector + ' button[type=submit]').click()
+    ]);
+    assert.equal(response.status(), status);
+    await page.waitForLoadState();
+  };
+  for (let i = 1; i <= 16; i++) {
+    await page.getByLabel('New alternative name').fill('Version ' + i);
+    await submit('form[action$="alternative=fork"]', 303);
+  }
+  const panes = page.locator('[data-alternative-editor] textarea');
+  await panes.first().fill('Left kept');
+  await panes.last().fill('Right kept');
+  await page.locator('[data-composition] summary').click();
+  await page.getByLabel('Combined alternative name').fill('Overflow');
+  const combined = page.locator('[data-compose-alternative] textarea');
+  await combined.fill('Keep separately');
+  await submit('[data-save-all]', 409);
+  for (const button of await page.locator('[data-load-recovery]').all()) await button.click();
+  const pair = page.locator('[data-save-both-alternatives]');
+  await pair.locator('button').click();
+  assert.match(await pair.innerText(), /Save all three/);
+  const separate = page.getByRole('checkbox', { name: /kept the combined version/ });
+  assert.equal(await separate.count(), 1);
+  await separate.check();
+  assert.equal(await combined.inputValue(), 'Keep separately');
+  await combined.fill('Edited again');
+  assert.equal(await separate.isChecked(), false);
+  await pair.locator('button').click();
+  assert.match(await pair.innerText(), /Save all three/);
+  await separate.check();
+  assert.ok(await page.locator('[data-save-all]').isHidden());
+  assert.ok(await page.evaluate(() => !window.dispatchEvent(new Event('beforeunload', { cancelable: true }))));
+  await submit('[data-save-both-alternatives]', 303);
+  await page.reload();
+  assert.deepEqual(await panes.evaluateAll(fields => fields.map(field => field.value)), ['Left kept', 'Right kept']);
+  assert.equal(await combined.inputValue(), '');
+});
+
 test('scene order is reversible and only an explicit draft save persists it', async t => {
   const {page, origin, context} = await openChapterStudio(t);
   const body = page.getByLabel('Chapter text');

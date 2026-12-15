@@ -667,6 +667,7 @@ ${safe(composition?.body ?? '')}</textarea></label>
   <p role="status" data-compose-status></p>
   <button class="button" type="submit">Save combined alternative</button>
   </form>
+  ${composition ? '<label class="illustration-option" hidden data-separate-label><input type="checkbox" autocomplete="off" data-separate-composition> I kept the combined version elsewhere. Allow saving the other edits without it. Leaving this page will discard this copy.</label>' : ''}
   ${second ? `<form method="post" action="${editor}?${safe(comparison)}&amp;alternative=save-all" data-save-all hidden>
     <button class="button primary" type="submit">Save all three</button>
     <span role="status"></span>
