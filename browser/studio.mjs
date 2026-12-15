@@ -2389,6 +2389,12 @@ test('the owner can upload, preview, publish and withdraw a chapter from a real 
     rightEditor.press('Control+s')
   ]);
   assert.equal(stalePair.status(), 409);
+  // The newer revision may be shorter than the saved selection.
+  const stalePosition = page.locator('[data-storage-error="comparison-read"]');
+  if (await stalePosition.isVisible()) {
+    assert.match(await stalePosition.innerText(), /restore every saved comparison position/);
+    await stalePosition.getByRole('button', { name: 'Dismiss' }).click();
+  }
   await rightEditor.press('Control+s');
   assert.match(await page.locator('[data-alternative-save-status]').last().innerText(), /recover/i);
   assert.equal(await rightEditor.inputValue(), 'Newer saved ending from another tab.');
@@ -2417,8 +2423,21 @@ test('the owner can upload, preview, publish and withdraw a chapter from a real 
   await recoverRight.click();
   assert.equal(await rightEditor.inputValue(), 'Keep this manual edit.');
   await rightEditor.fill('Newer saved ending from another tab.');
-  await keepRecovery(saveBoth);
+  await saveBoth.click();
+  assert.match(await page.locator('[data-save-both-alternatives] [role="status"]').innerText(), /recovered edits/);
+  const reviewedRight = page.getByRole('checkbox', { name: /reviewed the right edit/ });
+  await reviewedRight.check();
+  await reviewedRight.uncheck();
+  await page.locator('[data-composition] summary').click();
+  await page.getByLabel('Combined alternative name').fill('Private merge');
+  await page.getByLabel('Combined text', { exact: true }).fill('Work in progress');
+  await page.getByRole('button', { name: 'Save combined alternative' }).click();
+  assert.match(await page.locator('[data-compose-status]').innerText(), /recovered edits/);
+  assert.equal(await page.getByLabel('Unsaved right text').inputValue(), recoveredEnding);
+  await page.getByLabel('Combined alternative name').fill('');
+  await page.getByLabel('Combined text', { exact: true }).fill('');
   await recoverRight.click();
+  assert.equal(await reviewedRight.isChecked(), true);
   await page.getByRole('button', { name: 'Load unsaved left edit' }).click();
   assert.equal(await leftEditor.inputValue(), 'Recovered opening from the stale tab.');
   assert.equal(await rightEditor.inputValue(), recoveredEnding);
@@ -2493,7 +2512,21 @@ test('the owner can upload, preview, publish and withdraw a chapter from a real 
   const saveAll = page.getByRole('button', { name: 'Save all three' });
   assert.equal(await saveAll.isVisible(), false);
   await leftEditor.fill(revisedBaseline + ' Updated.');
+  const partialPosts = [];
+  const trackPartial = request => { if (request.method() === 'POST') partialPosts.push(request.url()); };
+  page.on('request', trackPartial);
+  await page.locator('[data-alternative-editor] button[type="submit"]').first().click();
+  assert.match(await page.locator('[data-alternative-save-status]').first().innerText(), /Save all three/);
   await rightEditor.fill('Updated right source.');
+  await page.getByRole('button', { name: 'Save draft and alternative' }).click();
+  assert.match(await page.locator('[data-save-both-alternatives] [role="status"]').innerText(), /Save all three/);
+  await page.getByRole('button', { name: 'Save combined alternative' }).click();
+  assert.match(await page.locator('[data-compose-status]').innerText(), /Save all three/);
+  page.off('request', trackPartial);
+  assert.deepEqual(partialPosts, []);
+  assert.equal(await leftEditor.inputValue(), revisedBaseline + ' Updated.');
+  assert.equal(await rightEditor.inputValue(), 'Updated right source.');
+  assert.equal(await combined.inputValue(), 'Third private version');
   await combinedName.fill('   ');
   await saveAll.click();
   assert.equal(await combinedName.evaluate(field => field.validity.customError), true);

@@ -275,6 +275,21 @@ if (writingForms.length || pendingRecovery.size) {
   });
   const hasUnsavedWork = (saving = []) =>
     pendingRecovery.size > 0 || writingForms.some(form => !saving.includes(form) && changed(form));
+  function protectRecovery(event, status) {
+    if (!pendingRecovery.size) return false;
+    event.preventDefault();
+    status.textContent = 'Review the recovered edits before saving. Load each edit or mark it reviewed.';
+    return true;
+  }
+  function protectComposition(event, status) {
+    if (!compositionForm || !changed(compositionForm)) return false;
+    event.preventDefault();
+    status.textContent = alternativeForms.some(changed)
+      ? 'Use “Save all three” under the combined alternative to keep all edits.'
+      : 'Save the combined alternative first to keep your edits.';
+    compositionForm.closest('details').open = true;
+    return true;
+  }
   const guard = event => { event.preventDefault(); event.returnValue = true; };
   const sync = () => {
     if (hasUnsavedWork()) window.addEventListener('beforeunload', guard);
@@ -297,6 +312,15 @@ if (writingForms.length || pendingRecovery.size) {
         window.removeEventListener('beforeunload', guard);
     });
   }
+  for (const recovery of pendingRecovery) {
+    const reviewed = recovery.querySelector('[data-reviewed]');
+    recovery.querySelector('[data-review-label]').hidden = false;
+    reviewed.addEventListener('change', () => {
+      if (reviewed.checked) pendingRecovery.delete(recovery);
+      else pendingRecovery.add(recovery);
+      sync();
+    });
+  }
   for (const button of document.querySelectorAll('[data-load-recovery]')) {
     const form = alternativeForms.find(candidate => candidate.elements.id.value === button.dataset.loadRecovery);
     if (!form) continue;
@@ -312,6 +336,7 @@ if (writingForms.length || pendingRecovery.size) {
       form.elements.body.value = recovery.querySelector('textarea').value;
       form.elements.body.dispatchEvent(new Event('input', { bubbles: true }));
       pendingRecovery.delete(recovery);
+      recovery.querySelector('[data-reviewed]').checked = true;
       form.elements.body.focus();
       status.textContent = 'Unsaved edit loaded. Save when you are ready.';
       sync();
@@ -321,15 +346,17 @@ if (writingForms.length || pendingRecovery.size) {
     const status = compositionForm.querySelector('[data-compose-status]');
     const button = compositionForm.querySelector('button[type="submit"]');
     button.setAttribute('aria-keyshortcuts', 'Control+S Meta+S');
+    const protectPanes = event => {
+      if (protectRecovery(event, status)) return true;
+      if (!alternativeForms.some(changed)) return false;
+      event.preventDefault();
+      status.textContent = 'The comparison has unsaved edits. Use “Save all three” to keep them with the combined alternative.';
+      return true;
+    };
+    compositionForm.addEventListener('submit', protectPanes);
     compositionForm.addEventListener('keydown', event => {
       if (!saveShortcut(event)) return;
-      if (pendingRecovery.size) {
-        status.textContent = 'Review the recovered edits before saving.';
-      } else if (alternativeForms.some(changed)) {
-        status.textContent = 'The comparison has unsaved edits. Use “Save all three” to keep them with the combined alternative.';
-      } else {
-        compositionForm.requestSubmit(button);
-      }
+      if (!protectPanes(event)) compositionForm.requestSubmit(button);
     });
     for (const form of writingForms) form.addEventListener('input', () => { status.textContent = ''; });
   }
@@ -343,28 +370,24 @@ if (writingForms.length || pendingRecovery.size) {
     };
     form.elements.body.addEventListener('input', updateCount);
     window.addEventListener('pageshow', updateCount);
-    if (saveBoth) {
-      form.addEventListener('submit', event => {
-        if (!alternativeForms.some(peer => peer !== form && changed(peer))) return;
+    form.addEventListener('submit', event => {
+      if (protectRecovery(event, status) || protectComposition(event, status)) return;
+      if (saveBoth && alternativeForms.some(peer => peer !== form && changed(peer))) {
         event.preventDefault();
         status.textContent = 'The other version has unsaved edits. Use “' +
           saveBoth.querySelector('button').textContent + '” to keep both.';
-      });
-      for (const pane of alternativeForms) {
+      }
+    });
+    if (saveBoth) {
+      for (const pane of writingForms) {
         pane.addEventListener('input', () => { status.textContent = ''; });
       }
     }
     form.addEventListener('keydown', event => {
       if (!saveShortcut(event) && !(reviewingRecovery && implicitSave(event))) return;
       event.preventDefault();
-      if (pendingRecovery.size) {
-        status.textContent = 'Review the recovered edits before saving.';
-        return;
-      }
-      if (compositionForm && changed(compositionForm)) {
-        status.textContent = 'Use “Save all three” under the combined alternative to keep all edits.';
-        return;
-      }
+      if (protectRecovery(event, status)) return;
+      if (protectComposition(event, status)) return;
       const edited = alternativeForms.filter(changed);
       if (!edited.length) {
         status.textContent = 'No changes to save.';
@@ -381,7 +404,10 @@ if (writingForms.length || pendingRecovery.size) {
   }
   if (saveBoth && alternativeForms.length === 2) {
     saveBoth.hidden = false;
+    const pairStatus = saveBoth.querySelector('[role="status"]');
+    for (const pane of writingForms) pane.addEventListener('input', () => { pairStatus.textContent = ''; });
     saveBoth.addEventListener('submit', event => {
+      if (protectRecovery(event, pairStatus) || protectComposition(event, pairStatus)) return;
       if (!alternativeForms.every(form => form.reportValidity())) {
         event.preventDefault();
         return;

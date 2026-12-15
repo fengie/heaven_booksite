@@ -629,6 +629,7 @@ export function studioAlternatives(record, links, left, right, { unsaved, compos
       leftLabel: 'Latest saved text', rightLabel: 'Unsaved text', matchText: 'The paragraphs match.'
     }) : ''}
     ${id === first.id || id === second?.id ? `<button class="button" type="button" data-load-recovery="${id}" hidden>Load unsaved ${side}edit</button>` : ''}
+    <label class="illustration-option" hidden data-review-label><input type="checkbox" data-reviewed> I reviewed the ${side}edit and kept what I need.</label>
     <p role="status"></p></div>`;
   }).join('')}</section>` : ''}
   <form method="post" action="${editor}?${safe(comparison)}&amp;alternative=fork" class="actions">
@@ -646,7 +647,8 @@ export function studioAlternatives(record, links, left, right, { unsaved, compos
   ${second ? '<label class="illustration-option"><input type="checkbox" data-sync-comparison> Scroll versions together</label>' : ''}
   ${second ? `<form method="post" action="${editor}?${safe(comparison)}&amp;alternative=save-both"
     data-save-both-alternatives hidden><button class="button" type="submit">${first.id === 'draft' || second.id === 'draft'
-      ? 'Save draft and alternative' : 'Save both alternatives'}</button></form>` : ''}
+      ? 'Save draft and alternative' : 'Save both alternatives'}</button>
+    <span role="status"></span></form>` : ''}
   <div class="chapter-alternatives" data-comparison-chapter="${draft.slug}">${pane(first, 'Left')}${pane(second, 'Right')}</div>
   <dialog class="comparison-reader" aria-labelledby="comparison-reader-title">
     <header><h2 id="comparison-reader-title"></h2>
