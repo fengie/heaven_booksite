@@ -3309,3 +3309,45 @@ test('silent position loss is reported, rearmed after recovery and private on re
     await page.close();
   }
 });
+
+test('fresh local library offers registration, sign-out and return after restart', { timeout: 60000 }, async t => {
+  const { startLocal } = await import('../local-app/local.mjs');
+  const root = await mkdtemp(join(tmpdir(), 'booksite-registration-'));
+  const key = randomBytes(32).toString('hex');
+  let site = await startLocal(root, key);
+  const browser = await chromium.launch();
+  t.after(async () => {
+    await browser.close();
+    await new Promise(resolve => site.server.close(resolve));
+    await rm(root, { recursive: true, force: true });
+  });
+  const password = randomBytes(18).toString('hex') + '!';
+  for (const [width, colorScheme] of [[360, 'light'], [1280, 'dark'], [360, 'dark'], [1280, 'light']]) {
+    const page = await browser.newPage({ viewport: { width, height: 750 }, colorScheme,
+      extraHTTPHeaders: { 'x-booksite-device': key } });
+    page.setDefaultTimeout(5000);
+    await page.goto(site.origin + '/local');
+    await page.getByRole('link', { name: 'Account', exact: true }).click();
+    await page.getByRole('link', { name: 'Create account' }).press('Enter');
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    const name = 'Writer-' + width + colorScheme;
+    await page.getByLabel('Username').fill(name);
+    await page.getByLabel('Password (').fill(password);
+    await page.getByLabel('Confirm password').fill(password);
+    await page.getByRole('button', { name: 'Create account' }).click();
+    await page.getByText('Signed in as', { exact: false }).waitFor();
+    await page.getByRole('link', { name: 'Manage novels' }).click();
+    assert.equal(new URL(page.url()).pathname, '/account/novels');
+    await page.goto(site.origin + '/account');
+    await page.getByRole('button', { name: 'Sign out' }).click();
+    await page.getByRole('button', { name: 'Sign in' }).waitFor();
+    await new Promise(resolve => site.server.close(resolve));
+    site = await startLocal(root, key);
+    await page.goto(site.origin + '/account');
+    await page.getByLabel('Username').fill(name.toUpperCase());
+    await page.getByLabel('Password or access key').fill(password);
+    await page.getByRole('button', { name: 'Sign in' }).click();
+    await page.getByRole('link', { name, exact: true }).waitFor();
+    await page.close();
+  }
+});

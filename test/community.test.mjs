@@ -67,6 +67,8 @@ test('direct hosting keeps owner access on the private HTTPS origin', async t =>
   assert.equal((await post('/studio', chapter, { ...local, authorization, origin })).status, 403);
   assert.equal((await post('/studio', chapter, { ...local, authorization })).status, 303);
   assert.equal((await send('/read/direct-fixture', remote, undefined, direct)).status, 200);
+  assert.doesNotMatch(await (await send('/account', remote, null, direct)).text(), /account\/create/);
+  assert.equal((await send('/account/create', remote, {}, direct)).status, 404);
   const ownerLogin = { handle: 'owner', key: ownerToken };
   assert.equal((await send('/account', remote, ownerLogin, direct)).status, 401);
   assert.equal((await send('/account', local, ownerLogin, direct)).status, 403);

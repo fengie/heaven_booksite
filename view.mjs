@@ -343,16 +343,29 @@ ${discussionView(links.discussion)}</article>`, links);
 
 const memberUrl = handle => handle === 'owner' ? '/profile' : '/people/' + handle;
 
+export function registerPage(links, message) {
+  return layout('Create account', `<section class="studio"><h1>Create account</h1>
+<p>This account stays in this Windows library. It does not sync across devices or lock the owner’s studio.</p>
+${message ? `<p role="alert"><strong>ERROR</strong> ${safe(message)}</p>` : ''}
+<form action="/account/create" method="post">
+<label>Username<input name="handle" autocomplete="username" required minlength="3" maxlength="32"></label>
+<label>Password (12–128 characters)<input type="password" name="key" autocomplete="new-password" required minlength="12" maxlength="128"></label>
+<label>Confirm password<input type="password" name="confirm" autocomplete="new-password" required minlength="12" maxlength="128"></label>
+<button class="button primary">Create account</button></form>
+<p>Already registered? <a href="/account">Sign in</a></p></section>`, links, true);
+}
+
 export function signInPage(member, links) {
   return layout('Account', `<section class="studio"><h1>Account</h1>${member ?
     `<p>Signed in as <a href="${memberUrl(member.handle)}">${safe(member.name)}</a>.</p>
 <p><a href="${member.handle === 'owner' ? '/studio/profile' : '/account/profile'}">Edit profile and posts</a></p>
 <p><a href="${member.handle === 'owner' ? '/studio/novels' : '/account/novels'}">Manage novels</a></p>
+${links.localEdition ? '<p>Local account · This device only</p><p><a href="/local/drive">Google Drive</a> imports to the device owner’s studio, separate from member novels.</p>' : ''}
 <form action="/account/sign-out" method="post"><button class="button">Sign out</button></form>` :
     `<form action="/account" method="post">
-<label>Account handle<input name="handle" autocomplete="username" required maxlength="32"></label>
-<label>Access key<input type="password" name="key" autocomplete="current-password" required maxlength="128"></label>
-<button class="button primary">Sign in</button></form>`}${!member && links.guestBrowsing ? '<p><a href="/novels">Browse as guest</a></p>' : ''}</section>`, links, true);
+<label>${links.localEdition ? 'Username' : 'Account handle'}<input name="handle" autocomplete="username" required maxlength="32"></label>
+<label>${links.localEdition ? 'Password or access key' : 'Access key'}<input type="password" name="key" autocomplete="current-password" required maxlength="128"></label>
+<button class="button primary">Sign in</button></form>${links.localEdition ? '<p><a class="button" href="/account/create">Create account</a></p><p>Forgot your password? <a href="/studio/accounts">Reset access</a></p>' : ''}`}${!member && links.guestBrowsing ? '<p><a href="/novels">Browse as guest</a></p>' : ''}</section>`, links, true);
 }
 
 export function inviteStudio(links, invited, message) {
@@ -361,15 +374,16 @@ ${message ? `<p role="status" class="notice">${safe(message)}</p>` : ''}
 ${invited ? `<p>Give <strong>${safe(invited.handle)}</strong> this access key privately. It is shown once.</p>
 <p><code>${safe(invited.key)}</code></p>` : ''}
 <form action="/studio/accounts" method="post">
-<label>Account handle<input name="handle" required minlength="3" maxlength="32" pattern="[a-z][a-z0-9\\-]{2,31}"></label>
+<label>Account handle<input name="handle" required minlength="3" maxlength="32" pattern="${links.localEdition ? '[a-zA-Z][a-zA-Z0-9' : '[a-z][a-z0-9'}\\-]{2,31}"></label>
 <label>Display name<input name="name" required maxlength="80"></label>
 <button class="button primary">Create account</button></form>
 <form action="/studio/accounts" method="post"><h2>Reset a lost access key</h2>
-<label>Existing handle<input name="handle" required minlength="3" maxlength="32" pattern="[a-z][a-z0-9\\-]{2,31}"></label>
+${links.localEdition ? '<p>This replaces the password or previous key and signs the account out. Save the new access key to sign in.</p>' : ''}
+<label>Existing handle<input name="handle" required minlength="3" maxlength="32" pattern="${links.localEdition ? '[a-zA-Z][a-zA-Z0-9' : '[a-z][a-z0-9'}\\-]{2,31}"></label>
 <button name="intent" value="reset" class="button">Reset access key</button></form>
 <form action="/studio/accounts" method="post"><h2>Account visibility</h2>
 <p>Suspension signs the member out and hides their profile, posts, and novels. Restoring the account makes published work visible again.</p>
-<label>Member handle<input name="handle" required minlength="3" maxlength="32" pattern="[a-z][a-z0-9\\-]{2,31}"></label>
+<label>Member handle<input name="handle" required minlength="3" maxlength="32" pattern="${links.localEdition ? '[a-zA-Z][a-zA-Z0-9' : '[a-z][a-z0-9'}\\-]{2,31}"></label>
 <div class="actions"><button name="intent" value="suspend" class="button">Suspend account</button>
 <button name="intent" value="restore" class="button">Restore account</button></div></form></section>`, links, true);
 }

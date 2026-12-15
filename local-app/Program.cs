@@ -251,6 +251,7 @@ sealed class LibraryWindow : Form
         bar.Items.Add("Write", null, (_, _) => Go("/studio/novels"));
         bar.Items.Add("Read", null, (_, _) => Go("/novels"));
         bar.Items.Add("My profile", null, (_, _) => Go("/studio/profile"));
+        bar.Items.Add("Account", null, (_, _) => Go("/account"));
         bar.Items.Add("Google Drive", null, (_, _) => Go("/local/drive"));
         bar.Items.Add("Open book", null, async (_, _) => await Import(false));
         bar.Items.Add("Download URL", null, async (_, _) => await Import(true));
