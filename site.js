@@ -581,23 +581,44 @@ if (comparison) {
     editor.scrollTop = top;
     expectedScroll.set(editor, editor.scrollTop);
   };
-  let positions = {};
+  const positions = Object.create(null);
   const restored = readPosition('sessionStorage', storageKey, 'comparison-read');
+  let damaged = false;
+  let stored;
   try {
-    const stored = JSON.parse(restored ?? null);
-    if (stored?.chapter === chapter && stored.positions && typeof stored.positions === 'object') {
-      positions = stored.positions;
-      if (together) together.checked = stored.together === true;
-    }
+    if (restored != null) stored = JSON.parse(restored);
   } catch {
-    reportStorageFailure('comparison-read', storageKey, 'format');
+    damaged = true;
   }
-  for (const editor of editors) {
-    const position = positions[editor.dataset.comparisonText];
-    if (!position || ![position.top, position.start, position.end].every(Number.isFinite)) continue;
-    editor.setSelectionRange(position.start, position.end);
-    setScroll(editor, position.top);
+  if (restored != null && !damaged) {
+    if (typeof stored?.chapter !== 'string' || !stored.chapter) {
+      damaged = true;
+    } else if (stored.chapter === chapter) {
+      if (typeof stored.together === 'boolean') {
+        if (together) together.checked = stored.together;
+      } else if (Object.hasOwn(stored, 'together')) damaged = true;
+      const saved = stored.positions;
+      if (!saved || typeof saved !== 'object' || Array.isArray(saved)) {
+        damaged = true;
+      } else {
+        // Keep valid positions for alternatives currently outside the two panes.
+        for (const [id, position] of Object.entries(saved)) {
+          const editor = editors.find(field => field.dataset.comparisonText === id);
+          const { top, start, end } = position ?? {};
+          if (!Number.isFinite(top) || top < 0 || !Number.isSafeInteger(start) ||
+              !Number.isSafeInteger(end) || start < 0 || end < start || (editor && end > editor.value.length)) {
+            damaged = true;
+            continue;
+          }
+          positions[id] = { top, start, end };
+          if (!editor) continue;
+          editor.setSelectionRange(start, end);
+          setScroll(editor, top);
+        }
+      }
+    }
   }
+  if (damaged) reportStorageFailure('comparison-read', storageKey, 'format');
   function saveComparisonPosition() {
     // A later successful read cannot make the initial default positions valid.
     if (restored === undefined) return;
@@ -1458,11 +1479,11 @@ function reportStorageFailure(action, key = '', cause) {
     read: 'Booksite could not load your reading position or preferences. Unreadable settings will not be overwritten.',
     write: 'Your reading position or preferences may not be saved.',
     'comparison-read': cause === 'format'
-      ? 'The saved comparison position was damaged. The next save can replace it.'
+      ? 'Booksite could not restore every saved comparison position. Reselect the passage to save a new position.'
       : 'Booksite could not read your comparison position. Save your edits, then reopen the comparison to restore it.',
     'comparison-write': 'Your comparison position and linked scrolling may not be saved.'
   }[action];
-  reportSessionFailure('storage', action, message + ' Check browser storage and free space.', null,
+  reportSessionFailure('storage', action, cause === 'format' ? message : message + ' Check browser storage and free space.', null,
     cause ? { cause } : {});
 }
 
