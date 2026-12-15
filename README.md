@@ -70,7 +70,7 @@ Authors can edit their own bio and publish photos, text and short videos in the 
 
 ## Windows local edition
 
-[Build and play Booksite Local](local-app/README.md) for an offline owner library with novels, drafts, posts, accounts and reading copies. On Windows, **Publish** inside this edition means publish to this device only. On a hosted site, **Download novel** saves the currently published chapter text for **Open book**. A reader may retain that copy after withdrawal. A cloud connection is optional and never uploads local work automatically.
+[Build and play Booksite Local](local-app/README.md) for an offline owner library with novels, drafts, posts, accounts and reading copies. On Windows, **Publish** inside this edition means publish to this device only. On a hosted site, **Download novel** saves the currently published chapter text for **Add books → Open book file...**. A reader may retain that copy after withdrawal. A cloud connection is optional and never uploads local work automatically.
 
 ## Local preview
 

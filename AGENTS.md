@@ -16,4 +16,6 @@ Before substantive work, verify current authenticated `fengie/heaven-toolbox@mai
 
 Run `npm test`. For UI changes run `npm run test:browser`. Check reader and studio at narrow and desktop widths in both light and dark modes. Verify the rendered theme, keyboard focus and preserved draft or reading position. Use synthetic fixtures. Check that failed saves are visible and recoverable. Record exact source, tests and actual installation or use separately. Return only independently verified generic lessons through child-feedback review with child revision, subscription pin and consulted parent revision.
 
+Review desktop commands and the embedded page together. Keep one entry per destination across both headers, group actions by the task, and verify that the packaged app can open a secondary action and return to the library.
+
 Test the whole user task from a clean release with no seeded data or operator shortcuts. For each advertised capability check how someone starts, finishes, returns after restart and recovers from a mistake. Exercise the visible entry point and save the missing step as a regression in the ordinary test suite. Keep intentional boundaries explicit, including invitation-only hosting and device-only accounts.
