@@ -754,6 +754,16 @@ test('profile edits survive cancelled navigation and competing form submissions'
   assert.equal((await rejected).status(), 400);
   await page.getByText(/Check your post/).waitFor();
   await checkStudioError(page, 'post', 'http-400');
+  for (const marked of [true, false]) {
+    await page.route(origin + '/studio/profile/posts', route => route.fulfill({
+      status: 502, headers: marked ? { 'X-Booksite-Post': 'video-processing-rejected' } : {}
+    }), { times: 1 });
+    await publish.click();
+    await page.getByText(marked ? /Nothing was posted/ : /Publication unconfirmed/).waitFor();
+    await checkStudioError(page, 'post', marked ? 'video-processing' : 'unconfirmed');
+    assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem('booksite-last-save-error')).postcondition),
+      marked ? 'rejected' : 'unconfirmed');
+  }
   assert.equal(page.url(), origin + '/studio/profile');
   assert.equal(await caption.inputValue(), 'My unsaved photo');
   assert.equal(await description.inputValue(), 'A drawing');

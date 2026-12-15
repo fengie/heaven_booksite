@@ -61,6 +61,28 @@ async function fixture(t, options) {
     body, headers: { origin, 'x-booksite-device': key, ...headers } });
 }
 
+test('missing video processor reports a service failure, keeps posts private and permits retry', async t => {
+  const request = await fixture(t, { ffmpeg: join(tmpdir(), randomBytes(16).toString('hex'), 'missing-encoder.exe') });
+  const form = new FormData();
+  form.set('body', 'Unpublished test caption');
+  form.set('alt', 'Animation');
+  form.set('image', '');
+  form.set('video', new File(['0000ftyp'], 'private-name.mp4'));
+  const publish = () => request('/studio/profile/posts', form);
+  const response = await publish();
+  assert.equal(response.status, 502);
+  assert.equal(response.headers.get('X-Booksite-Post'), 'video-processing-rejected');
+  const page = await response.text();
+  assert.match(page, /ERROR.*video processing/i);
+  assert.match(page, /extract.*retry/i);
+  assert.doesNotMatch(page, /missing-encoder|private-name|Unpublished test caption/);
+  assert.doesNotMatch(await (await request('/profile')).text(), /Unpublished test caption/);
+  form.delete('video');
+  form.set('body', 'Text still works');
+  assert.equal((await publish()).status, 303);
+  assert.match(await (await request('/profile')).text(), /Text still works/);
+});
+
 test('local Drive listener failure does not blame the client file and permits retry', async t => {
   const request = await fixture(t, { fetchImpl: () => assert.fail('Unexpected network request') });
   const submit = json => {

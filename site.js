@@ -45,8 +45,8 @@ function showSaveError(feedback, action, reason, target, error, stage = 'confirm
   const causes = safeCauses(error);
   const record = { utc: new Date().toISOString(), id, action, reason, stage, causes,
     build: typeof booksiteClientBuild === 'string' ? booksiteClientBuild : 'unknown',
-    postcondition: reason === 'conflict' || /^http-4/.test(reason) ? 'rejected' : 'unconfirmed',
-    rollback: 'not-attempted', recovery: 'check-before-retry' };
+    postcondition: reason === 'conflict' || reason === 'video-processing' || /^http-4/.test(reason) ? 'rejected' : 'unconfirmed',
+    rollback: 'not-attempted', recovery: reason === 'video-processing' ? 'check-storage-and-encoder' : 'check-before-retry' };
   const key = 'booksite-last-save-error';
   const encoded = JSON.stringify(record);
   try {
@@ -194,6 +194,12 @@ function bindGuardedStudio() {
         window.removeEventListener('beforeunload', guard);
         location.assign(expected);
         setTimeout(sync, 1000);
+        return;
+      }
+      if (publishing && !response.redirected && response.status === 502 &&
+          response.headers.get('X-Booksite-Post') === 'video-processing-rejected') {
+        result.textContent = 'Video processing failed. Nothing was posted. Check free space and extract the full Booksite ZIP before retrying.';
+        fail('video-processing');
         return;
       }
       if (!response.redirected && [400, 403, 404, 409, 413, 503].includes(response.status)) {

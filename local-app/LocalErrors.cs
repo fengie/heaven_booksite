@@ -3,7 +3,7 @@ using System.Text.Json;
 internal enum BooksiteAction
 {
     FindArchives, Archive, Reopen, Restore, Compare, Backup, Start, Service,
-    Preview, Online, Import, Download, EditorCheck, Storage, LocalRequest, DriveSignIn, Navigation, OfflineRead
+    Preview, Online, Import, Download, EditorCheck, Storage, LocalRequest, DriveSignIn, Navigation, OfflineRead, VideoProcessing
 }
 
 internal static class LocalErrors
@@ -19,6 +19,8 @@ internal static class LocalErrors
                 : "Could not open this offline copy. Check storage and open the same edition again to repair it.")
         : path == "/local" && status == 503
             ? (BooksiteAction.OfflineRead, "Downloads unavailable. Restore the Downloads folder or check access, then retry. Writing is still available.")
+        : path == "/studio/profile/posts" && status == 502
+            ? (BooksiteAction.VideoProcessing, "Video processing failed. Nothing was posted. Check free space and extract the full Booksite ZIP before retrying.")
         : path == "/local/drive" && status == 503
             ? (BooksiteAction.DriveSignIn, "Local Drive sign-in could not start. Return to Drive and retry. If this continues, restart Booksite and check local connection permissions.")
             : (BooksiteAction.LocalRequest, $"The local service returned HTTP {status}. Keep unsaved work open and check storage before retrying.");
