@@ -8,6 +8,8 @@ This public repo owns the reader, author studio and delivery configuration. Only
 
 ## Reuse and proof
 
+Run `node local-app/verify-download.mjs` after publication for the receiving check. It checks the stable ZIP and its provenance against live main. Keep the extracted editor launch and workflow checks separate.
+
 For every change, follow the main verification run through Booksite Local publication. Compare the README download with the merged revision, verify its digest, extract it and open the editor. Record any lag or failed launch on #96 and repair it. Check unmerged work for unique behavior before retiring a branch. Preserve earlier downloads for rollback. A web image alone cannot satisfy Windows delivery.
 
 Before substantive work, verify current authenticated `fengie/heaven-toolbox@main`, its entry and applicable training, the original Booksite issue and repo gate. Use the original issue with the [Toolbox task lookup](https://github.com/fengie/heaven-toolbox/issues/1365#issuecomment-7254752651) before selecting an implementation. Without a checkout, follow its authenticated GitHub-only route and verify both main revisions. Check compatibility with prior implementations, tests and rejected alternatives. Keep the reviewed pin in `.heaven/toolbox-subscriptions.json` separate from current guidance. If access is unavailable, record the gap and continue authorized Booksite work without assuming shared guidance is current. Keep existing gates. Only a verified controller assignment grants task and inbox access. No permissions transfer.

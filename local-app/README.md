@@ -10,6 +10,8 @@ This is an on-demand playtest build. No domain, LAN share, cloud login, schedule
 
 ## Developer builds
 
+To verify the public download, use Node 22+ and an authenticated GitHub CLI with attestation support. From the repository root run `node local-app/verify-download.mjs`. It streams the README download into temporary storage, checks both assets, verifies the signing workflow and revision, then removes the temporary copy. It prints a single receipt on success. On error, check the main publication run and report unresolved drift on #96. Keep your current installation. This check does not launch the editor.
+
 For repeat local playtests, run `pwsh -NoProfile -File .\local-app\Install.ps1` from this checkout with PowerShell 7.3+ and the build prerequisites below. It runs the packaged self-test in staging before moving the build or switching either Start menu shortcut. A rejected startup removes the staged build. If the test is still running after two minutes, the installer reports the retained folder and leaves the current installation unchanged. Close your open editor normally to use the new version next launch. Run the same command with `-Rollback` to exchange the current and previous versions without rebuilding. This changes the program only. Library recovery is separate.
 
 Each install retires older unchanged managed copies. Running copies are reconsidered at the next switch. Linked or altered builds, manual outputs and pre-existing versions are preserved. Keep custom shortcuts and edits in separate manual packages. Interrupted shortcuts recover from the local switch record at the next switch. A build interrupted before activation may leave an unregistered trial folder for review.
