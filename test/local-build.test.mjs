@@ -38,6 +38,7 @@ test('a failed Windows build leaves no partial install and the same output can b
     env: { ...process.env, BUILD_SCRIPT: join(source, 'Build.ps1'), BUILD_TARGET: output } });
   assert.equal(blocked.status, 1, blocked.stderr);
   assert.match(blocked.stderr, /Packaged self-test failed/);
+  assert.match(blocked.stderr, /instance-busy/);
   assert.deepEqual(await readdir(parent), []);
   const retry = build(source);
   assert.equal(retry.status, 0, retry.stderr);
