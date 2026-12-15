@@ -20,7 +20,9 @@ async function publishShort(origin, key, get) {
   const input = execFileSync(ffmpeg, ['-nostdin', '-v', 'error',
     '-f', 'lavfi', '-i', 'testsrc2=size=180x320:rate=15',
     '-f', 'lavfi', '-i', 'sine=frequency=440:sample_rate=48000',
-    '-t', '1', '-c:v', 'libx264', '-c:a', 'aac', '-movflags', 'frag_keyframe+empty_moov',
+    // Only the synthetic input needs an encoder. Keep H.264 coverage on the web
+    // suite and use native MPEG-4 on the shared LGPL Windows distribution.
+    '-t', '1', '-c:v', packagedRestore ? 'mpeg4' : 'libx264', '-c:a', 'aac', '-movflags', 'frag_keyframe+empty_moov',
     '-f', 'mp4', 'pipe:1'], { windowsHide: true, timeout: 15000 });
   const form = new FormData();
   form.set('body', 'Recovery clip');
