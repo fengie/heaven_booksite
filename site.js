@@ -269,7 +269,8 @@ const pendingRecovery = new Set(document.querySelectorAll('[data-comparison-reco
 // the newer saved revision until an explicit save returns a fresh page.
 const reviewingRecovery = pendingRecovery.size > 0;
 if (writingForms.length || pendingRecovery.size) {
-  const changed = form => form.hasAttribute('data-unsaved-composition') || ['name', 'body'].some(key => {
+  const separate = document.querySelector('[data-separate-composition]');
+  const changed = form => form === compositionForm && separate ? !separate.checked : ['name', 'body'].some(key => {
     const field = form.elements[key];
     return field.value !== field.defaultValue;
   });
@@ -285,7 +286,8 @@ if (writingForms.length || pendingRecovery.size) {
     if (!compositionForm || !changed(compositionForm)) return false;
     event.preventDefault();
     status.textContent = alternativeForms.some(changed)
-      ? 'Use “Save all three” under the combined alternative to keep all edits.'
+      ? 'Use “Save all three” under the combined alternative to keep all edits.' +
+        (separate ? ' If you reached the limit, copy the combined version elsewhere and confirm below.' : '')
       : 'Save the combined alternative first to keep your edits.';
     compositionForm.closest('details').open = true;
     return true;
@@ -343,6 +345,12 @@ if (writingForms.length || pendingRecovery.size) {
     });
   }
   if (compositionForm) {
+    if (separate) {
+      separate.closest('[data-separate-label]').hidden = false;
+      separate.checked = false;
+      compositionForm.addEventListener('input', () => { separate.checked = false; }, true);
+      separate.addEventListener('change', sync);
+    }
     const status = compositionForm.querySelector('[data-compose-status]');
     const button = compositionForm.querySelector('button[type="submit"]');
     button.setAttribute('aria-keyshortcuts', 'Control+S Meta+S');
@@ -379,6 +387,7 @@ if (writingForms.length || pendingRecovery.size) {
       }
     });
     if (saveBoth) {
+      separate?.addEventListener('change', () => { status.textContent = ''; });
       for (const pane of writingForms) {
         pane.addEventListener('input', () => { status.textContent = ''; });
       }
@@ -405,6 +414,7 @@ if (writingForms.length || pendingRecovery.size) {
   if (saveBoth && alternativeForms.length === 2) {
     saveBoth.hidden = false;
     const pairStatus = saveBoth.querySelector('[role="status"]');
+    separate?.addEventListener('change', () => { pairStatus.textContent = ''; });
     for (const pane of writingForms) pane.addEventListener('input', () => { pairStatus.textContent = ''; });
     saveBoth.addEventListener('submit', event => {
       if (protectRecovery(event, pairStatus) || protectComposition(event, pairStatus)) return;
@@ -430,6 +440,7 @@ if (writingForms.length || pendingRecovery.size) {
         feedback.textContent = '';
       };
       for (const form of writingForms) form.addEventListener('input', refresh);
+      separate?.addEventListener('change', refresh);
       window.addEventListener('pageshow', refresh);
       refresh();
       saveAll.addEventListener('submit', event => {
