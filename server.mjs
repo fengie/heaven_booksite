@@ -120,7 +120,12 @@ async function readPost(request, encodeVideo) {
     if (!encodeVideo || image.size || !description) return null;
     let clip;
     try { clip = await encodeVideo(video); }
-    catch { return { videoUnavailable: true }; }
+    catch (error) {
+      const cause = error?.code === 'ENOENT' ? 'missing' :
+        ['ENOSPC', 'EACCES', 'EPERM', 'EROFS'].includes(error?.code) ? 'storage' :
+        error?.killed ? 'interrupted' : 'encoder';
+      return { videoUnavailable: cause };
+    }
     return clip ? { body: text, alt: description, novelPath, video: clip.bytes,
       media: { bytes: clip.poster } } : null;
   }
@@ -376,7 +381,7 @@ export function createBooksite({ directory, origin, ownerToken, allowLoopbackPre
             const post = await readPost(request, encodeVideo);
             if (post?.videoUnavailable) return failure(502, 'ERROR · Video processing failed',
               'Nothing was posted. Check free space and extract the entire Booksite ZIP into a fresh folder before you retry. Text and photo posts still work.',
-              { 'X-Booksite-Post': 'video-processing-rejected' });
+              { 'X-Booksite-Post': 'video-rejected:' + post.videoUnavailable + ':' + randomUUID().replaceAll('-', '').slice(0, 12) });
             if (!post) return failure(400, 'Check your post', encodeVideo ? 'Write a text post or add one described photo (5 MB) or MP4/WebM short (32 MB). Check that the file plays and try again.' : 'Enter a caption or choose a JPEG, PNG, or WebP image up to 5 MB and describe it.');
             if (post.novelPath && !(await works()).some(work => work.path === post.novelPath)) return linkUnavailable();
             await active.publish(post.body, post.alt, post.media, post.novelPath || undefined, post.video);

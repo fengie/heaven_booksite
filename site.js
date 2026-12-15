@@ -31,7 +31,7 @@ function safeCauses(error) {
   return causes;
 }
 
-function showSaveError(feedback, action, reason, target, error, stage = 'confirmation') {
+function showSaveError(feedback, action, reason, target, error, stage = 'confirmation', video = null) {
   // A lost reply may follow a committed write. Never replay or log the payload.
   const heading = document.createElement('strong');
   heading.textContent = 'ERROR';
@@ -40,9 +40,9 @@ function showSaveError(feedback, action, reason, target, error, stage = 'confirm
   dismiss.className = 'button';
   dismiss.textContent = 'Dismiss';
   const detail = document.createElement('small');
-  const id = Array.from(crypto.getRandomValues(new Uint8Array(6)),
+  const id = video?.[2] || Array.from(crypto.getRandomValues(new Uint8Array(6)),
     byte => byte.toString(16).padStart(2, '0')).join('');
-  const causes = safeCauses(error);
+  const causes = video ? [video[1]] : safeCauses(error);
   const record = { utc: new Date().toISOString(), id, action, reason, stage, causes,
     build: typeof booksiteClientBuild === 'string' ? booksiteClientBuild : 'unknown',
     postcondition: reason === 'conflict' || reason === 'video-processing' || /^http-4/.test(reason) ? 'rejected' : 'unconfirmed',
@@ -109,11 +109,11 @@ function bindGuardedStudio() {
     result.dataset.formResult = '';
     result.dataset.saveStatus = '';
     const action = novel ? 'novel' : publishing ? 'post' : submission === bio ? 'bio' : 'cover';
-    const fail = (reason, error) => {
+    const fail = (reason, error, video) => {
       // Keep an earlier recovery link inline instead of stacking fixed alerts.
       for (const prior of guardedStudio.querySelectorAll('[data-form-result][role="alert"]'))
         prior.setAttribute('role', 'status');
-      showSaveError(result, action, reason, result.querySelector('a') || submission.querySelector('button'), error, stage);
+      showSaveError(result, action, reason, result.querySelector('a') || submission.querySelector('button'), error, stage, video);
     };
     result.setAttribute('role', 'status');
     submission.after(result);
@@ -196,10 +196,17 @@ function bindGuardedStudio() {
         setTimeout(sync, 1000);
         return;
       }
-      if (publishing && !response.redirected && response.status === 502 &&
-          response.headers.get('X-Booksite-Post') === 'video-processing-rejected') {
-        result.textContent = 'Video processing failed. Nothing was posted. Check free space and extract the full Booksite ZIP before retrying.';
-        fail('video-processing');
+      const video = publishing && !response.redirected && response.status === 502 &&
+        /^video-rejected:(missing|storage|interrupted|encoder):([a-f0-9]{12})$/.exec(response.headers.get('X-Booksite-Post'));
+      if (video) {
+        const advice = {
+          missing: 'Extract the full Booksite ZIP before retrying.',
+          storage: 'Check free space and folder permissions before retrying.',
+          interrupted: 'Try a shorter clip or reduce the resolution.',
+          encoder: 'Check that the video plays and try exporting it again.'
+        };
+        result.textContent = 'Video processing failed. Nothing was posted. ' + advice[video[1]];
+        fail('video-processing', null, video);
         return;
       }
       if (!response.redirected && [400, 403, 404, 409, 413, 503].includes(response.status)) {

@@ -71,7 +71,7 @@ test('missing video processor reports a service failure, keeps posts private and
   const publish = () => request('/studio/profile/posts', form);
   const response = await publish();
   assert.equal(response.status, 502);
-  assert.equal(response.headers.get('X-Booksite-Post'), 'video-processing-rejected');
+  assert.match(response.headers.get('X-Booksite-Post'), /^video-rejected:missing:[a-f0-9]{12}$/);
   const page = await response.text();
   assert.match(page, /ERROR.*video processing/i);
   assert.match(page, /extract.*retry/i);

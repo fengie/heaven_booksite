@@ -451,15 +451,16 @@ sealed class LibraryWindow : Form
         if (!test) core.WebResourceResponseReceived += (_, e) => {
             int status = e.Response.StatusCode;
             if (closing || !Here(e.Request.Uri) || status is < 500 or > 599) return;
-            var failure = LocalErrors.LocalResponse(new Uri(e.Request.Uri).AbsolutePath, status);
-            var detail = LocalErrors.Record(LocalErrors.Folder, failure.Action, status: status);
+            var headers = e.Response.Headers;
+            var marker = status == 502 && headers.Contains("X-Booksite-Post") ? headers.GetHeader("X-Booksite-Post") : null;
+            var failure = LocalErrors.RecordResponse(LocalErrors.Folder, new Uri(e.Request.Uri).AbsolutePath, status, marker);
             // WebView2 callbacks must return before opening a modal. Record every
             // response but show only one dialog during a burst of resource failures.
             if (requestAlert) return;
             requestAlert = true;
             BeginInvoke(() => {
                 try {
-                    if (!closing) Program.Alert(failure.Advice, detail);
+                    if (!closing) Program.Alert(failure.Advice, failure.Detail);
                 } finally { requestAlert = false; }
             });
         };

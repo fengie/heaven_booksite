@@ -138,6 +138,12 @@ if (!alert.Contains(entry.GetProperty("id").GetString()!) || entry.GetProperty("
     entry.GetProperty("error").GetString() != "IOException" || File.ReadAllText(log).Contains("private-title") ||
     File.ReadAllText(log).Contains("secret")) throw new InvalidOperationException("Unsafe or missing diagnostics.");
 var busy = LocalErrors.LocalResponse("/novels/~secret/read/one", 503);
+var rejectedVideo = LocalErrors.RecordResponse(logs, "/studio/profile/posts", 502, "video-rejected:storage:aabbcc123456");
+var videoEntry = System.Text.Json.JsonDocument.Parse(File.ReadLines(log).Last()).RootElement;
+if (!rejectedVideo.Advice.Contains("free space") || !rejectedVideo.Detail.Contains("aabbcc123456") ||
+    videoEntry.GetProperty("id").GetString() != "aabbcc123456" || videoEntry.GetProperty("error").GetString() != "storage" ||
+    LocalErrors.RecordResponse(logs, "/studio/profile/posts", 502, "video-rejected:secret:aabbcc123456").Advice.Contains("Nothing was posted") ||
+    File.ReadAllText(log).Contains("secret")) throw new InvalidOperationException("Unsafe video diagnostics.");
 var damagedBook = LocalErrors.LocalResponse("/novels/~secret", 500);
 if (busy.Action != BooksiteAction.OfflineRead || !busy.Advice.Contains("folder access") ||
     damagedBook.Action != BooksiteAction.OfflineRead || !damagedBook.Advice.Contains("same edition") ||
