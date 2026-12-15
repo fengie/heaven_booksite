@@ -6,10 +6,18 @@ import { execFileSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createProfile } from '../profile.mjs';
+import { videoFailureCause } from '../server.mjs';
 import { desktopDrive } from '../local-app/drive.mjs';
 import { mkdtemp, readdir, rm } from 'node:fs/promises';
 import { startLocal } from '../local-app/local.mjs';
 import { DRIVE_READONLY } from '../document-sources/google-authorization.mjs';
+
+test('a missing temporary output is distinct from a missing encoder', () => {
+  for (const syscall of ['open', 'rmdir', 'unlink'])
+    assert.equal(videoFailureCause({ code: 'ENOENT', syscall, path: 'clip.webm' }), 'storage');
+  assert.equal(videoFailureCause({ killed: true }), 'interrupted');
+  assert.equal(videoFailureCause({ code: 1 }), 'encoder');
+});
 
 test('failed post serialization removes only the new clip', async t => {
   const root = await mkdtemp(join(tmpdir(), 'booksite-fail-'));

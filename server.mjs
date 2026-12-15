@@ -97,6 +97,12 @@ async function readFields(request, limit = maxBodyBytes) {
   return bytes ? new URLSearchParams(bytes.toString('utf8')) : null;
 }
 
+export function videoFailureCause(error) {
+  if (error?.code === 'ENOENT' && error.syscall?.startsWith('spawn ')) return 'missing';
+  if (['ENOENT', 'ENOSPC', 'EACCES', 'EPERM', 'EROFS'].includes(error?.code)) return 'storage';
+  return error?.killed ? 'interrupted' : 'encoder';
+}
+
 async function readPost(request, encodeVideo) {
   const contentType = request.headers['content-type'];
   if (contentType?.split(';')[0] !== 'multipart/form-data') return null;
@@ -121,10 +127,7 @@ async function readPost(request, encodeVideo) {
     let clip;
     try { clip = await encodeVideo(video); }
     catch (error) {
-      const cause = error?.code === 'ENOENT' ? 'missing' :
-        ['ENOSPC', 'EACCES', 'EPERM', 'EROFS'].includes(error?.code) ? 'storage' :
-        error?.killed ? 'interrupted' : 'encoder';
-      return { videoUnavailable: cause };
+      return { videoUnavailable: videoFailureCause(error) };
     }
     return clip ? { body: text, alt: description, novelPath, video: clip.bytes,
       media: { bytes: clip.poster } } : null;
