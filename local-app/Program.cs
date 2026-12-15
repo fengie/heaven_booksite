@@ -536,17 +536,19 @@ sealed class LibraryWindow : Form
                 if (!e.IsSuccess) throw new IOException();
                 // The self-test always uses a fresh directory. Exercise real forms and HTTP writes.
                 // Reopen the saved chapter in a fresh browser on the second launch.
-                int step = recoveryCopy ? 4 : pages++;
+                int step = (recoveryCopy ? 4 : 0) + pages++;
                 testStage = step switch {
                     0 => "local-owner", 1 => "studio", 2 => "create-novel", 3 => "edit-chapter",
-                    4 => recoveryCopy ? "restore-reader" : "read-chapter", _ => "unexpected-page"
+                    4 => recoveryCopy ? "restore-reader" : "read-chapter",
+                    5 => "restore-private-draft", _ => "unexpected-page"
                 };
                 string script = step switch {
                     0 => "document.querySelector(\"form[action='/studio/local-owner'] button\").click()",
                     1 => "if(!document.querySelector(\"form[action='/account/sign-out']\")) throw Error();document.querySelector(\"a[href='/studio/novels']\").click()",
                     2 => "const f=document.querySelector('form'); f.elements.slug.value='demo'; f.elements.title.value='Offline story'; f.requestSubmit()",
                     3 => "const f=document.querySelector('[data-chapter-editor]'); f.elements.slug.value='first'; f.elements.title.value='Opening'; f.elements.body.value='Saved offline'; f.elements.body.dispatchEvent(new Event('input',{bubbles:true}))",
-                    4 => "if(!document.querySelector('[data-reader]')?.innerText.includes('Saved offline')) throw Error()",
+                    4 => "const text=document.querySelector('[data-reader]')?.innerText; if(!text?.includes('Saved offline') || text.includes('Unpublished revision')) throw Error()",
+                    5 => "const f=document.querySelector('[data-chapter-editor]'); if(f.elements.slug.value !== 'first' || f.elements.body.value !== 'Unpublished revision') throw Error()",
                     _ => throw new IOException()
                 };
                 var result = await core.ExecuteScriptAsync("(()=>{" + script + ";return true})()");
@@ -578,16 +580,37 @@ sealed class LibraryWindow : Form
                         })()
                         """);
                     if (publish != "true") throw new IOException();
-                    for (int i = 0; i < 100; i++) {
-                        if (await core.ExecuteScriptAsync("!!document.querySelector(\"a[href='/novels/demo/read/first']\")") == "true") {
-                            Go("/novels/demo/read/first");
-                            return;
+                    async Task WaitForPage(string check)
+                    {
+                        for (int i = 0; i < 100; i++) {
+                            if (await core.ExecuteScriptAsync(check) == "true") return;
+                            await Task.Delay(100);
                         }
-                        await Task.Delay(100);
+                        throw new TimeoutException();
                     }
-                    throw new IOException();
+                    await WaitForPage("!!document.querySelector(\"a[href='/novels/demo/read/first']\")");
+                    // A later Save draft must survive recovery without changing the reader's edition.
+                    testStage = "save-private-draft";
+                    var draft = await core.ExecuteScriptAsync("""
+                        (() => {
+                          const f = document.querySelector('[data-chapter-editor]');
+                          if (f.elements.slug.value !== 'first' || !f.elements.revision.value) return false;
+                          f.elements.body.value = 'Unpublished revision';
+                          f.elements.body.dispatchEvent(new Event('input', { bubbles: true }));
+                          f.requestSubmit(f.querySelector('[value=draft]'));
+                          return true;
+                        })()
+                        """);
+                    if (draft != "true") throw new IOException();
+                    await WaitForPage("document.querySelector('main .notice[role=status]')?.innerText.trim() === 'Draft saved.'");
+                    Go("/novels/demo/read/first");
+                    return;
                 }
-                if (step == 4) { Environment.ExitCode = 0; Close(); }
+                if (step == 4 && recoveryCopy) {
+                    Go("/studio/novels/demo?chapter=first");
+                    return;
+                }
+                if (step == 4 || step == 5) { Environment.ExitCode = 0; Close(); }
             } catch (Exception error) { Fail("Self-test failed.", error); }
         };
     }
