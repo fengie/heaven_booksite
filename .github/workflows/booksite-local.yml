@@ -15,9 +15,10 @@ jobs:
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73
         with:
           global-json-file: desktop/global.json
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '22'
+          package-manager-cache: false
       - run: npm ci --ignore-scripts
       - name: Build, extract and launch the complete local editor
         shell: pwsh
@@ -65,15 +66,21 @@ jobs:
           tag="local-$GITHUB_SHA"
           zip=BooksiteLocal-win-x64.zip
           test "$(gh api "repos/$GH_REPO/commits/main" --jq .sha)" = "$GITHUB_SHA"
-          if ! gh release view "$tag" >/dev/null 2>&1; then
+          if ! gh release view "$tag" >/dev/null 2>lookup.log; then
+            grep -Fxq 'release not found' lookup.log || { cat lookup.log >&2; exit 1; }
+            test "$(gh api "repos/$GH_REPO/commits/main" --jq .sha)" = "$GITHUB_SHA"
             gh release create "$tag" --target "$GITHUB_SHA" --latest \
               --title "Booksite Local · Windows x64 · ${GITHUB_SHA:0:8}" \
               --notes "Download **$zip**, extract everything into a new folder and open **BooksiteLocal.exe**. Close older copies first. The studio and library run locally. No server or account setup. Requires Microsoft Edge WebView2. Playtest build, no Authenticode signature. Back up your library before switching versions. Source $GITHUB_SHA." \
               "$zip" SHA256SUMS.txt
           fi
+          test "$(gh api "repos/$GH_REPO/git/ref/tags/$tag" --jq .object.sha)" = "$GITHUB_SHA"
           gh api "repos/$GH_REPO/releases/latest" > latest.json
           jq -e --arg tag "$tag" --arg sha "$GITHUB_SHA" --arg zip "$zip" --arg digest "sha256:$(sha256sum "$zip" | cut -d' ' -f1)" '
             .tag_name == $tag and .target_commitish == $sha and
             any(.assets[]; .name == $zip and .state == "uploaded" and .digest == $digest)' latest.json
           curl -fsSL --retry 3 "https://github.com/$GH_REPO/releases/latest/download/$zip" -o received.zip
           cmp "$zip" received.zip
+          curl -fsSL --retry 3 "https://github.com/$GH_REPO/releases/latest/download/SHA256SUMS.txt" -o received.txt
+          cmp SHA256SUMS.txt received.txt
+          test "$(gh api "repos/$GH_REPO/commits/main" --jq .sha)" = "$GITHUB_SHA"

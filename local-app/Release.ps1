@@ -54,8 +54,21 @@ $received = Join-Path $dir 'Extracted playtest'
 [IO.Compression.ZipFile]::ExtractToDirectory($zip,$received)
 & "$received\runtime\ffmpeg.exe" -hide_banner -version | Select-Object -First 1
 if ($LASTEXITCODE) { throw 'Extracted encoder failed' }
-$test = Start-Process -FilePath "$received\BooksiteLocal.exe" -ArgumentList '--self-test' -WorkingDirectory $received -WindowStyle Hidden -PassThru
-if (!$test.WaitForExit(120000) -or $test.ExitCode -ne 0) { throw 'Extracted Booksite Local failed startup' }
+$info = [Diagnostics.ProcessStartInfo]::new("$received\BooksiteLocal.exe", '--self-test')
+$info.WorkingDirectory = $received
+$info.UseShellExecute = $false
+$info.WindowStyle = 'Hidden'
+$info.RedirectStandardError = $true
+$test = [Diagnostics.Process]::Start($info)
+try {
+  $diagnostics = $test.StandardError.ReadToEndAsync()
+  if (!$test.WaitForExit(120000)) { throw 'ERROR Extracted Booksite Local timed out. Check for an active test before retrying.' }
+  if ($test.ExitCode -ne 0) {
+    $stage = 'no stage reported'
+    if ($diagnostics.Wait(3000) -and $diagnostics.Result -cmatch '(?m)^BOOKSITE_TEST_ERROR ([a-z0-9-]+ 0x[A-F0-9]{8})\r?$') { $stage = $Matches[1] }
+    throw "ERROR Extracted Booksite Local failed startup at $stage (exit $($test.ExitCode)). Check the extracted package."
+  }
+} finally { $test.Dispose() }
 $hash = (Get-FileHash $zip).Hash.ToLowerInvariant()
 "$hash  BooksiteLocal-win-x64.zip" | Set-Content "$dir\SHA256SUMS.txt" -Encoding ascii
 Write-Output "Extracted playtest passed for $sha $hash"

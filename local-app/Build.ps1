@@ -49,6 +49,7 @@ try {
     # Keep the test WebView profile and library in this invocation's scratch space.
     $info = [Diagnostics.ProcessStartInfo]::new($exe, '--self-test')
     $info.UseShellExecute = $false
+    $info.RedirectStandardError = $true
     $info.WorkingDirectory = $dest
     $info.WindowStyle = 'Hidden'
     $info.EnvironmentVariables['TEMP'] = $build
@@ -59,11 +60,16 @@ try {
     [IO.File]::WriteAllText($marker, $leaf)
     $check = [Diagnostics.Process]::Start($info)
     try {
+      $diagnostics = $check.StandardError.ReadToEndAsync()
       if (!$check.WaitForExit(120000)) {
         $probeRunning = $true
         throw "Startup check timed out. Existing installation unchanged. Retained active staging folder $build."
       }
-      if ($check.ExitCode -ne 0) { throw 'Packaged self-test failed.' }
+      if ($check.ExitCode -ne 0) {
+        $stage = 'no stage reported'
+        if ($diagnostics.Wait(3000) -and $diagnostics.Result -cmatch '(?m)^BOOKSITE_TEST_ERROR ([a-z0-9-]+ 0x[A-F0-9]{8})\r?$') { $stage = $Matches[1] }
+        throw "Packaged self-test failed. ERROR $stage (exit $($check.ExitCode)). Check this step before retrying."
+      }
     } finally { $check.Dispose() }
     if ([IO.File]::ReadAllText($marker) -ne $leaf) { throw 'Self-test changed an unrelated directory.' }
     $left = @(Get-ChildItem -LiteralPath $build -Directory -Force -Filter 'booksite-check-*')

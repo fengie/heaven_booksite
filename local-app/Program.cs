@@ -6,6 +6,14 @@ using Microsoft.VisualBasic;
 
 internal static class Program
 {
+    // Only fixed stage labels and numeric codes may cross the packaged test boundary.
+    internal static void TestFailure(string stage, Exception? error = null)
+    {
+        Environment.ExitCode = 1;
+        if (Console.IsErrorRedirected)
+            Console.Error.WriteLine($"BOOKSITE_TEST_ERROR {stage} 0x{error?.HResult ?? 0:X8}");
+    }
+
     internal static void Report(BooksiteAction action, string message, Exception? cause = null, int? status = null)
     {
         var detail = LocalErrors.Record(LocalErrors.Folder, action, cause, status);
@@ -82,7 +90,7 @@ internal static class Program
         string name = "Local\\HeavenBooksiteLocal" + (test || probe ? "-test" : separate ? "-recovery" : "");
         using var instance = new Mutex(true, name, out var first);
         if (probe || !first) {
-            if (test || first) { Environment.ExitCode = 1; return; }
+            if (test || first) { TestFailure("instance-busy"); return; }
             if (restore && !separate) {
                 MessageBox.Show("Close Booksite before restoring a library.", "Booksite");
                 return;
@@ -165,7 +173,7 @@ internal static class Program
                 using var restored = new LibraryWindow(profile, LibraryBackup.ResumeCopy(profile.FullName));
                 Application.Run(restored);
                 if (!Directory.Exists(Path.Combine(copy, "Browser")) ||
-                    !LibraryBackup.Compare(backup, profile.FullName).Matches) Environment.ExitCode = 1;
+                    !LibraryBackup.Compare(backup, profile.FullName).Matches) TestFailure("restore-compare");
             }
         } finally {
             if (scratch != null) CleanTestLibrary(scratch);
@@ -186,7 +194,7 @@ internal static class Program
                 if (attempt < 9) Thread.Sleep(250);
             }
         }
-        Environment.ExitCode = 1;
+        TestFailure("profile-cleanup");
     }
 }
 
@@ -304,7 +312,8 @@ sealed class LibraryWindow : Form
                 }
             } catch (Exception error) {
                 Environment.ExitCode = 1;
-                if (!test) Program.Report(BooksiteAction.Backup, "Backup failed. Your library is still in place. Check the drive and free space. Keep any .partial folders private.", error);
+                if (test) Program.TestFailure("shutdown-backup", error);
+                else Program.Report(BooksiteAction.Backup, "Backup failed. Your library is still in place. Check the drive and free space. Keep any .partial folders private.", error);
             } finally { backend.Dispose(); }
         };
     }
@@ -371,12 +380,16 @@ sealed class LibraryWindow : Form
     void Go(string path) => web.CoreWebView2.Navigate(Origin + path);
     bool Here(string url) => Uri.TryCreate(url, UriKind.Absolute, out var u) &&
         u.GetLeftPart(UriPartial.Authority) == Origin && u.UserInfo == "";
+    string testStage = "service-start";
     void Fail(string reason, Exception? error = null, BooksiteAction action = BooksiteAction.Start)
     {
         if (closing) return;
         Environment.ExitCode = 1;
         if (!test) Program.Report(action, reason, error);
-        if (test) closing = true;
+        if (test) {
+            Program.TestFailure(action == BooksiteAction.Service ? "backend-exited" : testStage, error);
+            closing = true;
+        }
         Close();
     }
     async Task Start()
@@ -409,6 +422,7 @@ sealed class LibraryWindow : Form
                 if (!ushort.TryParse(line, out var port) || port == 0) throw new IOException();
                 Origin = $"http://127.0.0.1:{port}";
             }
+            testStage = "webview-start";
             await web.EnsureCoreWebView2Async(await CoreWebView2Environment.CreateAsync(null, Path.Combine(root, "Browser")));
             // The local origin survives upgrades. Drop only this app's cached
             // responses, preserving reading progress, browser storage and login.
@@ -501,6 +515,7 @@ sealed class LibraryWindow : Form
         if (test) core.NavigationCompleted += async (_, e) => {
             try {
                 if (refusedPort != null) {
+                    testStage = "navigation-error";
                     refusedPort.Dispose();
                     refusedPort = null;
                     var log = Path.Combine(root, "TestLogs", "errors.jsonl");
@@ -517,10 +532,15 @@ sealed class LibraryWindow : Form
                     Go("/local");
                     return;
                 }
+                testStage = recoveryCopy ? "restore-reader" : $"navigation-{pages}";
                 if (!e.IsSuccess) throw new IOException();
                 // The self-test always uses a fresh directory. Exercise real forms and HTTP writes.
                 // Reopen the saved chapter in a fresh browser on the second launch.
                 int step = recoveryCopy ? 4 : pages++;
+                testStage = step switch {
+                    0 => "local-owner", 1 => "studio", 2 => "create-novel", 3 => "edit-chapter",
+                    4 => recoveryCopy ? "restore-reader" : "read-chapter", _ => "unexpected-page"
+                };
                 string script = step switch {
                     0 => "document.querySelector(\"form[action='/studio/local-owner'] button\").click()",
                     1 => "if(!document.querySelector(\"form[action='/account/sign-out']\")) throw Error();document.querySelector(\"a[href='/studio/novels']\").click()",
@@ -533,6 +553,7 @@ sealed class LibraryWindow : Form
                 if (result != "true") throw new IOException();
                 if (step == 3) {
                     // A second process must restore this editor, including unsaved text.
+                    testStage = "return-to-editor";
                     WindowState = FormWindowState.Minimized;
                     if (WindowState != FormWindowState.Minimized) throw new IOException();
                     using var second = Process.Start(new ProcessStartInfo(Environment.ProcessPath!, "--self-test-return") {
@@ -543,9 +564,11 @@ sealed class LibraryWindow : Form
                     if (second.ExitCode != 0 || WindowState == FormWindowState.Minimized || pages != 4)
                         throw new IOException();
                     // Closing the native window must leave a cancelled edit intact.
+                    testStage = "cancel-close";
                     Environment.ExitCode = 1;
                     Close();
                     if (!await cancelledDraftClose.Task.WaitAsync(TimeSpan.FromSeconds(6))) throw new IOException();
+                    testStage = "publish-chapter";
                     var publish = await core.ExecuteScriptAsync("""
                         (() => {
                           const f = document.querySelector('[data-chapter-editor]');
@@ -565,7 +588,7 @@ sealed class LibraryWindow : Form
                     throw new IOException();
                 }
                 if (step == 4) { Environment.ExitCode = 0; Close(); }
-            } catch { Fail("Self-test failed."); }
+            } catch (Exception error) { Fail("Self-test failed.", error); }
         };
     }
     static Uri? Address(string message, string initial)
