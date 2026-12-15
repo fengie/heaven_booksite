@@ -94,3 +94,9 @@ The motion examples and variant ranking live in Heaven Toolbox under tools/knowl
 When an ERROR dialog appears, keep unsaved edits open and use the recovery advice shown. Match the reference to a line in %LOCALAPPDATA%\Heaven\BooksiteLogs\errors.jsonl. The previous log ends in .1. Rotation occurs at 1 MiB. A log write failure is shown in the dialog itself. These diagnostics stay outside the library and its backups.
 
 The desktop launcher records the time in UTC, a random reference, the operation, and available exception type, numeric code or local HTTP 5xx status. It omits exception messages, manuscript text, URLs, paths and credentials. A burst of local server failures shares one open alert. Cancel, normal empty results and unsaved edit confirmations are separate from failures. If archive discovery is incomplete, check permissions and keep the originals. You can still select a readable archive or browse to a trusted backup.
+
+## Local accounts
+
+Choose **Account → Create account** in a new library. Sign in with the username and password on this Windows profile. Usernames ignore case. **Account → Manage novels** opens member novels. **Write** and **Google Drive** use the device owner's separate studio. Connecting Drive requires a Google Desktop client JSON and browser consent. It does not synchronize members or libraries.
+
+For lost access choose **Account → Reset access**. The device owner can replace a password with a one-time-displayed access key. Save that key privately and use it in the password field. A local account does not protect the library from the Windows user. Use separate Windows profiles for separate trusted device owners. Hosted sites retain their invitation policy.

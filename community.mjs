@@ -1,3 +1,5 @@
+import { promisify } from 'node:util';
+import { scrypt } from 'node:crypto';
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { link, mkdir, readFile, readdir, rename, rm, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -5,6 +7,11 @@ import { join } from 'node:path';
 export const memberHandle = /^[a-z][a-z0-9-]{2,31}$/;
 export const commentId = /^[0-9]{13}-[a-f0-9]{16}$/;
 const sha = value => createHash('sha256').update(value).digest('hex');
+const derive = promisify(scrypt);
+async function passwordHash(password, salt = randomBytes(16).toString('hex')) {
+  const bytes = await derive(password, salt, 32, { N: 131072, r: 8, p: 1, maxmem: 160 * 1024 * 1024 });
+  return 'scrypt-v1:' + salt + ':' + bytes.toString('hex');
+}
 const lifespan = 12 * 60 * 60;
 const idleMs = 30 * 60 * 1000;
 const touchIntervalMs = 60 * 1000;
@@ -38,7 +45,7 @@ async function persist(directory, name, value, replace = false) {
   }
 }
 
-export function createCommunity(directory, ownerToken, secure, { now = Date.now } = {}) {
+export function createCommunity(directory, ownerToken, secure, { now = Date.now, localEdition = false } = {}) {
   const root = join(directory, '.community');
   const accounts = join(root, 'accounts');
   const sessions = join(root, 'sessions');
@@ -111,6 +118,16 @@ export function createCommunity(directory, ownerToken, secure, { now = Date.now 
       const account = await lookup(handle);
       return account && !account.suspended ? publicMember(account) : null;
     },
+    async register(name, password) {
+      const handle = name.toLowerCase();
+      if (!localEdition || !key || !memberHandle.test(handle) || handle === owner.handle ||
+          /^(con|prn|aux|nul|com\d|lpt\d)$/.test(handle) ||
+          typeof password !== 'string' || [...password].length < 12 || password.length > 128) return false;
+      return writeRecord('local-password', async () => {
+        if (await lookup(handle)) return false;
+        return persist(accounts, handle, { handle, name, keyHash: await passwordHash(password) });
+      });
+    },
     async invite(handle, name) {
       if (!key || typeof handle !== 'string' || !memberHandle.test(handle) || handle === owner.handle) return null;
       const accessKey = randomBytes(24).toString('base64url');
@@ -138,10 +155,13 @@ export function createCommunity(directory, ownerToken, secure, { now = Date.now 
     },
     async authenticate(handle, accessKey, previousCookie) {
       if (!key || typeof handle !== 'string' || !memberHandle.test(handle) ||
-          typeof accessKey !== 'string' || !/^[a-zA-Z0-9_-]{32,128}$/.test(accessKey)) return null;
+          typeof accessKey !== 'string' || !accessKey || accessKey.length > 128) return null;
       const account = await lookup(handle);
       const expected = account?.keyHash ?? '0'.repeat(64);
-      if (!matches(sha(accessKey), expected) || !account || account.suspended) return null;
+      const salt = localEdition && /^scrypt-v1:([a-f0-9]{32}):[a-f0-9]{64}$/.exec(expected);
+      if (!salt && !/^[a-zA-Z0-9_-]{32,128}$/.test(accessKey)) return null;
+      const candidate = salt ? await writeRecord('local-password', () => passwordHash(accessKey, salt[1])) : sha(accessKey);
+      if (!matches(candidate, expected) || !account || account.suspended) return null;
       return writeRecord('session-capacity', async () => {
         const time = now();
         if (time >= nextSweep) await sweepSessions(time);

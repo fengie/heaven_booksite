@@ -11,7 +11,7 @@ import { createSignInLimit } from './sign-in-limit.mjs';
 import { createProfile, imageForPost, maxImageBytes, postId } from './profile.mjs';
 import { chapterReviewSnapshot, isChapterPlan, createLibrary, createNovelCatalog, editionDigest, validAlternativeId, validEditionDigest, validSlug, worldbuildingKinds } from './store.mjs';
 import { draftPreview, editNovelDetails, editProfilePost, home, index, inviteStudio, layout, installApp, novelShelf, novelStudio, ordered, profilePage,
-  profilePost, profileStudio, reader, signInPage, sitemap, studio, studioAlternatives, studioAlternativeHistory, studioEditions, studioManuscriptImport,
+  profilePost, profileStudio, reader, registerPage, signInPage, sitemap, studio, studioAlternatives, studioAlternativeHistory, studioEditions, studioManuscriptImport,
   studioConflict, studioWorldbuilding, title } from './view.mjs';
 
 const maxBodyBytes = 2 * 1024 * 1024;
@@ -232,7 +232,7 @@ export function createBooksite({ directory, origin, ownerToken, allowLoopbackPre
     return items;
   }
   const navigation = { shorts: Boolean(encodeVideo), author: urlLink(links.author), patreon: urlLink(links.patreon), accounts: Boolean(ownerToken),
-    guestBrowsing: accessMode === 'guest' };
+    localEdition, guestBrowsing: accessMode === 'guest' };
   if (ownerToken && !/^[a-zA-Z0-9_-]{32,128}$/.test(ownerToken))
     throw Error('The owner token must contain 32–128 URL-safe characters.');
   const expected = ownerToken ? digest('owner:' + ownerToken) : null;
@@ -255,7 +255,7 @@ export function createBooksite({ directory, origin, ownerToken, allowLoopbackPre
     throw Error('Direct ingress requires an HTTPS app mode and a private studio origin.');
   const accessHeaders = appOnly ? { ...noStore, 'X-Robots-Tag': 'noindex, nofollow' } : {};
   const bulkImport = createBulkWorkspace({ ...googleDrive, origin: (privateStudio ?? publicOrigin)?.origin });
-  const community = createCommunity(directory, ownerToken, Boolean(publicOrigin));
+  const community = createCommunity(directory, ownerToken, Boolean(publicOrigin), { localEdition });
   const signInLimit = createSignInLimit();
   let activePostUploads = 0;
   const novelVisible = async novel => !novel.owner || Boolean(await community.member(novel.owner));
@@ -866,7 +866,8 @@ export function createBooksite({ directory, origin, ownerToken, allowLoopbackPre
         if (route === '/studio/accounts') {
           if (reading) return send(200, inviteStudio(navigation), noStore);
           const form = await readFields(request, 2048);
-          const handle = form?.getAll('handle').length === 1 ? form.get('handle') : '';
+          const input = form?.getAll('handle').length === 1 ? form.get('handle') : '';
+          const handle = localEdition ? input.trim().toLowerCase() : input;
           const name = form?.getAll('name').length === 1 ? form.get('name').trim() : '';
           const intent = form?.getAll('intent').length === 1 ? form.get('intent') : '';
           const reset = intent === 'reset';
@@ -901,6 +902,28 @@ export function createBooksite({ directory, origin, ownerToken, allowLoopbackPre
         if (!person || person.handle === 'owner') return failure(401, 'Sign in as a member', 'Open your member account before editing.');
         return await profileEditor(memberProfile(person.handle), '/account/profile', person);
       }
+      if (localEdition && route === '/account/create') {
+        const show = (status, message) => send(status, registerPage(navigation, message), noStore);
+        if (reading) return show(200);
+        if (!writing || !sameOrigin) return failure(403, 'Request refused', 'Create your account from this app.');
+        const form = await readFields(request, 4096);
+        const field = name => form?.getAll(name).length === 1 ? form.get(name) : '';
+        const name = field('handle').trim();
+        const handle = name.toLowerCase();
+        const password = field('key');
+        if (!/^[a-zA-Z][a-zA-Z0-9-]{2,31}$/.test(name) || /^(owner|con|prn|aux|nul|com[0-9]|lpt[0-9])$/.test(handle))
+          return show(400, 'Choose another username. Start with a letter and use 3–32 letters, digits or hyphens.');
+        if ([...password].length < 12 || password.length > 128)
+          return show(400, 'Use a password of 12–128 characters.');
+        if (password !== field('confirm')) return show(400, 'Passwords do not match. Please enter them again.');
+        if (signInLimit.attempt(handle)) return show(429, 'Too many attempts. Wait five minutes and try again.');
+        if (!await community.register(name, password))
+          return show(409, 'That username is already in this library. Sign in or choose another.');
+        const cookie = await community.authenticate(handle, password, request.headers.cookie);
+        if (!cookie) return show(503, 'Account created. Sign in again to start a session.');
+        signInLimit.accepted(handle);
+        return send(303, '', { ...noStore, 'Set-Cookie': cookie, Location: '/account' });
+      }
       if (route === '/account' || route === '/account/sign-out') {
         if (!community.enabled) return failure(404, 'Page not found', 'This site is serving the reader.');
         if (reading && route === '/account') return send(200, signInPage(await member(), navigation), noStore);
@@ -909,15 +932,16 @@ export function createBooksite({ directory, origin, ownerToken, allowLoopbackPre
           return failure(403, 'Request refused', 'Sign in from this site.');
         if (route === '/account/sign-out')
           return send(303, '', { ...noStore, 'Set-Cookie': await community.endSession(request.headers.cookie), Location: '/account' });
-        const form = await readFields(request, 2048);
-        const handle = form?.getAll('handle').length === 1 ? form.get('handle') : '';
+        const form = await readFields(request, localEdition ? 4096 : 2048);
+        const input = form?.getAll('handle').length === 1 ? form.get('handle') : '';
+        const handle = localEdition ? input.trim().toLowerCase() : input;
         const key = form?.getAll('key').length === 1 ? form.get('key') : '';
         const retryAfter = signInLimit.attempt(memberHandle.test(handle) ? handle : '');
         if (retryAfter) return failure(429, 'Try again later', 'Too many sign-in attempts. Wait before trying again.',
           { 'Retry-After': String(retryAfter) });
         const cookie = handle === 'owner' && !ownerHost ? null :
           await community.authenticate(handle, key, request.headers.cookie);
-        if (!cookie) return failure(401, 'Sign-in failed', 'Check the handle and access key.');
+        if (!cookie) return failure(401, 'Sign-in failed', localEdition ? 'Check the username and password or access key. Open My library → Invite reader to reset access.' : 'Check the handle and access key.');
         signInLimit.accepted(handle);
         return send(303, '', { ...noStore, 'Set-Cookie': cookie, Location: '/account' });
       }

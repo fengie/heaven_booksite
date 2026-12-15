@@ -686,3 +686,41 @@ test('native ' + mode + ' uses a separate loopback listener and device key', { t
   child.stdin.end();
   assert.equal((await exited)[0], 0);
 });
+
+test('local registration rejects cross-origin, duplicates and wrong passwords without replacing access', async t => {
+  const home = await mkdtemp(join(tmpdir(), 'booksite-account-'));
+  const key = randomBytes(32).toString('hex');
+  const { server, origin } = await startLocal(home, key);
+  t.after(async () => {
+    await new Promise(resolve => server.close(resolve));
+    await rm(home, { recursive: true, force: true });
+  });
+  const password = randomBytes(12).toString('hex') + '!';
+  const fields = { handle: 'SampleUser', key: password, confirm: password };
+  const post = (data, path = '/account/create', source = origin) => fetch(origin + path, {
+    method: 'POST', headers: { 'x-booksite-device': key, origin: source },
+    redirect: 'manual', body: new URLSearchParams(data)
+  });
+  assert.equal((await post(fields, undefined, 'https://other.invalid')).status, 403);
+  assert.equal((await post({ ...fields, handle: 'Owner' })).status, 400);
+  assert.equal((await post({ ...fields, confirm: 'wrong' })).status, 400);
+  assert.equal((await post({ ...fields, key: 'short', confirm: 'short' })).status, 400);
+  const created = await post(fields);
+  assert.equal(created.status, 303);
+  assert.match(created.headers.get('set-cookie'), /HttpOnly/);
+  const saved = await readFile(join(home, 'Library', '.community', 'accounts', 'sampleuser.json'), 'utf8');
+  assert.ok(!saved.includes(password));
+  assert.match(JSON.parse(saved).keyHash, /^scrypt-v1:/);
+  assert.equal((await post({ handle: 'sampleuser', key: password+'x', confirm: password+'x' })).status, 409);
+  assert.equal((await post({ ...fields, key: password+'x' }, '/account')).status, 401);
+  const login = await post(fields, '/account');
+  assert.equal(login.status, 303);
+  const cookie = login.headers.get('set-cookie').split(';')[0];
+  const reset = await post({ handle: fields.handle, intent: 'reset' }, '/studio/accounts');
+  assert.equal(reset.status, 201);
+  const accessKey = /<code>([a-zA-Z0-9_-]{32})<\/code>/.exec(await reset.text())[1];
+  const profile = await fetch(origin + '/account/profile', { headers: { 'x-booksite-device': key, cookie } });
+  assert.equal(profile.status, 401);
+  assert.equal((await post(fields, '/account')).status, 401);
+  assert.equal((await post({ handle: fields.handle, key: accessKey }, '/account')).status, 303);
+});
