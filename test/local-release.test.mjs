@@ -9,6 +9,10 @@ test('main verification carries the local editor through public download readbac
   assert.match(local,/needs: package\s+if: github.event_name == 'push' && github.ref == 'refs\/heads\/main'/);
   assert.match(local,/actions\/attest@/);
   assert.match(local,/cmp "\$zip" received.zip/);
+  assert.ok(local.includes("grep -Fxq 'release not found' lookup.log ||"));
+  assert.ok(local.includes('git/ref/tags/$tag'));
+  assert.ok(local.includes('cmp SHA256SUMS.txt received.txt'));
+  assert.equal(local.match(/commits\/main/g)?.length,3);
   const file='BooksiteLocal-win-x64.zip';
   assert.ok(read('README.md').includes('releases/latest/download/'+file));
   assert.ok(local.includes('zip='+file));
