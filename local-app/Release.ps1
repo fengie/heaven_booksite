@@ -10,11 +10,15 @@ $encoder = Join-Path $dir 'encoder'
 [IO.Compression.ZipFile]::ExtractToDirectory((Resolve-Path -LiteralPath $EncoderZip).Path,$encoder)
 $bundle = Join-Path $encoder 'ffmpeg-n9.1-34-g0cad0744d7-win64-lgpl-shared-9.1'
 $old = $env:PATH
+Push-Location "$PSScriptRoot/../desktop"
 try {
+  $pin = (Get-Content global.json -Raw | ConvertFrom-Json).sdk.version
+  if ((dotnet --version) -cne $pin) { throw "Expected desktop SDK $pin" }
   $env:PATH = "$bundle\bin;$old"
+  & "$PSScriptRoot\Build.ps1" -TestOnly
   $app = Join-Path $dir 'app'
   & "$PSScriptRoot\Build.ps1" -Output $app -VerifyStartup
-} finally { $env:PATH = $old }
+} finally { $env:PATH = $old; Pop-Location }
 $runtime = Join-Path $app 'runtime'
 Copy-Item "$bundle\bin\*.dll" $runtime
 Copy-Item "$bundle\LICENSE.txt" "$runtime\FFmpeg-LICENSE.txt"
