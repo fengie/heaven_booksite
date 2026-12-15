@@ -248,20 +248,27 @@ sealed class LibraryWindow : Form
         Controls.Add(bar);
         bar.Items.Add("← Back", null, (_, _) => { if (web.CanGoBack) web.GoBack(); });
         bar.Items.Add("My library", null, (_, _) => Go("/local"));
-        bar.Items.Add("Write", null, (_, _) => Go("/studio/novels"));
-        bar.Items.Add("Read", null, (_, _) => Go("/novels"));
-        bar.Items.Add("My profile", null, (_, _) => Go("/studio/profile"));
-        bar.Items.Add("Account", null, (_, _) => Go("/account"));
-        bar.Items.Add("Google Drive", null, (_, _) => Go("/local/drive"));
-        bar.Items.Add("Open book", null, async (_, _) => await Import(false));
-        bar.Items.Add("Download URL", null, async (_, _) => await Import(true));
-        bar.Items.Add("Online", null, (_, _) => OpenOnline());
-        bar.Items.Add("Storage", null, (_, _) => {
+        bar.Items.Add(new ToolStripSeparator());
+        var write = new ToolStripSplitButton("Write") { ToolTipText = "Open the writing studio" };
+        write.ButtonClick += (_, _) => Go("/studio/novels");
+        write.DropDownItems.Add("Manage novels", null, (_, _) => Go("/studio/novels"));
+        write.DropDownItems.Add("Edit author profile", null, (_, _) => Go("/studio/profile"));
+        bar.Items.Add(write);
+        var add = new ToolStripDropDownButton("Add books");
+        add.DropDownItems.Add("Open book file...", null, async (_, _) => await Import(false));
+        add.DropDownItems.Add("Download from URL...", null, async (_, _) => await Import(true));
+        add.DropDownItems.Add("Google Drive", null, (_, _) => Go("/local/drive"));
+        bar.Items.Add(add);
+        var device = new ToolStripDropDownButton("Device");
+        bar.Items.Add(device);
+        device.DropDownItems.Add("Open online site...", null, (_, _) => OpenOnline());
+        device.DropDownItems.Add("Open storage folder", null, (_, _) => {
             try { Process.Start(new ProcessStartInfo(root) { UseShellExecute = true }); }
             catch (Exception error) { Program.Report(BooksiteAction.Storage, "Could not open storage. Check folder access.", error); }
         });
-        var checkBackup = new ToolStripButton("Check backup...");
-        bar.Items.Add(checkBackup);
+        device.DropDownItems.Add(new ToolStripSeparator());
+        var checkBackup = new ToolStripMenuItem("Check backup...");
+        device.DropDownItems.Add(checkBackup);
         checkBackup.Click += async (_, _) => {
             using var picker = new FolderBrowserDialog {
                 Description = "Select your own Booksite backup folder containing booksite-v1.json.",
@@ -289,7 +296,7 @@ sealed class LibraryWindow : Form
             if (failure != null) Program.Report(BooksiteAction.Compare, message, failure);
             else MessageBox.Show(this, message, "Booksite");
         };
-        bar.Items.Add("Back up and close...", null, (_, _) => {
+        device.DropDownItems.Add("Back up and close...", null, (_, _) => {
             using var picker = new FolderBrowserDialog {
                 Description = "Choose a private local folder outside Booksite. The unencrypted backup includes drafts, media, downloads and accounts. Avoid shared or synced folders."
             };
@@ -297,6 +304,16 @@ sealed class LibraryWindow : Form
             backupParent = picker.SelectedPath;
             Close();
         });
+        if (test) {
+            static string[] Actions(ToolStripItemCollection items) => items.Cast<ToolStripItem>()
+                .Where(item => item is not (ToolStripSeparator or ToolStripLabel))
+                .Select(item => item.Text ?? "").ToArray();
+            if (!Actions(bar.Items).SequenceEqual(["← Back", "My library", "Write", "Add books", "Device"]) ||
+                !Actions(write.DropDownItems).SequenceEqual(["Manage novels", "Edit author profile"]) ||
+                !Actions(add.DropDownItems).SequenceEqual(["Open book file...", "Download from URL...", "Google Drive"]) ||
+                !Actions(device.DropDownItems).SequenceEqual(["Open online site...", "Open storage folder", "Check backup...", "Back up and close..."]))
+                throw new InvalidOperationException("Review desktop command groups and recovery actions.");
+        }
         Shown += async (_, _) => await Start();
         FormClosed += (_, _) => {
             closing = true;
@@ -530,7 +547,18 @@ sealed class LibraryWindow : Form
                         record.RootElement.GetProperty("status").GetInt32() != (int)e.WebErrorStatus ||
                         line.Contains("private-probe") || line.Contains(Origin)) throw new IOException();
                     Origin = retryOrigin!;
-                    Go("/local");
+                    bar.Enabled = true;
+                    testStage = "add-books-drive";
+                    bar.Items.OfType<ToolStripDropDownButton>().Single(item => item.Text == "Add books")
+                        .DropDownItems.Cast<ToolStripItem>().Single(item => item.Text == "Google Drive").PerformClick();
+                    return;
+                }
+                if (testStage == "add-books-drive") {
+                    if (!e.IsSuccess || new Uri(core.Source).AbsolutePath != "/local/drive" ||
+                        await core.ExecuteScriptAsync("!!document.querySelector('form[action=\"/local/drive\"]')") != "true")
+                        throw new IOException();
+                    testStage = "return-to-library";
+                    bar.Items.Cast<ToolStripItem>().Single(item => item.Text == "My library").PerformClick();
                     return;
                 }
                 testStage = recoveryCopy ? "restore-reader" : $"navigation-{pages}";
@@ -544,7 +572,7 @@ sealed class LibraryWindow : Form
                     5 => "restore-private-draft", _ => "unexpected-page"
                 };
                 string script = step switch {
-                    0 => "document.querySelector(\"form[action='/studio/local-owner'] button\").click()",
+                    0 => "if(document.querySelectorAll('header nav a[href=\"/account\"]').length!==1) throw Error();document.querySelector(\"form[action='/studio/local-owner'] button\").click()",
                     1 => "if(!document.querySelector(\"form[action='/account/sign-out']\")) throw Error();document.querySelector(\"a[href='/studio/novels']\").click()",
                     2 => "const f=document.querySelector('form'); f.elements.slug.value='demo'; f.elements.title.value='Offline story'; f.requestSubmit()",
                     3 => "const f=document.querySelector('[data-chapter-editor]'); f.elements.slug.value='first'; f.elements.title.value='Opening'; f.elements.body.value='Saved offline'; f.elements.body.dispatchEvent(new Event('input',{bubbles:true}))",
