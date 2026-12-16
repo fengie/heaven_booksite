@@ -3348,6 +3348,38 @@ test('fresh local library offers registration, sign-out and return after restart
     await page.getByLabel('Password or access key').fill(password);
     await page.getByRole('button', { name: 'Sign in' }).click();
     await page.getByRole('link', { name, exact: true }).waitFor();
+    // A member's private chapters are separate from the device owner's shelf.
+    await page.goto(site.origin + '/local');
+    await page.getByRole('link', { name: 'Account drafts' }).press('Enter');
+    assert.equal(new URL(page.url()).pathname, '/account/novels');
+    await page.getByLabel('Novel URL slug').fill(name.toLowerCase());
+    await page.getByLabel('Novel title').fill('Private sunrise');
+    await page.getByRole('button', { name: 'Create novel' }).click();
+    await page.getByLabel('Chapter URL slug').fill('first');
+    await page.getByLabel('Chapter number').fill('1');
+    await page.getByLabel('Title', { exact: true }).fill('Daybreak');
+    await page.getByLabel('Chapter text').fill('Morning light ' + name);
+    await page.getByLabel('Reserve space for a chapter illustration').check();
+    await page.getByRole('button', { name: 'Save draft', exact: true }).click();
+    await page.waitForURL(/chapter=first/);
+    const draft = new URL(page.url());
+    await page.context().clearCookies();
+    await new Promise(resolve => site.server.close(resolve));
+    site = await startLocal(root, key);
+    await page.goto(site.origin + '/local');
+    const denied = await page.request.get(site.origin + draft.pathname + draft.search);
+    assert.equal(denied.status(), 401);
+    assert.doesNotMatch(await denied.text(), /Private sunrise|Daybreak|Morning light/);
+    assert.doesNotMatch(await page.locator('body').innerText(), /Private sunrise|Daybreak|Morning light/);
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    await page.getByRole('link', { name: 'Account drafts' }).press('Enter');
+    await page.getByLabel('Username').fill(name);
+    await page.getByLabel('Password or access key').fill(password);
+    await page.getByRole('button', { name: 'Sign in' }).click();
+    await page.getByRole('link', { name: 'Private sunrise' }).click();
+    await page.getByRole('link', { name: 'Daybreak' }).click();
+    assert.equal(await page.getByLabel('Chapter text').inputValue(), 'Morning light ' + name);
+    assert.ok(await page.getByLabel('Reserve space for a chapter illustration').isChecked());
     await page.close();
   }
 });
