@@ -355,14 +355,15 @@ ${message ? `<p role="alert"><strong>ERROR</strong> ${safe(message)}</p>` : ''}
 <p>Already registered? <a href="/account">Sign in</a></p></section>`, links, true);
 }
 
-export function signInPage(member, links) {
-  return layout('Account', `<section class="studio"><h1>Account</h1>${member ?
+export function signInPage(member, links, drafts = false) {
+  return layout('Account', `<section class="studio"><h1>Account</h1>${drafts ?
+      `<p>${member ? 'Sign out, then sign' : 'Sign'} in with the account you used to write. Choose your novel, then a chapter to reopen its draft.</p>` : ''}${member ?
     `<p>Signed in as <a href="${memberUrl(member.handle)}">${safe(member.name)}</a>.</p>
 <p><a href="${member.handle === 'owner' ? '/studio/profile' : '/account/profile'}">Edit profile and posts</a></p>
 <p><a href="${member.handle === 'owner' ? '/studio/novels' : '/account/novels'}">Manage novels</a></p>
 ${links.localEdition ? '<p>Local account · This device only</p><p><a href="/local/drive">Google Drive</a> imports to the device owner’s studio, separate from member novels.</p>' : ''}
-<form action="/account/sign-out" method="post"><button class="button">Sign out</button></form>` :
-    `<form action="/account" method="post">
+<form action="/account/sign-out${drafts ? '?view=drafts' : ''}" method="post"><button class="button">Sign out</button></form>` :
+    `<form action="/account${drafts ? '?view=drafts' : ''}" method="post">
 <label>${links.localEdition ? 'Username' : 'Account handle'}<input name="handle" autocomplete="username" required maxlength="32"></label>
 <label>${links.localEdition ? 'Password or access key' : 'Access key'}<input type="password" name="key" autocomplete="current-password" required maxlength="128"></label>
 <button class="button primary">Sign in</button></form>${links.localEdition ? '<p><a class="button" href="/account/create">Create account</a></p><p>Forgot your password? <a href="/studio/accounts">Reset access</a></p>' : ''}`}${!member && links.guestBrowsing ? '<p><a href="/novels">Browse as guest</a></p>' : ''}</section>`, links, true);

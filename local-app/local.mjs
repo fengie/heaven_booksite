@@ -241,6 +241,7 @@ export async function startLocal(root, key, port = 0, { ffmpeg, fetchImpl } = {}
             resume.join(' ') + '" hidden>Continue reading</a>' : '') +
           (canResume ? '<a class="button primary" href="/local/continue-writing">Continue writing</a>' : '') +
           (hasDraft ? '<a href="/local/drafts">' + (canResume ? 'Recent drafts' : 'Drafts') + '</a>' : '') +
+          '<a href="/account?view=drafts">Account drafts</a>' +
           '<a class="button" href="/studio/novels">Write</a><a href="/studio/novels?view=import-manuscript">Import</a>' +
           '<a href="/studio">Chapters</a><a href="/studio/profile">New post</a><a href="/profile">My profile</a></p>' +
           (groups ? '' : '<p role="alert"><strong>ERROR</strong> Downloads unavailable. ' +

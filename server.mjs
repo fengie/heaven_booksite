@@ -926,12 +926,18 @@ export function createBooksite({ directory, origin, ownerToken, allowLoopbackPre
       }
       if (route === '/account' || route === '/account/sign-out') {
         if (!community.enabled) return failure(404, 'Page not found', 'This site is serving the reader.');
-        if (reading && route === '/account') return send(200, signInPage(await member(), navigation), noStore);
+        const drafts = localEdition && url.searchParams.get('view') === 'drafts';
+        if (reading && route === '/account') {
+          const person = await member();
+          if (drafts && person && person.handle !== 'owner')
+            return send(303, '', { ...noStore, Location: '/account/novels' });
+          return send(200, signInPage(person, navigation, drafts), noStore);
+        }
         if (!writing || !['/account', '/account/sign-out'].includes(route)) return allowRead();
         if (!sameOrigin && !(privateStudio && ownerWrite))
           return failure(403, 'Request refused', 'Sign in from this site.');
         if (route === '/account/sign-out')
-          return send(303, '', { ...noStore, 'Set-Cookie': await community.endSession(request.headers.cookie), Location: '/account' });
+          return send(303, '', { ...noStore, 'Set-Cookie': await community.endSession(request.headers.cookie), Location: drafts ? '/account?view=drafts' : '/account' });
         const form = await readFields(request, localEdition ? 4096 : 2048);
         const input = form?.getAll('handle').length === 1 ? form.get('handle') : '';
         const handle = localEdition ? input.trim().toLowerCase() : input;
@@ -943,7 +949,8 @@ export function createBooksite({ directory, origin, ownerToken, allowLoopbackPre
           await community.authenticate(handle, key, request.headers.cookie);
         if (!cookie) return failure(401, 'Sign-in failed', localEdition ? 'Check the username and password or access key. Open My library → Invite reader to reset access.' : 'Check the handle and access key.');
         signInLimit.accepted(handle);
-        return send(303, '', { ...noStore, 'Set-Cookie': cookie, Location: '/account' });
+        return send(303, '', { ...noStore, 'Set-Cookie': cookie,
+          Location: drafts && handle !== 'owner' ? '/account/novels' : '/account' });
       }
       if (appOnly && route === '/sitemap.xml')
         return failure(404, 'Page not found', 'This Booksite is set up for the app.');
