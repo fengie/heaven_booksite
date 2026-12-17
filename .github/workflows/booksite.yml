@@ -10,13 +10,50 @@ concurrency:
   group: booksite-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 jobs:
+  package:
+    outputs:
+      artifact: ${{ steps.upload.outputs.artifact-id }}
+    runs-on: windows-2025
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73
+        with:
+          global-json-file: desktop/global.json
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22'
+          package-manager-cache: false
+      - run: npm ci --ignore-scripts
+      - name: Build, extract and launch the complete local editor
+        shell: pwsh
+        run: |
+          $encoder = Join-Path $env:RUNNER_TEMP 'encoder.zip'
+          Invoke-WebRequest 'https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/autobuild-2026-12-14-12-45/ffmpeg-n9.1-34-g0cad0744d7-win64-lgpl-shared-9.1.zip' -OutFile $encoder
+          ./local-app/Release.ps1 -Destination "$env:RUNNER_TEMP/playtest" -EncoderZip $encoder
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        id: upload
+        with:
+          name: local-${{ github.sha }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/playtest/BooksiteLocal-win-x64.zip
+            ${{ runner.temp }}/playtest/SHA256SUMS.txt
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 3
+
   local-playtest:
-    needs: verify
+    needs: [verify, package]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'fengie/heaven_booksite'
     permissions:
       contents: write
       id-token: write
       attestations: write
     uses: ./.github/workflows/booksite-local.yml
+    with:
+      artifact: ${{ needs.package.outputs.artifact }}
 
   verify:
     runs-on: ubuntu-latest
