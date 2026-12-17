@@ -4,9 +4,15 @@ import {readFileSync} from 'node:fs';
 const read = path => readFileSync(new URL('../'+path,import.meta.url),'utf8');
 test('main verification carries the local editor through public download readback',()=>{
   const workflow=read('.github/workflows/booksite.yml');
-  assert.match(workflow,/local-playtest:\s+needs: verify\s+permissions:[\s\S]*?uses: .\/.github\/workflows\/booksite-local.yml/);
+  const packaging=workflow.match(/^  package:\r?\n([\s\S]*?)(?=^  \S)/m)?.[1];
+  assert.ok(packaging);
+  assert.doesNotMatch(packaging,/needs:|write/);
+  assert.match(packaging,/artifact: \$\{\{ steps.upload.outputs.artifact-id \}\}/);
+  assert.match(packaging,/local-app\/Release\.ps1/);
+  assert.match(workflow,/local-playtest:\s+needs: \[verify, package\]\s+if: github.event_name == 'push' && github.ref == 'refs\/heads\/main' && github.repository == 'fengie\/heaven_booksite'\s+permissions:[\s\S]*?uses: .\/.github\/workflows\/booksite-local.yml\s+with:\s+artifact: \$\{\{ needs.package.outputs.artifact \}\}/);
   const local=read('.github/workflows/booksite-local.yml');
-  assert.match(local,/needs: package\s+if: github.event_name == 'push' && github.ref == 'refs\/heads\/main'/);
+  assert.match(local,/publish:\s+if: github.event_name == 'push' && github.ref == 'refs\/heads\/main'/);
+  assert.match(local,/artifact-ids: \$\{\{ inputs.artifact \}\}/);
   assert.match(local,/actions\/attest@/);
   assert.match(local,/cmp "\$zip" received.zip/);
   assert.ok(local.includes("grep -Fxq 'release not found' lookup.log ||"));
