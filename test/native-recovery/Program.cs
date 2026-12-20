@@ -1,4 +1,6 @@
 using System.Diagnostics;
+using System.Security.Cryptography;
+using System.Text.Json;
 using System.Windows.Automation;
 
 // Use only the disposable hosted Windows account. No personal profile fallback.
@@ -26,6 +28,13 @@ File.WriteAllText(Path.Combine(home, draft), "archived");
 File.WriteAllBytes(Path.Combine(home, media), [0, 255, 42]);
 var backup = LibraryBackup.Save(home, temp);
 LibraryBackup.RestoreCopy(backup, home);
+const string title = "Only in the saved archive";
+var book = JsonSerializer.SerializeToUtf8Bytes(new {
+    format = "heaven-booksite/1", title, author = "Test",
+    chapters = new[] { new { slug = "one", number = 1, title = "One", body = "Archived chapter" } }
+});
+var edition = Path.Combine("Downloads", Convert.ToHexStringLower(SHA256.HashData(book)) + ".booksite");
+File.WriteAllBytes(Path.Combine(copy, edition), book);
 var archive = LibraryBackup.ArchiveCopy(home);
 File.WriteAllText(Path.Combine(home, draft), "current");
 File.WriteAllBytes(Path.Combine(home, media), [1, 2, 3]);
@@ -41,6 +50,10 @@ void CheckFiles(bool restored)
     }
     Verify(home, "current", [1, 2, 3]);
     Verify(archive, "archived", [0, 255, 42]);
+    if (Path.Exists(Path.Combine(home, edition)) ||
+        !File.ReadAllBytes(Path.Combine(archive, edition)).SequenceEqual(book) ||
+        restored && !File.ReadAllBytes(Path.Combine(copy, edition)).SequenceEqual(book))
+        throw new InvalidOperationException("Unexpected offline edition.");
     if (File.ReadAllText(other) != "keep" || Path.Exists(copy) != restored)
         throw new InvalidOperationException("Unexpected recovery or unmanaged file state.");
     if (restored) Verify(copy, "archived", [0, 255, 42]);
@@ -97,7 +110,11 @@ using (var app = Start()) {
     Choose(app, "Yes");
     var stamp = archive[^48..];
     Choose(app, $"{stamp[..4]}-{stamp[4..6]}-{stamp[6..8]}");
-    var window = WaitFor(app, "recovery", w => w.Current.Name == "Booksite - Recovery copy");
+    var link = new AndCondition(new PropertyCondition(AutomationElement.NameProperty, title),
+                                new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Hyperlink));
+    var window = WaitFor(app, "recovered library", w => w.Current.Name == "Booksite - Recovery copy" &&
+        w.FindFirst(TreeScope.Descendants, link) is { Current.IsOffscreen: false });
+    Console.WriteLine("The recovery shelf displayed the archive-only edition.");
     CheckFiles(true);
     ((WindowPattern)window.GetCurrentPattern(WindowPattern.Pattern)).Close();
     CheckExit(app);
