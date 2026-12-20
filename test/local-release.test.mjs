@@ -2,6 +2,11 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 const read = path => readFileSync(new URL('../'+path,import.meta.url),'utf8');
+test('the hosted package must pass native recovery before upload',()=>{
+  const job=read('.github/workflows/booksite.yml').split(/^  package:/m)[1].split(/^  \S/m)[0];
+  assert.match(job,/windows-2025[\s\S]*Release\.ps1[\s\S]*dotnet run --project .*NativeRecovery\.csproj[\s\S]*actions\/upload-artifact/);
+  assert.doesNotMatch(job,/continue-on-error|if:\s*always/);
+});
 test('main verification carries the local editor through public download readback',()=>{
   const workflow=read('.github/workflows/booksite.yml');
   const packaging=workflow.match(/^  package:\r?\n([\s\S]*?)(?=^  \S)/m)?.[1];
