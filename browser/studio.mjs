@@ -266,6 +266,24 @@ async function openChapterStudio(t) {
   return {page, origin, context};
 }
 
+test('interrupted manuscript preview still warns before leaving', async t => {
+  const { page } = await openChapterStudio(t);
+  await page.getByRole('link', { name: 'Manage novels' }).click();
+  await page.getByRole('link', { name: 'Import manuscript', exact: true }).click();
+  await page.getByLabel('New novel slug').fill('return');
+  await page.getByLabel('Novel title').fill('Return');
+  const source = page.locator('textarea[name=source]');
+  await source.fill('Prologue\n\nEarlier draft.');
+  const preview = page.getByRole('button', { name: 'Preview manuscript' });
+  await page.route('**/*view=import-manuscript', route => route.abort('aborted'), { times: 1 });
+  await Promise.all([page.waitForEvent('requestfailed', r => r.method() === 'POST'), preview.click()]);
+  assert.ok(await page.evaluate(() => !window.dispatchEvent(new Event('beforeunload', { cancelable: true }))));
+  assert.equal(await source.inputValue(), 'Prologue\n\nEarlier draft.');
+  await preview.click();
+  await page.locator('[name=proof]').waitFor({ state: 'attached' });
+  assert.equal(await source.inputValue(), 'Prologue\n\nEarlier draft.');
+});
+
 test('pending manuscript files cannot preview old text and cancellation preserves the previous draft', async t => {
   const {page} = await openChapterStudio(t);
   await page.getByRole('link', {name:'Manage novels'}).click();

@@ -261,6 +261,27 @@ function implicitSave(event) {
     event.target.matches('input[type="text"], input:not([type]), input[type="number"]');
 }
 
+function protectEditor(hasEdits) {
+  // A stopped POST leaves this document alive. Only its own departure may
+  // skip the warning, even if the author doesn't type again before leaving.
+  let pendingSubmit;
+  const guard = event => {
+    if (pendingSubmit && !pendingSubmit.defaultPrevented) {
+      pendingSubmit = null;
+      return;
+    }
+    event.preventDefault();
+    event.returnValue = true;
+  };
+  const remove = () => window.removeEventListener('beforeunload', guard);
+  const sync = () => {
+    pendingSubmit = null;
+    if (hasEdits()) window.addEventListener('beforeunload', guard);
+    else remove();
+  };
+  return { sync, remove, allowSubmit(event) { pendingSubmit = event; } };
+}
+
 const alternativeForms = Array.from(document.querySelectorAll('[data-alternative-editor]'));
 const compositionForm = document.querySelector('[data-compose-alternative]');
 const writingForms = compositionForm ? [...alternativeForms, compositionForm] : alternativeForms;
@@ -292,22 +313,7 @@ if (writingForms.length || pendingRecovery.size) {
     compositionForm.closest('details').open = true;
     return true;
   }
-  // A stopped POST leaves this document alive. Only its own departure may
-  // skip the warning, even if the author doesn't type again before leaving.
-  let pendingSubmit;
-  const guard = event => {
-    if (pendingSubmit && !pendingSubmit.defaultPrevented) {
-      pendingSubmit = null;
-      return;
-    }
-    event.preventDefault();
-    event.returnValue = true;
-  };
-  const sync = () => {
-    pendingSubmit = null;
-    if (hasUnsavedWork()) window.addEventListener('beforeunload', guard);
-    else window.removeEventListener('beforeunload', guard);
-  };
+  const { sync, allowSubmit } = protectEditor(hasUnsavedWork);
   for (const form of writingForms) {
     // Match the server's trimmed required fields. Blank alternative bodies
     // are valid, but a blank draft or composition would lose the whole editor.
@@ -321,7 +327,7 @@ if (writingForms.length || pendingRecovery.size) {
     }
     form.addEventListener('input', sync);
     form.addEventListener('submit', event => {
-      if (!hasUnsavedWork([form])) pendingSubmit = event;
+      if (!hasUnsavedWork([form])) allowSubmit(event);
     });
   }
   for (const recovery of pendingRecovery) {
@@ -432,7 +438,7 @@ if (writingForms.length || pendingRecovery.size) {
         event.preventDefault();
         return;
       }
-      if (!hasUnsavedWork(alternativeForms)) pendingSubmit = event;
+      if (!hasUnsavedWork(alternativeForms)) allowSubmit(event);
     });
     const addPanes = event => {
       for (const [index, form] of alternativeForms.entries()) {
@@ -463,7 +469,7 @@ if (writingForms.length || pendingRecovery.size) {
           event.preventDefault();
           return;
         }
-        pendingSubmit = event;
+        allowSubmit(event);
       });
       saveAll.addEventListener('formdata', event => {
         addPanes(event);
@@ -969,18 +975,8 @@ function bindEditor() {
   const value = field => field.type === 'checkbox' ? field.checked : field.value;
   const initialValues = fields.map(value);
   let saving = false;
-  const guard = event => {
-    event.preventDefault();
-    event.returnValue = true;
-  };
   const changed = () => fields.some((field, index) => value(field) !== initialValues[index]);
-  const syncGuard = () => {
-    if (saving || isUnsavedCopy || changed()) {
-      window.addEventListener('beforeunload', guard);
-    } else {
-      window.removeEventListener('beforeunload', guard);
-    }
-  };
+  const { sync: syncGuard, remove, allowSubmit } = protectEditor(() => saving || isUnsavedCopy || changed());
   let pendingRead;
   const waitMessage = 'Wait for the file to load and review the text before saving.';
   const cancelImport = document.createElement('button');
@@ -1165,7 +1161,7 @@ function bindEditor() {
         history.replaceState(null, '', expected);
         document.querySelector('main#main').replaceWith(main);
         document.title = result.title;
-        window.removeEventListener('beforeunload', guard);
+        remove();
         window.removeEventListener('pageshow', syncGuard);
         bindStudio();
         if (field) {
@@ -1189,7 +1185,7 @@ function bindEditor() {
           document.querySelector('[data-discard-draft-copy]')?.closest('.notice')?.remove();
           document.querySelector('.notice[role="status"]')?.remove();
           form.closest('.studio-layout').before(conflict);
-          conflict.querySelector('[data-discard-draft-copy]').addEventListener('submit', discard);
+          conflict.querySelector('[data-discard-draft-copy]').addEventListener('submit', allowSubmit);
           form.elements.revision.value = current.elements.revision.value;
           form.querySelector('[value="publish"]')?.remove();
           form.querySelector('[value="draft"]').textContent = 'Save recovered draft';
@@ -1218,7 +1214,6 @@ function bindEditor() {
       if (form.isConnected && followUp !== undefined) void saveChapter('draft', followUp);
     }
   };
-  const discard = () => window.removeEventListener('beforeunload', guard);
   if (form.hasAttribute('data-chapter-editor')) {
     bindSceneOrder(form.querySelector('[data-scene-order]'), editor);
     const draft = form.querySelector('button[name="intent"][value="draft"]');
@@ -1271,9 +1266,9 @@ function bindEditor() {
       saveChapter(event.submitter.value);
       return;
     }
-    if (event.submitter?.formTarget !== '_blank') window.removeEventListener('beforeunload', guard);
+    if (event.submitter?.formTarget !== '_blank') allowSubmit(event);
   });
-  document.querySelector('[data-discard-draft-copy]')?.addEventListener('submit', discard);
+  document.querySelector('[data-discard-draft-copy]')?.addEventListener('submit', allowSubmit);
   window.addEventListener('pageshow', syncGuard);
   syncGuard();
   fileInput.addEventListener('change', async () => {
