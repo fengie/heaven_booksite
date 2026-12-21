@@ -192,7 +192,8 @@ export function studioEditions(editions, selected, links, prefix, { mappings = [
     <label>Saved text<textarea rows="12" readonly>
 ${safe(draft.body)}</textarea></label></section>`).join('') || '<p>No chapter selected on this side.</p>'}</section>`;
   const hidden = (name, value) => `<input type="hidden" name="${name}" value="${safe(value)}">`;
-  const drafts = selected.map(edition => ({ body: edition.chapters.map(record => record.draft.body).join('\n\n') }));
+  const drafts = selected.map(edition => ({ name: edition.title,
+    body: edition.chapters.map(record => record.draft.body).join('\n\n') }));
   const hasComparison = selected.some(edition => edition.chapters.length > 0);
   const address = selected.length ? new URLSearchParams({
     view: 'editions', left: selected[0].key, right: selected[1].key
@@ -551,11 +552,12 @@ ${submitted.illustration === true ? '<p>Illustration space selected.</p>' : ''}
 ${copy}<a href="${studioUrl(links.novel)}?chapter=${safe(slug)}">Open latest saved chapter</a></section>`, links, true);
 }
 
-function chapterDifferences(left, right, { summary = 'Highlighted differences', leftLabel = 'Only on the left',
-  rightLabel = 'Only on the right', matchText = 'The saved paragraphs match.' } = {}) {
+function chapterDifferences(left, right, { summary = 'Highlighted differences',
+  leftLabel = 'Only on the left · ' + left.name, rightLabel = 'Only on the right · ' + right.name,
+  matchText = 'The saved paragraphs match.' } = {}) {
   const { changes, coarse } = compareChapterParagraphs(left.body, right.body);
   const side = (paragraphs, label, className) => paragraphs.length
-    ? `<div class="${className}"><h3>${label}</h3>${paragraphs.map(paragraph => `<p>${safe(paragraph)}</p>`).join('')}</div>` : '';
+    ? `<div class="${className}"><h3>${safe(label)}</h3>${paragraphs.map(paragraph => `<p>${safe(paragraph)}</p>`).join('')}</div>` : '';
   return `<details class="chapter-differences"><summary>${summary}</summary>
   ${coarse ? '<p>Long comparison. Some unchanged paragraphs may appear with nearby edits.</p>' : ''}
   ${changes.length ? changes.map(change => `<section class="chapter-difference">

@@ -2244,6 +2244,8 @@ test('the owner can upload, preview, publish and withdraw a chapter from a real 
   assert.equal(await rightEditor.inputValue(), alternativeText);
   await page.getByText('Highlighted differences in saved versions', { exact: true }).click();
   const differences = page.locator('.chapter-differences');
+  assert.equal(await differences.locator('.difference-left h3').first().innerText(), 'Only on the left · Current saved draft');
+  assert.equal(await differences.locator('.difference-right h3').first().innerText(), 'Only on the right · Alternate opening');
   assert.match(await differences.locator('.difference-left').textContent(), /Synthetic text/);
   assert.match(await differences.locator('.difference-right').textContent(), /Private browser alternative/);
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 360);
@@ -2387,12 +2389,19 @@ test('the owner can upload, preview, publish and withdraw a chapter from a real 
   assert.doesNotMatch(await (await authorContext.request.get(previewUrl)).text(), /Literal draft text/);
   const previewDifferences = page.getByRole('button', { name: 'Compare current edits' });
   const liveDifferences = page.getByRole('dialog', { name: 'Current paragraph differences' });
+  const previewName = page.locator('[data-alternative-editor] input[name="name"]').last();
+  const savedName = await previewName.inputValue();
+  const workingName = '<em>River</em>' + 'x'.repeat(60);
+  await previewName.fill(workingName);
   const previewRequests = [];
   const recordRequest = request => previewRequests.push([request.method(), new URL(request.url()).pathname]);
   await page.route('**/chapter-differences.mjs', route => route.abort(), { times: 1 });
   await previewDifferences.click();
   const failedPreview = page.locator('[data-comparison-error][role="alert"]');
   await failedPreview.getByText('ERROR', { exact: true }).waitFor({ timeout: 3000 });
+  assert.equal(await page.getByText(/comparison could not open/i).count(), 1);
+  assert.match(await failedPreview.innerText(), /Compare current edits/);
+  assert.equal(await page.locator('[data-preview-differences-status]').innerText(), '');
   const previewLog = await page.evaluate(() => JSON.parse(sessionStorage.getItem('booksite-last-comparison-error')));
   assert.deepEqual(Object.keys(previewLog).sort(), ['action', 'id', 'utc']);
   assert.equal(previewLog.action, 'preview');
@@ -2405,6 +2414,10 @@ test('the owner can upload, preview, publish and withdraw a chapter from a real 
   page.on('request', recordRequest);
   await previewDifferences.press('Enter');
   await liveDifferences.waitFor();
+  assert.equal(await failedPreview.count(), 0);
+  assert.equal(await liveDifferences.locator('.difference-right h3').first().textContent(), 'Only on the right · ' + workingName);
+  assert.equal(await liveDifferences.locator('article').evaluate(el => el.scrollWidth <= el.clientWidth), true);
+  assert.equal(await differences.locator('.difference-right h3').first().textContent(), 'Only on the right · ' + savedName);
   assert.match(await liveDifferences.locator('.difference-left').innerText(), /<em>Literal draft text<\/em>/);
   assert.equal(await liveDifferences.locator('em').count(), 0);
   assert.match(await liveDifferences.locator('.difference-right').innerText(), /Private paired ending/);
@@ -2413,6 +2426,8 @@ test('the owner can upload, preview, publish and withdraw a chapter from a real 
   await page.keyboard.press('Escape');
   assert.equal(await previewDifferences.evaluate(button => button === document.activeElement), true);
   page.off('request', recordRequest);
+  assert.equal(await previewName.inputValue(), workingName);
+  await previewName.fill(savedName);
   assert.deepEqual(previewRequests, [['GET', '/chapter-differences.mjs']]);
   const priorRight = await rightEditor.inputValue();
   // Just over the exact alignment limit (501 squared). Exercise the large-draft path

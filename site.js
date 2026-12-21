@@ -550,16 +550,19 @@ function savePosition(storage, key, value, action) {
 const comparison = document.querySelector('[data-comparison-chapter]');
 if (comparison) {
   const editors = [...comparison.querySelectorAll('[data-comparison-text]')];
+  const versionName = editor => {
+    const name = editor.form.elements.name;
+    return name.value.trim() || name.defaultValue;
+  };
   const reader = document.querySelector('.comparison-reader');
   if (typeof reader?.showModal === 'function') {
     const title = reader.querySelector('h2');
     const text = reader.querySelector('[data-comparison-reading-text]');
     for (const button of comparison.querySelectorAll('[data-read-comparison]')) {
       const editor = button.closest('section').querySelector('[data-comparison-text]');
-      const name = editor.form.elements.name;
       button.hidden = false;
       button.addEventListener('click', () => {
-        title.textContent = name.value.trim() || name.defaultValue;
+        title.textContent = versionName(editor);
         text.textContent = editor.value || 'This version is empty.';
         reader.showModal();
         text.scrollTop = 0;
@@ -584,10 +587,11 @@ if (comparison) {
       if (loading) return;
       loading = true;
       document.querySelector('[data-comparison-error]')?.remove();
-      status.textContent = '';
+      status.textContent = 'Opening comparison…';
       try {
         const { compareChapterParagraphs } = await import('/chapter-differences.mjs');
         const { changes, coarse } = compareChapterParagraphs(editors[0].value, editors[1].value);
+        const names = { left: versionName(editors[0]), right: versionName(editors[1]) };
         result.replaceChildren();
         if (coarse) result.append(element('p', 'Long comparison. Some unchanged paragraphs may appear with nearby edits.'));
         if (!changes.length) result.append(element('p', 'The current paragraphs match.'));
@@ -596,7 +600,7 @@ if (comparison) {
           for (const side of ['left', 'right']) {
             if (!change[side].length) continue;
             const column = element('div', '', 'difference-' + side);
-            column.append(element('h3', 'Only on the ' + side), element('p', change[side].join('\n\n')));
+            column.append(element('h3', 'Only on the ' + side + ' · ' + names[side]), element('p', change[side].join('\n\n')));
             section.append(column);
           }
           result.append(section);
@@ -604,9 +608,10 @@ if (comparison) {
         preview.showModal();
         result.scrollTop = 0;
       } catch {
-        status.textContent = 'The paragraph comparison could not open. Try again.';
-        reportSessionFailure('comparison', 'preview', status.textContent, button);
+        reportSessionFailure('comparison', 'preview',
+          'The comparison could not open. Choose “Compare current edits” to retry.', button);
       } finally {
+        status.textContent = '';
         loading = false;
       }
     });
