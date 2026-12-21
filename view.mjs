@@ -632,6 +632,7 @@ export function studioAlternatives(record, links, left, right, { unsaved, compos
   };
   return layout('Chapter alternatives', `<section class="studio"><p><a href="${editor}?chapter=${draft.slug}">← Chapter editor</a></p>
   <h1>Chapter alternatives</h1><p>${safe(draft.title)}</p>
+  <p class="notice" role="status" data-comparison-saved hidden>Changes saved privately.</p>
   ${unsaved ? `<section class="notice"><h2>${unsaved.length === 2 ? 'Comparison changed' : 'Alternative changed'}</h2>
   <p>Review the latest saved versions below. You can load your unsaved edits or copy the passages you want to keep. Save or copy your edits before leaving this page.</p>
   ${unsaved.map(({ id, name, body }, index) => {

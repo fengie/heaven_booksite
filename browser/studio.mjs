@@ -543,12 +543,14 @@ test('interrupted alternative saves keep the leave warning until the author reco
   const results = [];
   const interrupt = async selector => {
     assert.ok(await guarded());
-    await page.route('**/*alternative=save*', route => route.abort('aborted'), {times: 1});
+    await page.route('**/*alternative=save*', route => route.abort('aborted'), { times: 1 });
     const [reply] = await Promise.all([
       page.waitForEvent('requestfailed', r => r.method() === 'POST'),
       page.locator(selector + ' button[type=submit]').first().click()
     ]);
     assert.match(reply.failure().errorText, /ABORTED/);
+    assert.ok(await page.locator('[data-comparison-saved]').isHidden());
+    assert.match(await page.locator(selector).first().innerText(), /Save not yet confirmed/);
     results.push(await guarded());
     assert.equal(await panes.first().inputValue(), 'West edit');
   };
@@ -561,6 +563,15 @@ test('interrupted alternative saves keep the leave warning until the author reco
   await page.locator('[data-compose-alternative] textarea').fill('Private combination');
   await interrupt('[data-save-all]');
   assert.deepEqual(results, [true, true, true]);
+  const [check] = await Promise.all([
+    page.context().waitForEvent('page'),
+    page.locator('[data-save-all] a').click()
+  ]);
+  await check.waitForLoadState();
+  assert.ok(!new URL(check.url()).searchParams.has('alternative'));
+  assert.equal(await check.locator('[data-alternative-editor] textarea').first().inputValue(), 'Original');
+  assert.ok(await check.locator('[data-comparison-saved]').isHidden());
+  await check.close();
   const comparison = page.url();
   const prompts = [];
   page.on('dialog', async dialog => {
@@ -572,13 +583,29 @@ test('interrupted alternative saves keep the leave warning until the author reco
   assert.equal(await page.locator('[data-compose-alternative] textarea').inputValue(), 'Private combination');
   await page.getByRole('button', { name: 'Save all three' }).click();
   await page.getByRole('heading', { name: 'Both', exact: true }).waitFor();
+  await page.getByText('Changes saved privately.', { exact: true }).waitFor();
+  assert.equal(new URL(page.url()).hash, '');
+  assert.equal(await page.evaluate(() => sessionStorage.getItem('booksite-comparison-submit')), null);
   await page.reload();
+  assert.ok(await page.locator('[data-comparison-saved]').isHidden());
   assert.equal(await panes.last().inputValue(), 'Private combination');
   await page.goto(comparison);
   assert.deepEqual(prompts, ['beforeunload']);
   assert.equal(await guarded(), false);
   assert.equal(await panes.first().inputValue(), 'West edit');
   assert.equal(await panes.last().inputValue(), 'East edit');
+  // A stray fragment or unavailable tab storage must never fabricate a save.
+  await page.goto(comparison + '#saved-00000000-0000-4000-8000-000000000000');
+  await page.reload();
+  assert.ok(await page.locator('[data-comparison-saved]').isHidden());
+  await page.evaluate(() => Object.defineProperty(window, 'sessionStorage', {
+    get() { throw new Error('Storage disabled'); }
+  }));
+  await panes.last().fill('Still private');
+  await page.locator('[data-alternative-editor] button[type=submit]').last().click();
+  await page.reload();
+  assert.equal(await panes.last().inputValue(), 'Still private');
+  assert.ok(await page.locator('[data-comparison-saved]').isHidden());
 });
 
 test('at the alternative limit the author can keep two edits after setting aside a recovered composition', { timeout: 30000 }, async t => {
@@ -609,6 +636,7 @@ test('at the alternative limit the author can keep two edits after setting aside
   const combined = page.locator('[data-compose-alternative] textarea');
   await combined.fill('Keep separately');
   await submit('[data-save-all]', 409);
+  assert.ok(await page.locator('[data-comparison-saved]').isHidden());
   for (const button of await page.locator('[data-load-recovery]').all()) await button.click();
   const pair = page.locator('[data-save-both-alternatives]');
   await pair.locator('button').click();

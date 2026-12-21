@@ -385,6 +385,46 @@ if (writingForms.length || pendingRecovery.size) {
     for (const form of writingForms) form.addEventListener('input', () => { status.textContent = ''; });
   }
   const saveBoth = document.querySelector('[data-save-both-alternatives]');
+  // Match only this tab's successful redirect. Keep all author data out of
+  // storage and the receipt, and never treat a reload as another save.
+  const receiptKey = 'booksite-comparison-submit';
+  const saved = document.querySelector('[data-comparison-saved]');
+  if (location.hash.startsWith('#saved-')) {
+    try {
+      if (sessionStorage.getItem(receiptKey) === location.hash.slice(7)) {
+        sessionStorage.removeItem(receiptKey);
+        saved.hidden = false;
+      }
+    } catch { /* Storage is optional. The saved panes still open. */ }
+    history.replaceState(null, '', location.pathname + location.search);
+  }
+  window.addEventListener('pagehide', () => { saved.hidden = true; });
+  for (const form of writingForms) form.addEventListener('input', () => { saved.hidden = true; });
+  // Chromium may construct form data more than once for one submission.
+  // Issue the receipt after the pane-level validation handlers have run.
+  const savingForms = [...writingForms, saveBoth, document.querySelector('[data-save-all]')];
+  document.addEventListener('submit', event => {
+    const form = event.target;
+    if (event.defaultPrevented || !savingForms.includes(form)) return;
+    saved.hidden = true;
+    const check = document.createElement('a');
+    const comparison = new URL(form.action);
+    comparison.searchParams.delete('alternative');
+    check.href = comparison.href;
+    check.target = '_blank';
+    check.rel = 'noopener';
+    check.textContent = 'Check saved versions in a new tab';
+    form.querySelector('[role="status"]').replaceChildren('Save not yet confirmed. ', check, ' before retrying.');
+    form.elements.namedItem('receipt')?.remove();
+    try {
+      const receipt = document.createElement('input');
+      receipt.type = 'hidden';
+      receipt.name = 'receipt';
+      receipt.value = crypto.randomUUID();
+      sessionStorage.setItem(receiptKey, receipt.value);
+      form.append(receipt);
+    } catch { /* A normal form submission still works without a receipt. */ }
+  });
   for (const form of alternativeForms) {
     const status = form.querySelector('[data-alternative-save-status]');
     const count = form.closest('section').querySelector('[data-comparison-words]');

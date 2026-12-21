@@ -489,7 +489,8 @@ export function createBooksite({ directory, origin, ownerToken, allowLoopbackPre
           const invalid = () => failure(400, 'Check the alternative', 'Use a name of up to 80 characters and text within the chapter limit.');
           if (revision !== '' && !validAlternativeId(revision)) return invalid();
           const comparison = new URLSearchParams({ chapter: slug, view: 'alternatives' });
-          const returnTo = () => send(303, '', { ...noStore, Location: route + '?' + comparison });
+          const returnTo = receipt => send(303, '', { ...noStore, Location: route + '?' + comparison +
+            (validAlternativeId(receipt) ? '#saved-' + receipt : '') });
           for (const side of ['left', 'right']) {
             const choice = url.searchParams.get(side);
             if (choice === 'draft' || validAlternativeId(choice)) comparison.set(side, choice);
@@ -544,7 +545,7 @@ export function createBooksite({ directory, origin, ownerToken, allowLoopbackPre
             if (!id) return failure(409, 'Alternative not created', 'Reload the comparison to select a current saved version or check its alternative limit.');
             if (source) comparison.set('left', source.id);
             comparison.set('right', id);
-            return returnTo();
+            return returnTo(composing ? field('receipt') : null);
           }
           const readEdit = prefix => {
             const id = field(prefix + 'id');
@@ -567,7 +568,7 @@ export function createBooksite({ directory, origin, ownerToken, allowLoopbackPre
               edits[1].id !== comparison.get('right'))) return invalid();
           if (await active.saveAlternatives(slug, edits, { localOwner, composition })) {
             if (all) comparison.set('right', composition.id);
-            return returnTo();
+            return returnTo(field('receipt'));
           }
           return send(409, studioAlternatives(await active.read(slug), scopedNavigation,
             comparison.get('left'), comparison.get('right'), { unsaved: edits, composition }), noStore);
