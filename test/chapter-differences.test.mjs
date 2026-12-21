@@ -89,6 +89,24 @@ test('long drafts rejoin after distant edits even across a repeated refrain', ()
   });
 });
 
+test('isolate distant edits even when no shared passage is unique', () => {
+  const recurring = Array.from({length:1198}, (_, i) => i % 2 ? 'Again' : 'Silence.');
+  const left = ['First', ...recurring, 'End'];
+  const right = ['Start', ...recurring, 'Last'];
+  right.splice(18, 0, 'New');
+  const expected = [
+    {left:['First'], right:['Start']},
+    {left:[], right:['New']},
+    {left:['End'], right:['Last']}
+  ];
+  const compare = (a,b) => compareChapterParagraphs(a.join('\n\n'), b.join('\n\n')).changes;
+  assert.deepEqual(compare(left, right), expected);
+  assert.deepEqual(compare(right, left), expected.map(pair => ({left:pair.right, right:pair.left})));
+  // A rewrite exceeding the edit limit must retain every paragraph.
+  right.splice(18, 1, ...Array(40).fill('New'));
+  assert.deepEqual(compare(left, right), [{left, right}]);
+});
+
 test('crossing passages keep moved prose visible on both sides', () => {
   const scenes = Array.from({length:600}, (_, i) => 'Scene ' + i);
   const moved = [...scenes.slice(300), ...scenes.slice(0,300)];

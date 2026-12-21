@@ -2417,17 +2417,19 @@ test('the owner can upload, preview, publish and withdraw a chapter from a real 
   const priorRight = await rightEditor.inputValue();
   // Just over the exact alignment limit (501 squared). Exercise the large-draft path
   // without making native textarea insertion the bulk of this browser test.
-  const sharedPassages = Array.from({length:498}, (_, i) => 'Shared passage ' + i);
-  const longDraft = tag => [tag + ' start', ...sharedPassages, tag + ' end'].join('\n\n');
-  await leftEditor.fill(longDraft('Left'));
-  await rightEditor.fill(longDraft('Right'));
-  await previewDifferences.click();
-  await liveDifferences.waitFor();
-  assert.equal(await liveDifferences.locator('.chapter-difference').count(), 2);
-  assert.doesNotMatch(await liveDifferences.innerText(), /Shared passage/);
-  await page.keyboard.press('Escape');
-  assert.equal(await leftEditor.inputValue(), longDraft('Left'));
-  assert.equal(await rightEditor.inputValue(), longDraft('Right'));
+  for (const period of [498, 2]) {
+    const shared = Array.from({length:498}, (_, i) => 'Echo ' + (i % period));
+    const longDraft = tag => [tag + ' start', ...shared, tag + ' end'].join('\n\n');
+    await leftEditor.fill(longDraft('Left'));
+    await rightEditor.fill(longDraft('Right'));
+    await previewDifferences.click();
+    await liveDifferences.waitFor();
+    assert.equal(await liveDifferences.locator('.chapter-difference').count(), 2);
+    assert.doesNotMatch(await liveDifferences.innerText(), /Echo/);
+    await page.keyboard.press('Escape');
+    assert.equal(await leftEditor.inputValue(), longDraft('Left'));
+    assert.equal(await rightEditor.inputValue(), longDraft('Right'));
+  }
   await leftEditor.fill(previewText);
   await rightEditor.fill(priorRight);
   assert.equal(await leftEditor.inputValue(), previewText);

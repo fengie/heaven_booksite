@@ -27,9 +27,52 @@ function orderedPassages(left, right, start, leftEnd, rightEnd) {
     }
     tails[low] = { i, j, previous: tails[low - 1] };
   }
+  if (tails.length) return inOrder(tails.at(-1));
+  return repeatedPassages(left, right, start, leftEnd, rightEnd);
+}
+
+function inOrder(last) {
   const chain = [];
-  for (let node = tails.at(-1); node; node = node.previous) chain.push(node);
+  for (let node = last; node; node = node.previous) chain.push(node);
   return chain.reverse();
+}
+
+// With no unique anchor, try a short Myers edit path. Keep just the start
+// of each exact run for the same grouping code used by unique passages.
+// Discard partial paths on either limit so the full rewrite stays visible.
+function repeatedPassages(left, right, start, leftEnd, rightEnd) {
+  const maxEdits = 32;
+  if (Math.abs(leftEnd - rightEnd) > maxEdits) return [];
+  let budget = cellLimit;
+  // The caller has already consumed the common prefix.
+  let frontier = new Map([[0, { x: start, run: null }]]);
+  for (let edits = 1; edits <= maxEdits; edits++) {
+    const next = new Map();
+    for (let k = -edits; k <= edits; k += 2) {
+      // On diagonal k = x - y, retain the furthest reachable pair.
+      const drop = frontier.get(k - 1);
+      const insert = frontier.get(k + 1);
+      const canDrop = drop && drop.x < leftEnd;
+      const canInsert = insert && insert.x - (k + 1) < rightEnd;
+      if (!canDrop && !canInsert) continue;
+      const remove = canDrop && (!canInsert || drop.x >= insert.x);
+      const prior = remove ? drop : insert;
+      const i = prior.x + (remove ? 1 : 0);
+      const j = i - k;
+      let x = i, y = j;
+      while (x < leftEnd && y < rightEnd) {
+        if (--budget < 0) return [];
+        if (left[x] !== right[y]) break;
+        x++;
+        y++;
+      }
+      const run = x === i ? prior.run : { i, j, previous: prior.run };
+      if (x === leftEnd && y === rightEnd) return inOrder(run);
+      next.set(k, { x, run });
+    }
+    frontier = next;
+  }
+  return [];
 }
 
 // Each result keeps the exact paragraph text and the
