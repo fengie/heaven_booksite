@@ -589,7 +589,7 @@ if (comparison) {
         const { compareChapterParagraphs } = await import('/chapter-differences.mjs');
         const { changes, coarse } = compareChapterParagraphs(editors[0].value, editors[1].value);
         result.replaceChildren();
-        if (coarse) result.append(element('p', 'The unmatched middle is shown as one block.'));
+        if (coarse) result.append(element('p', 'Long comparison. Some unchanged paragraphs may appear with nearby edits.'));
         if (!changes.length) result.append(element('p', 'The current paragraphs match.'));
         for (const change of changes) {
           const section = element('section', '', 'chapter-difference');
