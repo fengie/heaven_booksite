@@ -2259,7 +2259,11 @@ test('the owner can upload, preview, publish and withdraw a chapter from a real 
   await page.getByText('Archived alternatives (1)').click();
   await page.getByRole('button', { name: 'Restore Alternate opening' }).click();
   assert.equal(await rightEditor.inputValue(), alternativeText);
-  await page.getByText('Highlighted differences in saved versions', { exact: true }).click();
+  const savedSummary = page.getByText('Highlighted differences in saved versions', { exact: true });
+  assert.ok((await savedSummary.boundingBox()).y < (await page.getByLabel('New alternative name').boundingBox()).y);
+  await page.getByRole('link', { name: 'Edit right · Alternate opening' }).click();
+  assert.equal(await page.evaluate(() => document.activeElement.textContent), 'Alternate opening');
+  await savedSummary.click();
   const differences = page.locator('.chapter-differences');
   assert.equal(await differences.locator('.difference-left h3').first().innerText(), 'Only on the left · Current saved draft');
   assert.equal(await differences.locator('.difference-right h3').first().innerText(), 'Only on the right · Alternate opening');
@@ -2591,7 +2595,13 @@ test('the owner can upload, preview, publish and withdraw a chapter from a real 
   await page.setViewportSize({ width: 360, height: 900 });
   await rightEditor.evaluate((field, length) => field.setSelectionRange(0, length), endingSelection.length);
   await page.getByRole('button', { name: 'Add right selection' }).click();
+  const saveComposition = page.getByRole('button', { name: 'Save combined alternative' });
+  await saveComposition.scrollIntoViewIfNeeded();
+  const saveTarget = await saveComposition.boundingBox();
+  assert.equal(await page.locator('[data-compose-status]').innerText(), 'Selection added.');
   await page.keyboard.press('Control+z');
+  assert.equal(await page.locator('[data-compose-status]').innerText(), '');
+  assert.deepEqual(await saveComposition.boundingBox(), saveTarget);
   assert.equal(await combined.inputValue(), openingSelection);
   await page.keyboard.press('Control+y');
   assert.equal(await combined.inputValue(), openingSelection + '\n\n' + endingSelection);

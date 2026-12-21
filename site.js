@@ -580,7 +580,7 @@ if (comparison) {
     const name = editor.form.elements.name;
     return name.value.trim() || name.defaultValue;
   };
-  const reader = document.querySelector('.comparison-reader');
+  const reader = document.querySelector('[data-comparison-reading-text]')?.closest('dialog');
   if (typeof reader?.showModal === 'function') {
     const title = reader.querySelector('h2');
     const text = reader.querySelector('[data-comparison-reading-text]');

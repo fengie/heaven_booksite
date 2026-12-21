@@ -263,6 +263,8 @@ h2{font-size:2rem;margin:.3em 0}
 .studio h2,.studio [data-resume-studio]{overflow-wrap:anywhere}
 .studio input:not([type=hidden],[type=checkbox]),.studio select,.studio textarea{display:block;width:100%;color:var(--ink);background:var(--paper);border:1px solid var(--line);padding:.5rem}
 .studio textarea{resize:vertical;font-family:var(--serif)}
+.comparison-jumps a{overflow-wrap:anywhere;min-inline-size:0}
+[data-compose-status]{min-block-size:1lh}
 .chapter-alternatives{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:1.5rem;margin-block-start:1.25rem}
 .chapter-alternatives>section{border-block-start:1px solid var(--line);padding-block-start:.8rem}
 .chapter-alternatives [data-copy-status]{scroll-margin-block-start:1rem;overflow-wrap:anywhere}
