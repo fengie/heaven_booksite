@@ -1,6 +1,37 @@
 const cellLimit = 250_000;
 const paragraphs = text => text.replaceAll('\r\n', '\n').split(/\n(?:[^\S\n]*\n)+/).filter(Boolean);
 
+// A bounded patience diff for long chapters. Unique passages anchor the
+// comparison. Extend into repeated prose only beside an exact match.
+// https://github.com/git/git/blob/master/xdiff/xpatience.c
+function orderedPassages(left, right, start, leftEnd, rightEnd) {
+  function positions(lines, end) {
+    const index = new Map();
+    for (let i = start; i < end; i++) {
+      const line = lines[i];
+      index.set(line, index.has(line) ? -1 : i);
+    }
+    return index;
+  }
+  const a = positions(left, leftEnd);
+  const b = positions(right, rightEnd);
+  const tails = [];
+  for (const [line, i] of a) {
+    const j = b.get(line);
+    if (i < 0 || j === undefined || j < 0) continue;
+    let low = 0, high = tails.length;
+    while (low < high) {
+      const mid = (low + high) >>> 1;
+      if (tails[mid].j < j) low = mid + 1;
+      else high = mid;
+    }
+    tails[low] = { i, j, previous: tails[low - 1] };
+  }
+  const chain = [];
+  for (let node = tails.at(-1); node; node = node.previous) chain.push(node);
+  return chain.reverse();
+}
+
 // Each result keeps the exact paragraph text and the
 // order of both inputs, so the view never has to guess which text to display.
 export function compareChapterParagraphs(leftText, rightText) {
@@ -20,9 +51,28 @@ export function compareChapterParagraphs(leftText, rightText) {
   };
   const rows = leftEnd - start;
   const columns = rightEnd - start;
-  if (!rows || !columns || (rows + 1) * (columns + 1) > cellLimit) {
+  if (!rows || !columns) {
     add(start, leftEnd, start, rightEnd);
-    return { changes, coarse: Boolean(rows && columns) };
+    return { changes, coarse: false };
+  }
+  if ((rows + 1) * (columns + 1) > cellLimit) {
+    let fromI = start, fromJ = start;
+    for (const { i, j } of orderedPassages(left, right, start, leftEnd, rightEnd)) {
+      if (i < fromI || j < fromJ) continue;
+      let x = i, y = j;
+      while (x > fromI && y > fromJ && left[x - 1] === right[y - 1]) { x--; y--; }
+      add(fromI, x, fromJ, y);
+      fromI = i + 1;
+      fromJ = j + 1;
+      while (fromI < leftEnd && fromJ < rightEnd && left[fromI] === right[fromJ]) {
+        fromI++;
+        fromJ++;
+      }
+      // Limit rendered sections as well as alignment work.
+      if (changes.length === 63) break;
+    }
+    add(fromI, leftEnd, fromJ, rightEnd);
+    return { changes, coarse: true };
   }
 
   const stride = columns + 1;

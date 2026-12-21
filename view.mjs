@@ -557,7 +557,7 @@ function chapterDifferences(left, right, { summary = 'Highlighted differences', 
   const side = (paragraphs, label, className) => paragraphs.length
     ? `<div class="${className}"><h3>${label}</h3>${paragraphs.map(paragraph => `<p>${safe(paragraph)}</p>`).join('')}</div>` : '';
   return `<details class="chapter-differences"><summary>${summary}</summary>
-  ${coarse ? '<p>The unmatched middle is shown as one block because this comparison exceeds the paragraph alignment limit.</p>' : ''}
+  ${coarse ? '<p>Long comparison. Some unchanged paragraphs may appear with nearby edits.</p>' : ''}
   ${changes.length ? changes.map(change => `<section class="chapter-difference">
     ${side(change.left, leftLabel, 'difference-left')}
     ${side(change.right, rightLabel, 'difference-right')}</section>`).join('') : `<p>${matchText}</p>`}</details>`;
