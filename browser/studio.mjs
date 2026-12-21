@@ -508,6 +508,61 @@ test('chapter shortcuts save metadata privately and restore the active field', a
   assert.equal((await fetch(origin + '/read/shortcut')).status,404);
 });
 
+test('interrupted alternative saves keep the leave warning until the author recovers', {timeout: 30000}, async t => {
+  const { page } = await openChapterStudio(t);
+  await page.getByLabel('Chapter URL slug').fill('hold');
+  await page.getByLabel('Title', { exact: true }).fill('Hold');
+  await page.getByLabel('Chapter text').fill('Original');
+  await page.getByRole('button', { name: 'Save draft', exact: true }).click();
+  await page.getByText('Draft saved.', { exact: true }).waitFor();
+  await page.getByRole('link', { name: 'Chapter alternatives' }).click();
+  for (const name of ['West', 'East']) {
+    await page.getByLabel('New alternative name').fill(name);
+    await page.locator('form[action$="alternative=fork"] button[type=submit]').click();
+  }
+  const panes = page.locator('[data-alternative-editor] textarea');
+  const guarded = () => page.evaluate(() => !window.dispatchEvent(new Event('beforeunload', { cancelable: true })));
+  const results = [];
+  const interrupt = async selector => {
+    assert.ok(await guarded());
+    await page.route('**/*alternative=save*', route => route.abort('aborted'), {times: 1});
+    const [reply] = await Promise.all([
+      page.waitForEvent('requestfailed', r => r.method() === 'POST'),
+      page.locator(selector + ' button[type=submit]').first().click()
+    ]);
+    assert.match(reply.failure().errorText, /ABORTED/);
+    results.push(await guarded());
+    assert.equal(await panes.first().inputValue(), 'West edit');
+  };
+  await panes.first().fill('West edit');
+  await interrupt('[data-alternative-editor]');
+  await panes.last().fill('East edit');
+  await interrupt('[data-save-both-alternatives]');
+  await page.locator('[data-composition] summary').click();
+  await page.getByLabel('Combined alternative name').fill('Both');
+  await page.locator('[data-compose-alternative] textarea').fill('Private combination');
+  await interrupt('[data-save-all]');
+  assert.deepEqual(results, [true, true, true]);
+  const comparison = page.url();
+  const prompts = [];
+  page.on('dialog', async dialog => {
+    prompts.push(dialog.type());
+    await dialog.dismiss();
+  });
+  await page.getByRole('link', { name: 'Chapter editor' }).click();
+  assert.deepEqual(prompts, ['beforeunload']);
+  assert.equal(await page.locator('[data-compose-alternative] textarea').inputValue(), 'Private combination');
+  await page.getByRole('button', { name: 'Save all three' }).click();
+  await page.getByRole('heading', { name: 'Both', exact: true }).waitFor();
+  await page.reload();
+  assert.equal(await panes.last().inputValue(), 'Private combination');
+  await page.goto(comparison);
+  assert.deepEqual(prompts, ['beforeunload']);
+  assert.equal(await guarded(), false);
+  assert.equal(await panes.first().inputValue(), 'West edit');
+  assert.equal(await panes.last().inputValue(), 'East edit');
+});
+
 test('at the alternative limit the author can keep two edits after setting aside a recovered composition', { timeout: 30000 }, async t => {
   const { page } = await openChapterStudio(t);
   await page.getByLabel('Chapter URL slug').fill('at-limit');

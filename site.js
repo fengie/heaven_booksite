@@ -292,8 +292,19 @@ if (writingForms.length || pendingRecovery.size) {
     compositionForm.closest('details').open = true;
     return true;
   }
-  const guard = event => { event.preventDefault(); event.returnValue = true; };
+  // A stopped POST leaves this document alive. Only its own departure may
+  // skip the warning, even if the author doesn't type again before leaving.
+  let pendingSubmit;
+  const guard = event => {
+    if (pendingSubmit && !pendingSubmit.defaultPrevented) {
+      pendingSubmit = null;
+      return;
+    }
+    event.preventDefault();
+    event.returnValue = true;
+  };
   const sync = () => {
+    pendingSubmit = null;
     if (hasUnsavedWork()) window.addEventListener('beforeunload', guard);
     else window.removeEventListener('beforeunload', guard);
   };
@@ -309,9 +320,8 @@ if (writingForms.length || pendingRecovery.size) {
       validate();
     }
     form.addEventListener('input', sync);
-    form.addEventListener('submit', () => {
-      if (!hasUnsavedWork([form]))
-        window.removeEventListener('beforeunload', guard);
+    form.addEventListener('submit', event => {
+      if (!hasUnsavedWork([form])) pendingSubmit = event;
     });
   }
   for (const recovery of pendingRecovery) {
@@ -422,7 +432,7 @@ if (writingForms.length || pendingRecovery.size) {
         event.preventDefault();
         return;
       }
-      if (!hasUnsavedWork(alternativeForms)) window.removeEventListener('beforeunload', guard);
+      if (!hasUnsavedWork(alternativeForms)) pendingSubmit = event;
     });
     const addPanes = event => {
       for (const [index, form] of alternativeForms.entries()) {
@@ -453,7 +463,7 @@ if (writingForms.length || pendingRecovery.size) {
           event.preventDefault();
           return;
         }
-        window.removeEventListener('beforeunload', guard);
+        pendingSubmit = event;
       });
       saveAll.addEventListener('formdata', event => {
         addPanes(event);
