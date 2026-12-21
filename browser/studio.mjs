@@ -2173,6 +2173,23 @@ test('the owner can upload, preview, publish and withdraw a chapter from a real 
   await page.reload();
   assert.equal(await rightEditor.inputValue(), alternativeText);
   assert.equal(await page.getByLabel('Scroll versions together').isChecked(), true);
+  const storedPassage = alternativeText.slice(12, 26);
+  const beforeTransfer = await leftEditor.inputValue();
+  const addRight = page.getByRole('button', { name: 'Add right selection' });
+  const combinedText = page.locator('[data-compose-alternative] textarea');
+  for (const action of [page.getByRole('button', { name: 'Copy right selection to left' }), addRight]) {
+    await action.click();
+    const hint = await page.locator('[data-copy-status]').innerText();
+    assert.ok(hint.includes(storedPassage) && hint.includes(await action.innerText()));
+    assert.equal(await leftEditor.inputValue(), beforeTransfer);
+    assert.equal(await rightEditor.inputValue(), alternativeText);
+    assert.equal(await combinedText.inputValue(), '');
+  }
+  await addRight.click();
+  assert.equal(await combinedText.inputValue(), storedPassage);
+  await combinedText.press('Control+z');
+  assert.equal(await combinedText.inputValue(), '');
+  await page.locator('[data-composition] summary').click();
   assert.doesNotMatch(await page.evaluate(() => sessionStorage.getItem('booksite-comparison-position')),
     /Private browser alternative|Synthetic passage/);
   await page.getByText('Share for review', { exact: true }).click();

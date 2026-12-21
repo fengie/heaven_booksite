@@ -493,6 +493,24 @@ function insertPassage(editor, position, text, status) {
 }
 
 const passageStatus = document.querySelector('[data-copy-status]');
+const restoredSelections = new WeakMap();
+function selectedPassage(source, button) {
+  const { selectionStart: start, selectionEnd: end } = source;
+  const text = source.value.slice(start, end);
+  const restored = restoredSelections.get(source);
+  if (restored && restored.start === start && restored.end === end && restored.button !== button) {
+    // Position survives navigation. Moving that passage into a draft is a
+    // separate decision, especially if the highlight has scrolled offscreen.
+    restored.button = button;
+    const excerpt = text.length > 80 ? text.slice(0, 77) + '…' : text;
+    selectionProblem(source, 'Restored selection “' + excerpt + '”. Select another passage or choose “' +
+      button.textContent + '” again to use it.');
+    return null;
+  }
+  restoredSelections.delete(source);
+  return text;
+}
+
 function selectionProblem(source, message) {
   // The other pane and the composition form may be several screens away.
   (source.closest('label') || source).before(passageStatus);
@@ -508,7 +526,8 @@ if (compositionForm) {
     const source = button.closest('section').querySelector('[data-comparison-text]');
     button.hidden = false;
     button.addEventListener('click', () => {
-      const text = source.value.slice(source.selectionStart, source.selectionEnd);
+      const text = selectedPassage(source, button);
+      if (text === null) return;
       if (!text.trim()) {
         return selectionProblem(source, 'Select text to add to the combined version first.');
       }
@@ -662,6 +681,10 @@ if (comparison) {
           positions[id] = { top, start, end };
           if (!editor) continue;
           editor.setSelectionRange(start, end);
+          if (start !== end) {
+            restoredSelections.set(editor, { start, end });
+            editor.addEventListener('input', () => restoredSelections.delete(editor), { once: true });
+          }
           setScroll(editor, top);
         }
       }
@@ -689,7 +712,8 @@ if (comparison) {
     const destination = editors.find(editor => editor !== source);
     button.hidden = false;
     button.addEventListener('click', () => {
-      const text = source.value.slice(source.selectionStart, source.selectionEnd);
+      const text = selectedPassage(source, button);
+      if (text === null) return;
       if (!text) {
         return selectionProblem(source, 'Select text to copy first.');
       }
