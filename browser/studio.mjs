@@ -2310,6 +2310,13 @@ test('the owner can upload, preview, publish and withdraw a chapter from a real 
   assert.equal(await page.getByRole('button', { name: 'Copy left selection to right' }).count(), 1);
   await page.getByRole('button', { name: 'Copy left selection to right' }).click();
   assert.equal(await page.locator('[data-copy-status]').textContent(), 'Select text to copy first.');
+  const checkSelectionHint = async field => {
+    const hint = await page.locator('[data-copy-status]').boundingBox();
+    const editor = await field.boundingBox();
+    assert.ok(hint.y >= 0 && hint.y + hint.height <= editor.y && editor.y < page.viewportSize().height);
+    assert.equal(await field.evaluate(el => el === document.activeElement), true);
+  };
+  await checkSelectionHint(leftEditor);
   assert.equal(await rightEditor.inputValue(), 'Before. After.');
   await rightEditor.evaluate(field => field.setSelectionRange(8, 8));
   await leftEditor.evaluate(field => field.setSelectionRange(0, 15));
@@ -2549,11 +2556,20 @@ test('the owner can upload, preview, publish and withdraw a chapter from a real 
   await savePair(saveBoth);
   const openingSelection = 'Private paired opening';
   const endingSelection = 'Private paired ending';
+  await page.setViewportSize({ width: 360, height: 640 });
+  await leftEditor.evaluate(field => field.setSelectionRange(0, 0));
+  await page.getByRole('button', { name: 'Add left selection' }).click();
+  await checkSelectionHint(leftEditor);
+  assert.match(await page.locator('[data-copy-status]').innerText(), /Select text to add/);
+  assert.equal(await leftEditor.inputValue(), openingSelection + ' at width 360');
+  assert.equal(await rightEditor.inputValue(), endingSelection + ' at width 360');
+  assert.equal(await page.locator('[data-compose-alternative] textarea').inputValue(), '');
   await page.setViewportSize({ width: 1200, height: 900 });
   await leftEditor.evaluate((field, length) => field.setSelectionRange(0, length), openingSelection.length);
   await page.getByRole('button', { name: 'Add left selection' }).click();
   const combined = page.getByLabel('Combined text', { exact: true });
   assert.equal(await combined.inputValue(), openingSelection);
+  assert.equal(await page.locator('[data-copy-status]').textContent(), '');
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 1200);
   await page.setViewportSize({ width: 360, height: 900 });
   await rightEditor.evaluate((field, length) => field.setSelectionRange(0, length), endingSelection.length);

@@ -492,6 +492,15 @@ function insertPassage(editor, position, text, status) {
   return false;
 }
 
+const passageStatus = document.querySelector('[data-copy-status]');
+function selectionProblem(source, message) {
+  // The other pane and the composition form may be several screens away.
+  (source.closest('label') || source).before(passageStatus);
+  passageStatus.textContent = message;
+  source.focus({ preventScroll: true });
+  passageStatus.scrollIntoView({ block: 'start' });
+}
+
 if (compositionForm) {
   const editor = compositionForm.elements.body;
   const status = compositionForm.querySelector('[data-compose-status]');
@@ -500,17 +509,15 @@ if (compositionForm) {
     button.hidden = false;
     button.addEventListener('click', () => {
       const text = source.value.slice(source.selectionStart, source.selectionEnd);
-      compositionForm.closest('details').open = true;
       if (!text.trim()) {
-        status.textContent = 'Select text in the comparison pane first.';
-        source.focus();
-        return;
+        return selectionProblem(source, 'Select text to add to the combined version first.');
       }
       const separator = editor.value ? '\n\n' : '';
       if (editor.value.length + separator.length + text.length > editor.maxLength) {
-        status.textContent = 'The selection would exceed the chapter length limit.';
-        return;
+        return selectionProblem(source, 'Select less text to fit the combined version’s length limit.');
       }
+      passageStatus.textContent = '';
+      compositionForm.closest('details').open = true;
       if (!insertPassage(editor, editor.value.length, separator + text, status)) return;
       status.textContent = 'Selection added.';
     });
@@ -677,7 +684,6 @@ if (comparison) {
   comparison.addEventListener('focusout', saveComparisonPosition);
   window.addEventListener('pagehide', saveComparisonPosition);
   const scrollRange = editor => editor.scrollHeight - editor.clientHeight;
-  const copyStatus = document.querySelector('[data-copy-status]');
   for (const button of comparison.querySelectorAll('[data-copy-selection]')) {
     const source = button.closest('section').querySelector('[data-comparison-text]');
     const destination = editors.find(editor => editor !== source);
@@ -685,16 +691,14 @@ if (comparison) {
     button.addEventListener('click', () => {
       const text = source.value.slice(source.selectionStart, source.selectionEnd);
       if (!text) {
-        copyStatus.textContent = 'Select text to copy first.';
-        source.focus();
-        return;
+        return selectionProblem(source, 'Select text to copy first.');
       }
       if (destination.value.length + text.length > destination.maxLength) {
-        copyStatus.textContent = 'The selection would exceed the other version’s length limit.';
-        return;
+        return selectionProblem(source, 'Select less text to fit the other version’s length limit.');
       }
-      if (!insertPassage(destination, destination.selectionEnd, text, copyStatus)) return;
-      copyStatus.textContent = 'Selection copied. Save to keep the edit.';
+      (destination.closest('label') || destination).before(passageStatus);
+      if (!insertPassage(destination, destination.selectionEnd, text, passageStatus)) return;
+      passageStatus.textContent = 'Selection copied. Save to keep the edit.';
     });
   }
   for (const editor of editors) {
