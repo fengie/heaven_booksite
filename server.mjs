@@ -489,6 +489,7 @@ export function createBooksite({ directory, origin, ownerToken, allowLoopbackPre
           const invalid = () => failure(400, 'Check the alternative', 'Use a name of up to 80 characters and text within the chapter limit.');
           if (revision !== '' && !validAlternativeId(revision)) return invalid();
           const comparison = new URLSearchParams({ chapter: slug, view: 'alternatives' });
+          const receipt = validAlternativeId(field('receipt')) ? field('receipt') : undefined;
           const returnTo = receipt => send(303, '', { ...noStore, Location: route + '?' + comparison +
             (validAlternativeId(receipt) ? '#saved-' + receipt : '') });
           for (const side of ['left', 'right']) {
@@ -538,7 +539,7 @@ export function createBooksite({ directory, origin, ownerToken, allowLoopbackPre
               ? { id: parts[0], revision: parts[1] } : undefined;
             if (composing ? (!body?.trim() || body.length > 180000) : (from !== 'saved' && from !== 'empty' && !source))
               return invalid();
-            const id = await active.forkAlternative(slug, name, revision, { body, source });
+            const id = await active.forkAlternative(slug, name, revision, { body, source, receipt: composing ? receipt : undefined });
             if (!id && composing)
               return send(409, studioAlternatives(await active.read(slug), scopedNavigation,
                 comparison.get('left'), comparison.get('right'), { composition: { name, body } }), noStore);
@@ -555,7 +556,7 @@ export function createBooksite({ directory, origin, ownerToken, allowLoopbackPre
               body: id === 'draft' ? body?.trim() : body };
           };
           const both = all || alternativeAction === 'save-both';
-          const composition = all ? { id: randomUUID(), revision, name: field('name')?.trim(),
+          const composition = all ? { id: randomUUID(), receipt, revision, name: field('name')?.trim(),
             body: field('body')?.replaceAll('\r\n', '\n') } : undefined;
           if (all && (!validAlternativeId(revision) || !composition.name || composition.name.length > 80 ||
               !composition.body?.trim() || composition.body.length > 180000)) return invalid();

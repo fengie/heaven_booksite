@@ -415,14 +415,15 @@ if (writingForms.length || pendingRecovery.size) {
     check.rel = 'noopener';
     check.textContent = 'Check saved versions in a new tab';
     form.querySelector('[role="status"]').replaceChildren('Save not yet confirmed. ', check, ' before retrying.');
-    form.elements.namedItem('receipt')?.remove();
+    // Both ways to create a combined alternative share one server-issued receipt.
+    const existing = form.elements.namedItem('receipt');
     try {
-      const receipt = document.createElement('input');
+      const receipt = existing ?? document.createElement('input');
       receipt.type = 'hidden';
       receipt.name = 'receipt';
-      receipt.value = crypto.randomUUID();
+      if (!existing) receipt.value = crypto.randomUUID();
       sessionStorage.setItem(receiptKey, receipt.value);
-      form.append(receipt);
+      if (!existing) form.append(receipt);
     } catch { /* A normal form submission still works without a receipt. */ }
   });
   for (const form of alternativeForms) {

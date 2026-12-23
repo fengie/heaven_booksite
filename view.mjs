@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { coverDesigns, publishedCover } from './cover-design.mjs';
 import { chapterOpenings, chapterSeal, selectChapterOpening } from './chapter-design.mjs';
 import { compareChapterParagraphs } from './chapter-differences.mjs';
@@ -568,6 +568,7 @@ function chapterDifferences(left, right, { summary = 'Highlighted differences',
 export function studioAlternatives(record, links, left, right, { unsaved, composition } = {}) {
   const editor = studioUrl(links.novel);
   const { draft, alternatives = [], alternativeBases = [], revision, preferredAlternative } = record;
+  const receipt = randomUUID();
   const preferred = preferredAlternative ?? 'draft';
   const choices = [{ id: 'draft', name: 'Current saved draft', body: draft.body, revision },
     ...alternatives.filter(choice => !choice.archived)];
@@ -688,9 +689,10 @@ export function studioAlternatives(record, links, left, right, { unsaved, compos
   ${second ? '<p role="status" data-copy-status></p>' : ''}
   ${second || composition ? `<details data-composition${composition ? ' open' : ''}>
   <summary>Combine into a new alternative</summary>
-  ${composition ? '<p class="notice">A version changed or the chapter reached its alternative limit. Your unsaved composition is below.</p>' : ''}
+  ${composition ? '<p class="notice">Check saved versions before retrying. This submission may already be saved, a version changed or the chapter reached its alternative limit. Your unsaved composition is below.</p>' : ''}
   <form method="post" action="${editor}?${safe(comparison)}&amp;alternative=compose" data-compose-alternative${composition ? ' data-unsaved-composition' : ''}>
   <input type="hidden" name="revision" value="${safe(revision)}">
+  <input type="hidden" name="receipt" value="${receipt}">
   <label>Combined alternative name<input name="name" maxlength="80" value="${safe(composition?.name ?? '')}" required></label>
   <label>Combined text<textarea name="body" rows="12" maxlength="180000" required>
 ${safe(composition?.body ?? '')}</textarea></label>
@@ -699,6 +701,7 @@ ${safe(composition?.body ?? '')}</textarea></label>
   </form>
   ${composition ? '<label class="illustration-option" hidden data-separate-label><input type="checkbox" autocomplete="off" data-separate-composition> I kept the combined version elsewhere. Allow saving the other edits without it. Leaving this page will discard this copy.</label>' : ''}
   ${second ? `<form method="post" action="${editor}?${safe(comparison)}&amp;alternative=save-all" data-save-all hidden>
+    <input type="hidden" name="receipt" value="${receipt}">
     <button class="button primary" type="submit">Save all three</button>
     <span role="status"></span>
   </form>` : ''}
