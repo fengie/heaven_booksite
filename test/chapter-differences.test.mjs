@@ -77,3 +77,51 @@ test('chapter comparison preserves a maximum common subsequence across all short
     }
   }
 });
+
+test('long drafts rejoin after distant edits even across a repeated refrain', () => {
+  const middle = Array.from({length:1198}, (_, i) => i === 600 ? 'Crossing' : 'Refrain');
+  const text = label => [label + ' opening', ...middle, label + ' ending'].join('\n\n');
+  assert.deepEqual(compareChapterParagraphs(text('A'), text('B')), {
+    coarse: true, changes: [
+      {left:['A opening'], right:['B opening']},
+      {left:['A ending'], right:['B ending']}
+    ]
+  });
+});
+
+test('isolate distant edits even when no shared passage is unique', () => {
+  const recurring = Array.from({length:1198}, (_, i) => i % 2 ? 'Again' : 'Silence.');
+  const left = ['First', ...recurring, 'End'];
+  const right = ['Start', ...recurring, 'Last'];
+  right.splice(18, 0, 'New');
+  const expected = [
+    {left:['First'], right:['Start']},
+    {left:[], right:['New']},
+    {left:['End'], right:['Last']}
+  ];
+  const compare = (a,b) => compareChapterParagraphs(a.join('\n\n'), b.join('\n\n')).changes;
+  assert.deepEqual(compare(left, right), expected);
+  assert.deepEqual(compare(right, left), expected.map(pair => ({left:pair.right, right:pair.left})));
+  // A rewrite exceeding the edit limit must retain every paragraph.
+  right.splice(18, 1, ...Array(40).fill('New'));
+  assert.deepEqual(compare(left, right), [{left, right}]);
+});
+
+test('crossing passages keep moved prose visible on both sides', () => {
+  const scenes = Array.from({length:600}, (_, i) => 'Scene ' + i);
+  const moved = [...scenes.slice(300), ...scenes.slice(0,300)];
+  const {changes} = compareChapterParagraphs(scenes.join('\n\n'), moved.join('\n\n'));
+  assert.deepEqual(changes.flatMap(c => c.left), changes.flatMap(c => c.right));
+  assert.equal(changes.flatMap(c => c.left).length, 300);
+});
+
+test('fragmented edits cap output without losing a changed paragraph', () => {
+  const text = label => Array.from({length:600}, (_, i) =>
+    'Shared ' + i + '\n\n' + label + i).join('\n\n');
+  const {changes} = compareChapterParagraphs(text('A'), text('B'));
+  assert.equal(changes.length,64);
+  for (const [side, tag] of [['left','A'],['right','B']]) {
+    assert.deepEqual(changes.flatMap(group => group[side]).filter(line => line.startsWith(tag)),
+      Array.from({length:600}, (_, i) => tag + i));
+  }
+});

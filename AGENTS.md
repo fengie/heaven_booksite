@@ -8,6 +8,10 @@ This public repo owns the reader, author studio and delivery configuration. Only
 
 ## Reuse and proof
 
+Choose the reader or author outcome first. Compare unmet needs, professional examples and what the current product does well. Use the reviewed Toolbox research-preflight for tools and findings. Check its help for supported options. For substantial work inspect original implementations even after a match. Compare mechanism, rights, fit, performance and recovery. A local correction with known behavior needs only proportionate evidence.
+
+For example, use the existing Toolbox insight search on synthetic factors such as chapter length, edit distance and repeated passages. Keep author content out of projections. Verify the candidate in both saved and unsaved comparisons. Count unchanged prose shown with two distant edits, check that no edits disappear and measure the cost. Report the actual change through existing feedback. On resume stop unsafe work, block affected outcomes, isolate regressions and prioritize unrelated findings separately. Repeated failures call for independent reproduction and renewed source review before another attempt.
+
 Run `node local-app/verify-download.mjs` after publication for the receiving check. It checks the stable ZIP and its provenance against live main. Keep the extracted editor launch and workflow checks separate.
 
 For every change, follow the main verification run through Booksite Local publication. Compare the README download with the merged revision, verify its digest, extract it and open the editor. Record any lag or failed launch on #96 and repair it. Check unmerged work for unique behavior before retiring a branch. Preserve earlier downloads for rollback. A web image alone cannot satisfy Windows delivery.

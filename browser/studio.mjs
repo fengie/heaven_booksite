@@ -266,6 +266,24 @@ async function openChapterStudio(t) {
   return {page, origin, context};
 }
 
+test('interrupted manuscript preview still warns before leaving', async t => {
+  const { page } = await openChapterStudio(t);
+  await page.getByRole('link', { name: 'Manage novels' }).click();
+  await page.getByRole('link', { name: 'Import manuscript', exact: true }).click();
+  await page.getByLabel('New novel slug').fill('return');
+  await page.getByLabel('Novel title').fill('Return');
+  const source = page.locator('textarea[name=source]');
+  await source.fill('Prologue\n\nEarlier draft.');
+  const preview = page.getByRole('button', { name: 'Preview manuscript' });
+  await page.route('**/*view=import-manuscript', route => route.abort('aborted'), { times: 1 });
+  await Promise.all([page.waitForEvent('requestfailed', r => r.method() === 'POST'), preview.click()]);
+  assert.ok(await page.evaluate(() => !window.dispatchEvent(new Event('beforeunload', { cancelable: true }))));
+  assert.equal(await source.inputValue(), 'Prologue\n\nEarlier draft.');
+  await preview.click();
+  await page.locator('[name=proof]').waitFor({ state: 'attached' });
+  assert.equal(await source.inputValue(), 'Prologue\n\nEarlier draft.');
+});
+
 test('pending manuscript files cannot preview old text and cancellation preserves the previous draft', async t => {
   const {page} = await openChapterStudio(t);
   await page.getByRole('link', {name:'Manage novels'}).click();
@@ -508,6 +526,88 @@ test('chapter shortcuts save metadata privately and restore the active field', a
   assert.equal((await fetch(origin + '/read/shortcut')).status,404);
 });
 
+test('interrupted alternative saves keep the leave warning until the author recovers', {timeout: 30000}, async t => {
+  const { page } = await openChapterStudio(t);
+  await page.getByLabel('Chapter URL slug').fill('hold');
+  await page.getByLabel('Title', { exact: true }).fill('Hold');
+  await page.getByLabel('Chapter text').fill('Original');
+  await page.getByRole('button', { name: 'Save draft', exact: true }).click();
+  await page.getByText('Draft saved.', { exact: true }).waitFor();
+  await page.getByRole('link', { name: 'Chapter alternatives' }).click();
+  for (const name of ['West', 'East']) {
+    await page.getByLabel('New alternative name').fill(name);
+    await page.locator('form[action$="alternative=fork"] button[type=submit]').click();
+  }
+  const panes = page.locator('[data-alternative-editor] textarea');
+  const guarded = () => page.evaluate(() => !window.dispatchEvent(new Event('beforeunload', { cancelable: true })));
+  const results = [];
+  const interrupt = async selector => {
+    assert.ok(await guarded());
+    await page.route('**/*alternative=save*', route => route.abort('aborted'), { times: 1 });
+    const [reply] = await Promise.all([
+      page.waitForEvent('requestfailed', r => r.method() === 'POST'),
+      page.locator(selector + ' button[type=submit]').first().click()
+    ]);
+    assert.match(reply.failure().errorText, /ABORTED/);
+    assert.ok(await page.locator('[data-comparison-saved]').isHidden());
+    assert.match(await page.locator(selector).first().innerText(), /Save not yet confirmed/);
+    results.push(await guarded());
+    assert.equal(await panes.first().inputValue(), 'West edit');
+  };
+  await panes.first().fill('West edit');
+  await interrupt('[data-alternative-editor]');
+  await panes.last().fill('East edit');
+  await interrupt('[data-save-both-alternatives]');
+  await page.locator('[data-composition] summary').click();
+  await page.getByLabel('Combined alternative name').fill('Both');
+  await page.locator('[data-compose-alternative] textarea').fill('Private combination');
+  await interrupt('[data-save-all]');
+  assert.deepEqual(results, [true, true, true]);
+  const [check] = await Promise.all([
+    page.context().waitForEvent('page'),
+    page.locator('[data-save-all] a').click()
+  ]);
+  await check.waitForLoadState();
+  assert.ok(!new URL(check.url()).searchParams.has('alternative'));
+  assert.equal(await check.locator('[data-alternative-editor] textarea').first().inputValue(), 'Original');
+  assert.ok(await check.locator('[data-comparison-saved]').isHidden());
+  await check.close();
+  const comparison = page.url();
+  const prompts = [];
+  page.on('dialog', async dialog => {
+    prompts.push(dialog.type());
+    await dialog.dismiss();
+  });
+  await page.getByRole('link', { name: 'Chapter editor' }).click();
+  assert.deepEqual(prompts, ['beforeunload']);
+  assert.equal(await page.locator('[data-compose-alternative] textarea').inputValue(), 'Private combination');
+  await page.getByRole('button', { name: 'Save all three' }).click();
+  await page.getByRole('heading', { name: 'Both', exact: true }).waitFor();
+  await page.getByText('Changes saved privately.', { exact: true }).waitFor();
+  assert.equal(new URL(page.url()).hash, '');
+  assert.equal(await page.evaluate(() => sessionStorage.getItem('booksite-comparison-submit')), null);
+  await page.reload();
+  assert.ok(await page.locator('[data-comparison-saved]').isHidden());
+  assert.equal(await panes.last().inputValue(), 'Private combination');
+  await page.goto(comparison);
+  assert.deepEqual(prompts, ['beforeunload']);
+  assert.equal(await guarded(), false);
+  assert.equal(await panes.first().inputValue(), 'West edit');
+  assert.equal(await panes.last().inputValue(), 'East edit');
+  // A stray fragment or unavailable tab storage must never fabricate a save.
+  await page.goto(comparison + '#saved-00000000-0000-4000-8000-000000000000');
+  await page.reload();
+  assert.ok(await page.locator('[data-comparison-saved]').isHidden());
+  await page.evaluate(() => Object.defineProperty(window, 'sessionStorage', {
+    get() { throw new Error('Storage disabled'); }
+  }));
+  await panes.last().fill('Still private');
+  await page.locator('[data-alternative-editor] button[type=submit]').last().click();
+  await page.reload();
+  assert.equal(await panes.last().inputValue(), 'Still private');
+  assert.ok(await page.locator('[data-comparison-saved]').isHidden());
+});
+
 test('at the alternative limit the author can keep two edits after setting aside a recovered composition', { timeout: 30000 }, async t => {
   const { page } = await openChapterStudio(t);
   await page.getByLabel('Chapter URL slug').fill('at-limit');
@@ -536,6 +636,7 @@ test('at the alternative limit the author can keep two edits after setting aside
   const combined = page.locator('[data-compose-alternative] textarea');
   await combined.fill('Keep separately');
   await submit('[data-save-all]', 409);
+  assert.ok(await page.locator('[data-comparison-saved]').isHidden());
   for (const button of await page.locator('[data-load-recovery]').all()) await button.click();
   const pair = page.locator('[data-save-both-alternatives]');
   await pair.locator('button').click();
@@ -2173,6 +2274,23 @@ test('the owner can upload, preview, publish and withdraw a chapter from a real 
   await page.reload();
   assert.equal(await rightEditor.inputValue(), alternativeText);
   assert.equal(await page.getByLabel('Scroll versions together').isChecked(), true);
+  const storedPassage = alternativeText.slice(12, 26);
+  const beforeTransfer = await leftEditor.inputValue();
+  const addRight = page.getByRole('button', { name: 'Add right selection' });
+  const combinedText = page.locator('[data-compose-alternative] textarea');
+  for (const action of [page.getByRole('button', { name: 'Copy right selection to left' }), addRight]) {
+    await action.click();
+    const hint = await page.locator('[data-copy-status]').innerText();
+    assert.ok(hint.includes(storedPassage) && hint.includes(await action.innerText()));
+    assert.equal(await leftEditor.inputValue(), beforeTransfer);
+    assert.equal(await rightEditor.inputValue(), alternativeText);
+    assert.equal(await combinedText.inputValue(), '');
+  }
+  await addRight.click();
+  assert.equal(await combinedText.inputValue(), storedPassage);
+  await combinedText.press('Control+z');
+  assert.equal(await combinedText.inputValue(), '');
+  await page.locator('[data-composition] summary').click();
   assert.doesNotMatch(await page.evaluate(() => sessionStorage.getItem('booksite-comparison-position')),
     /Private browser alternative|Synthetic passage/);
   await page.getByText('Share for review', { exact: true }).click();
@@ -2242,8 +2360,14 @@ test('the owner can upload, preview, publish and withdraw a chapter from a real 
   await page.getByText('Archived alternatives (1)').click();
   await page.getByRole('button', { name: 'Restore Alternate opening' }).click();
   assert.equal(await rightEditor.inputValue(), alternativeText);
-  await page.getByText('Highlighted differences in saved versions', { exact: true }).click();
+  const savedSummary = page.getByText('Highlighted differences in saved versions', { exact: true });
+  assert.ok((await savedSummary.boundingBox()).y < (await page.getByLabel('New alternative name').boundingBox()).y);
+  await page.getByRole('link', { name: 'Edit right · Alternate opening' }).click();
+  assert.equal(await page.evaluate(() => document.activeElement.textContent), 'Alternate opening');
+  await savedSummary.click();
   const differences = page.locator('.chapter-differences');
+  assert.equal(await differences.locator('.difference-left h3').first().innerText(), 'Only on the left · Current saved draft');
+  assert.equal(await differences.locator('.difference-right h3').first().innerText(), 'Only on the right · Alternate opening');
   assert.match(await differences.locator('.difference-left').textContent(), /Synthetic text/);
   assert.match(await differences.locator('.difference-right').textContent(), /Private browser alternative/);
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 360);
@@ -2308,6 +2432,13 @@ test('the owner can upload, preview, publish and withdraw a chapter from a real 
   assert.equal(await page.getByRole('button', { name: 'Copy left selection to right' }).count(), 1);
   await page.getByRole('button', { name: 'Copy left selection to right' }).click();
   assert.equal(await page.locator('[data-copy-status]').textContent(), 'Select text to copy first.');
+  const checkSelectionHint = async field => {
+    const hint = await page.locator('[data-copy-status]').boundingBox();
+    const editor = await field.boundingBox();
+    assert.ok(hint.y >= 0 && hint.y + hint.height <= editor.y && editor.y < page.viewportSize().height);
+    assert.equal(await field.evaluate(el => el === document.activeElement), true);
+  };
+  await checkSelectionHint(leftEditor);
   assert.equal(await rightEditor.inputValue(), 'Before. After.');
   await rightEditor.evaluate(field => field.setSelectionRange(8, 8));
   await leftEditor.evaluate(field => field.setSelectionRange(0, 15));
@@ -2387,12 +2518,19 @@ test('the owner can upload, preview, publish and withdraw a chapter from a real 
   assert.doesNotMatch(await (await authorContext.request.get(previewUrl)).text(), /Literal draft text/);
   const previewDifferences = page.getByRole('button', { name: 'Compare current edits' });
   const liveDifferences = page.getByRole('dialog', { name: 'Current paragraph differences' });
+  const previewName = page.locator('[data-alternative-editor] input[name="name"]').last();
+  const savedName = await previewName.inputValue();
+  const workingName = '<em>River</em>' + 'x'.repeat(60);
+  await previewName.fill(workingName);
   const previewRequests = [];
   const recordRequest = request => previewRequests.push([request.method(), new URL(request.url()).pathname]);
   await page.route('**/chapter-differences.mjs', route => route.abort(), { times: 1 });
   await previewDifferences.click();
   const failedPreview = page.locator('[data-comparison-error][role="alert"]');
   await failedPreview.getByText('ERROR', { exact: true }).waitFor({ timeout: 3000 });
+  assert.equal(await page.getByText(/comparison could not open/i).count(), 1);
+  assert.match(await failedPreview.innerText(), /Compare current edits/);
+  assert.equal(await page.locator('[data-preview-differences-status]').innerText(), '');
   const previewLog = await page.evaluate(() => JSON.parse(sessionStorage.getItem('booksite-last-comparison-error')));
   assert.deepEqual(Object.keys(previewLog).sort(), ['action', 'id', 'utc']);
   assert.equal(previewLog.action, 'preview');
@@ -2405,6 +2543,10 @@ test('the owner can upload, preview, publish and withdraw a chapter from a real 
   page.on('request', recordRequest);
   await previewDifferences.press('Enter');
   await liveDifferences.waitFor();
+  assert.equal(await failedPreview.count(), 0);
+  assert.equal(await liveDifferences.locator('.difference-right h3').first().textContent(), 'Only on the right · ' + workingName);
+  assert.equal(await liveDifferences.locator('article').evaluate(el => el.scrollWidth <= el.clientWidth), true);
+  assert.equal(await differences.locator('.difference-right h3').first().textContent(), 'Only on the right · ' + savedName);
   assert.match(await liveDifferences.locator('.difference-left').innerText(), /<em>Literal draft text<\/em>/);
   assert.equal(await liveDifferences.locator('em').count(), 0);
   assert.match(await liveDifferences.locator('.difference-right').innerText(), /Private paired ending/);
@@ -2413,7 +2555,27 @@ test('the owner can upload, preview, publish and withdraw a chapter from a real 
   await page.keyboard.press('Escape');
   assert.equal(await previewDifferences.evaluate(button => button === document.activeElement), true);
   page.off('request', recordRequest);
+  assert.equal(await previewName.inputValue(), workingName);
+  await previewName.fill(savedName);
   assert.deepEqual(previewRequests, [['GET', '/chapter-differences.mjs']]);
+  const priorRight = await rightEditor.inputValue();
+  // Just over the exact alignment limit (501 squared). Exercise the large-draft path
+  // without making native textarea insertion the bulk of this browser test.
+  for (const period of [498, 2]) {
+    const shared = Array.from({length:498}, (_, i) => 'Echo ' + (i % period));
+    const longDraft = tag => [tag + ' start', ...shared, tag + ' end'].join('\n\n');
+    await leftEditor.fill(longDraft('Left'));
+    await rightEditor.fill(longDraft('Right'));
+    await previewDifferences.click();
+    await liveDifferences.waitFor();
+    assert.equal(await liveDifferences.locator('.chapter-difference').count(), 2);
+    assert.doesNotMatch(await liveDifferences.innerText(), /Echo/);
+    await page.keyboard.press('Escape');
+    assert.equal(await leftEditor.inputValue(), longDraft('Left'));
+    assert.equal(await rightEditor.inputValue(), longDraft('Right'));
+  }
+  await leftEditor.fill(previewText);
+  await rightEditor.fill(priorRight);
   assert.equal(await leftEditor.inputValue(), previewText);
   await page.setViewportSize({ width: 360, height: 900 });
   const comparisonUrl = page.url();
@@ -2516,16 +2678,31 @@ test('the owner can upload, preview, publish and withdraw a chapter from a real 
   await savePair(saveBoth);
   const openingSelection = 'Private paired opening';
   const endingSelection = 'Private paired ending';
+  await page.setViewportSize({ width: 360, height: 640 });
+  await leftEditor.evaluate(field => field.setSelectionRange(0, 0));
+  await page.getByRole('button', { name: 'Add left selection' }).click();
+  await checkSelectionHint(leftEditor);
+  assert.match(await page.locator('[data-copy-status]').innerText(), /Select text to add/);
+  assert.equal(await leftEditor.inputValue(), openingSelection + ' at width 360');
+  assert.equal(await rightEditor.inputValue(), endingSelection + ' at width 360');
+  assert.equal(await page.locator('[data-compose-alternative] textarea').inputValue(), '');
   await page.setViewportSize({ width: 1200, height: 900 });
   await leftEditor.evaluate((field, length) => field.setSelectionRange(0, length), openingSelection.length);
   await page.getByRole('button', { name: 'Add left selection' }).click();
   const combined = page.getByLabel('Combined text', { exact: true });
   assert.equal(await combined.inputValue(), openingSelection);
+  assert.equal(await page.locator('[data-copy-status]').textContent(), '');
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 1200);
   await page.setViewportSize({ width: 360, height: 900 });
   await rightEditor.evaluate((field, length) => field.setSelectionRange(0, length), endingSelection.length);
   await page.getByRole('button', { name: 'Add right selection' }).click();
+  const saveComposition = page.getByRole('button', { name: 'Save combined alternative' });
+  await saveComposition.scrollIntoViewIfNeeded();
+  const saveTarget = await saveComposition.boundingBox();
+  assert.equal(await page.locator('[data-compose-status]').innerText(), 'Selection added.');
   await page.keyboard.press('Control+z');
+  assert.equal(await page.locator('[data-compose-status]').innerText(), '');
+  assert.deepEqual(await saveComposition.boundingBox(), saveTarget);
   assert.equal(await combined.inputValue(), openingSelection);
   await page.keyboard.press('Control+y');
   assert.equal(await combined.inputValue(), openingSelection + '\n\n' + endingSelection);

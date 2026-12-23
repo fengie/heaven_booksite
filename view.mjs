@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { coverDesigns, publishedCover } from './cover-design.mjs';
 import { chapterOpenings, chapterSeal, selectChapterOpening } from './chapter-design.mjs';
 import { compareChapterParagraphs } from './chapter-differences.mjs';
@@ -192,7 +192,8 @@ export function studioEditions(editions, selected, links, prefix, { mappings = [
     <label>Saved text<textarea rows="12" readonly>
 ${safe(draft.body)}</textarea></label></section>`).join('') || '<p>No chapter selected on this side.</p>'}</section>`;
   const hidden = (name, value) => `<input type="hidden" name="${name}" value="${safe(value)}">`;
-  const drafts = selected.map(edition => ({ body: edition.chapters.map(record => record.draft.body).join('\n\n') }));
+  const drafts = selected.map(edition => ({ name: edition.title,
+    body: edition.chapters.map(record => record.draft.body).join('\n\n') }));
   const hasComparison = selected.some(edition => edition.chapters.length > 0);
   const address = selected.length ? new URLSearchParams({
     view: 'editions', left: selected[0].key, right: selected[1].key
@@ -551,13 +552,14 @@ ${submitted.illustration === true ? '<p>Illustration space selected.</p>' : ''}
 ${copy}<a href="${studioUrl(links.novel)}?chapter=${safe(slug)}">Open latest saved chapter</a></section>`, links, true);
 }
 
-function chapterDifferences(left, right, { summary = 'Highlighted differences', leftLabel = 'Only on the left',
-  rightLabel = 'Only on the right', matchText = 'The saved paragraphs match.' } = {}) {
+function chapterDifferences(left, right, { summary = 'Highlighted differences',
+  leftLabel = 'Only on the left · ' + left.name, rightLabel = 'Only on the right · ' + right.name,
+  matchText = 'The saved paragraphs match.' } = {}) {
   const { changes, coarse } = compareChapterParagraphs(left.body, right.body);
   const side = (paragraphs, label, className) => paragraphs.length
-    ? `<div class="${className}"><h3>${label}</h3>${paragraphs.map(paragraph => `<p>${safe(paragraph)}</p>`).join('')}</div>` : '';
+    ? `<div class="${className}"><h3>${safe(label)}</h3>${paragraphs.map(paragraph => `<p>${safe(paragraph)}</p>`).join('')}</div>` : '';
   return `<details class="chapter-differences"><summary>${summary}</summary>
-  ${coarse ? '<p>The unmatched middle is shown as one block because this comparison exceeds the paragraph alignment limit.</p>' : ''}
+  ${coarse ? '<p>Long comparison. Some unchanged paragraphs may appear with nearby edits.</p>' : ''}
   ${changes.length ? changes.map(change => `<section class="chapter-difference">
     ${side(change.left, leftLabel, 'difference-left')}
     ${side(change.right, rightLabel, 'difference-right')}</section>`).join('') : `<p>${matchText}</p>`}</details>`;
@@ -566,6 +568,7 @@ function chapterDifferences(left, right, { summary = 'Highlighted differences', 
 export function studioAlternatives(record, links, left, right, { unsaved, composition } = {}) {
   const editor = studioUrl(links.novel);
   const { draft, alternatives = [], alternativeBases = [], revision, preferredAlternative } = record;
+  const receipt = randomUUID();
   const preferred = preferredAlternative ?? 'draft';
   const choices = [{ id: 'draft', name: 'Current saved draft', body: draft.body, revision },
     ...alternatives.filter(choice => !choice.archived)];
@@ -604,7 +607,7 @@ export function studioAlternatives(record, links, left, right, { unsaved, compos
     const isDraft = choice.id === 'draft';
     const text = `<label>${side} text<textarea name="body" rows="20" maxlength="180000" data-comparison-text="${choice.id}"${isDraft ? ' required' : ''}>${editorText(choice.body)}</textarea></label>`;
     const base = choice.forkedFrom ?? alternativeBases.find(item => item.revision === choice.baseRevision)?.chapter;
-    return `<section><h2>${safe(choice.name)}</h2><p data-comparison-words>${choice.body.match(/\S+/g)?.length ?? 0} words</p>
+    return `<section><h2 id="edit-${side}" tabindex="-1">${safe(choice.name)}</h2><p data-comparison-words>${choice.body.match(/\S+/g)?.length ?? 0} words</p>
     <form method="post" action="${editor}?${safe(comparison)}&amp;alternative=save" data-alternative-editor>
     <input type="hidden" name="id" value="${choice.id}"><input type="hidden" name="revision" value="${choice.revision}">
     ${isDraft ? `<input type="hidden" name="name" value="${safe(choice.name)}">`
@@ -630,6 +633,7 @@ export function studioAlternatives(record, links, left, right, { unsaved, compos
   };
   return layout('Chapter alternatives', `<section class="studio"><p><a href="${editor}?chapter=${draft.slug}">← Chapter editor</a></p>
   <h1>Chapter alternatives</h1><p>${safe(draft.title)}</p>
+  <p class="notice" role="status" data-comparison-saved hidden>Changes saved privately.</p>
   ${unsaved ? `<section class="notice"><h2>${unsaved.length === 2 ? 'Comparison changed' : 'Alternative changed'}</h2>
   <p>Review the latest saved versions below. You can load your unsaved edits or copy the passages you want to keep. Save or copy your edits before leaving this page.</p>
   ${unsaved.map(({ id, name, body }, index) => {
@@ -647,6 +651,23 @@ export function studioAlternatives(record, links, left, right, { unsaved, compos
     <label class="illustration-option" hidden data-review-label><input type="checkbox" data-reviewed> I reviewed the ${side}edit and kept what I need.</label>
     <p role="status"></p></div>`;
   }).join('')}</section>` : ''}
+  ${second ? `<form method="get" action="${editor}" class="actions">
+  <input type="hidden" name="chapter" value="${draft.slug}"><input type="hidden" name="view" value="alternatives">
+  <label>Left version<select name="left">${options(first.id)}</select></label>
+  <label>Right version<select name="right">${options(second.id)}</select></label>
+  <button class="button" type="submit">Compare versions</button></form>` : ''}
+  ${second ? `${chapterDifferences(first, second, { summary: 'Highlighted differences in saved versions' })}
+  <nav class="actions comparison-jumps" aria-label="Edit saved versions">
+    <a href="#edit-Left">Edit left · ${safe(first.name)}</a>
+    <a href="#edit-Right">Edit right · ${safe(second.name)}</a>
+  </nav>
+  <button class="button" type="button" data-preview-differences hidden>Compare current edits</button>
+  <p data-preview-differences-status role="status"></p>
+  <dialog class="comparison-reader comparison-difference-preview" aria-labelledby="comparison-difference-title">
+    <header><h2 id="comparison-difference-title">Current paragraph differences</h2>
+    <form method="dialog"><button class="button" autofocus>Back to comparison</button></form></header>
+    <article data-preview-differences-result tabindex="0" aria-label="Paragraph differences"></article>
+  </dialog>` : ''}
   <form method="post" action="${editor}?${safe(comparison)}&amp;alternative=fork" class="actions">
   <input type="hidden" name="revision" value="${safe(revision)}">
   <label>New alternative name<input name="name" maxlength="80" required></label>
@@ -654,11 +675,6 @@ export function studioAlternatives(record, links, left, right, { unsaved, compos
   ${choices.filter(choice => choice.id !== 'draft').map(choice =>
     `<option value="${choice.id}:${choice.revision}">Saved alternative: ${safe(choice.name)}</option>`).join('')}</select></label>
   <button class="button" type="submit">Create alternative</button></form>
-  ${second ? `<form method="get" action="${editor}" class="actions">
-  <input type="hidden" name="chapter" value="${draft.slug}"><input type="hidden" name="view" value="alternatives">
-  <label>Left version<select name="left">${options(first.id)}</select></label>
-  <label>Right version<select name="right">${options(second.id)}</select></label>
-  <button class="button" type="submit">Compare versions</button></form>` : ''}
   ${second ? '<label class="illustration-option"><input type="checkbox" data-sync-comparison> Scroll versions together</label>' : ''}
   ${second ? `<form method="post" action="${editor}?${safe(comparison)}&amp;alternative=save-both"
     data-save-both-alternatives hidden><button class="button" type="submit">${first.id === 'draft' || second.id === 'draft'
@@ -673,9 +689,10 @@ export function studioAlternatives(record, links, left, right, { unsaved, compos
   ${second ? '<p role="status" data-copy-status></p>' : ''}
   ${second || composition ? `<details data-composition${composition ? ' open' : ''}>
   <summary>Combine into a new alternative</summary>
-  ${composition ? '<p class="notice">A version changed or the chapter reached its alternative limit. Your unsaved composition is below.</p>' : ''}
+  ${composition ? '<p class="notice">Check saved versions before retrying. This submission may already be saved, a version changed or the chapter reached its alternative limit. Your unsaved composition is below.</p>' : ''}
   <form method="post" action="${editor}?${safe(comparison)}&amp;alternative=compose" data-compose-alternative${composition ? ' data-unsaved-composition' : ''}>
   <input type="hidden" name="revision" value="${safe(revision)}">
+  <input type="hidden" name="receipt" value="${receipt}">
   <label>Combined alternative name<input name="name" maxlength="80" value="${safe(composition?.name ?? '')}" required></label>
   <label>Combined text<textarea name="body" rows="12" maxlength="180000" required>
 ${safe(composition?.body ?? '')}</textarea></label>
@@ -684,18 +701,11 @@ ${safe(composition?.body ?? '')}</textarea></label>
   </form>
   ${composition ? '<label class="illustration-option" hidden data-separate-label><input type="checkbox" autocomplete="off" data-separate-composition> I kept the combined version elsewhere. Allow saving the other edits without it. Leaving this page will discard this copy.</label>' : ''}
   ${second ? `<form method="post" action="${editor}?${safe(comparison)}&amp;alternative=save-all" data-save-all hidden>
+    <input type="hidden" name="receipt" value="${receipt}">
     <button class="button primary" type="submit">Save all three</button>
     <span role="status"></span>
   </form>` : ''}
   </details>` : ''}
-  ${second ? `<button class="button" type="button" data-preview-differences hidden>Compare current edits</button>
-  <p data-preview-differences-status role="status"></p>
-  <dialog class="comparison-reader comparison-difference-preview" aria-labelledby="comparison-difference-title">
-    <header><h2 id="comparison-difference-title">Current paragraph differences</h2>
-    <form method="dialog"><button class="button" autofocus>Back to comparison</button></form></header>
-    <article data-preview-differences-result tabindex="0" aria-label="Paragraph differences"></article>
-  </dialog>
-  ${chapterDifferences(first, second, { summary: 'Highlighted differences in saved versions' })}` : ''}
   ${reviewDownload}
   ${archived.length ? `<details><summary>Archived alternatives (${archived.length})</summary><ul>${archived.map(choice =>
     `<li>${safe(choice.name)}${management(choice, 'restore', 'Restore ' + choice.name)}${history(choice)}</li>`).join('')}</ul></details>` : ''}

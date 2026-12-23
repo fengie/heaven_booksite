@@ -436,6 +436,29 @@ test('local edition keeps writing across restarts and downloads only the publish
   assert.match(await (await get(editor + '?chapter=first')).text(), /Later private edit/);
   const current = (await (await get(editor + '?chapter=first')).text()).match(/name="revision" value="([^"]+)"/)[1];
   await save('first', '1', 'Private after restart', 'draft', current);
+  const firstPath = editor + '?chapter=first';
+  const draft = (await (await get(firstPath)).text()).match(/name="revision" value="([^"]+)"/)[1];
+  const fork = await post(firstPath + '&alternative=fork', { name: 'Option', revision: draft, from: 'saved' });
+  assert.equal(fork.status, 303);
+  const option = new URL(fork.headers.get('location'), site.origin).searchParams.get('right');
+  const comparison = firstPath + '&view=alternatives&left=draft&right=' + option;
+  const right = (await (await get(comparison)).text())
+    .split('name="id" value="' + option + '"')[1].match(/name="revision" value="([^"]+)"/)[1];
+  const combined = await post(comparison + '&alternative=save-all', {
+    'left-id': 'draft', 'left-revision': draft, 'left-body': 'Private after restart, revised',
+    'right-id': option, 'right-revision': right, 'right-name': 'Option', 'right-body': 'Private ending',
+    revision: draft, name: 'Joined option', body: 'Private opening\n\nEnding <joined>'
+  });
+  assert.equal(combined.status, 303);
+  const joined = combined.headers.get('location');
+  const verifyVersions = async () => {
+    const sources = await (await get(comparison)).text();
+    assert.match(sources, /Left text<textarea[^>]*>Private after restart, revised<\/textarea>/);
+    assert.match(sources, /Right text<textarea[^>]*>Private ending<\/textarea>/);
+    assert.match(await (await get(joined)).text(), /Right text<textarea[^>]*>Private opening\n\nEnding &lt;joined&gt;<\/textarea>/);
+    assert.equal(await (await get('/novels/book?download=booksite')).text(), await data.text());
+  };
+  await verifyVersions();
   const form = new FormData();
   form.set('body', 'Saved photo');
   form.set('alt', 'Book icon');
@@ -471,6 +494,8 @@ test('local edition keeps writing across restarts and downloads only the publish
   site = await startLocal(restored, key, 0, { ffmpeg });
   assert.equal((await get('/studio', { 'x-booksite-device': previous })).status, 403);
   assert.equal((await get('/local/continue-writing', { 'x-booksite-device': previous })).status, 403);
+  assert.equal((await get(joined, { 'x-booksite-device': previous })).status, 403);
+  await verifyVersions();
   assert.equal((await post('/local/continue-writing', {})).status, 405);
   await resume(editor + '?chapter=first');
   assert.match(await (await get(editor + '?chapter=first')).text(), /Private after restart/);
@@ -478,7 +503,7 @@ test('local edition keeps writing across restarts and downloads only the publish
   if (verifyShort) await verifyShort();
   const publicChapter = await (await get('/novels/book/read/first')).text();
   assert.match(publicChapter, /Reader copy &lt;script&gt;/);
-  assert.doesNotMatch(publicChapter, /Private after restart/);
+  assert.doesNotMatch(publicChapter, /Private after restart|Private ending|Private opening|Joined option/);
   const shelf = await (await get('/local')).text();
   assert.ok(shelf.includes('href="/local/continue-writing">Continue writing</a>'));
   assert.doesNotMatch(shelf, /Private after restart|\?chapter=first/);

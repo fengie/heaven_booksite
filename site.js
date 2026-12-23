@@ -261,6 +261,27 @@ function implicitSave(event) {
     event.target.matches('input[type="text"], input:not([type]), input[type="number"]');
 }
 
+function protectEditor(hasEdits) {
+  // A stopped POST leaves this document alive. Only its own departure may
+  // skip the warning, even if the author doesn't type again before leaving.
+  let pendingSubmit;
+  const guard = event => {
+    if (pendingSubmit && !pendingSubmit.defaultPrevented) {
+      pendingSubmit = null;
+      return;
+    }
+    event.preventDefault();
+    event.returnValue = true;
+  };
+  const remove = () => window.removeEventListener('beforeunload', guard);
+  const sync = () => {
+    pendingSubmit = null;
+    if (hasEdits()) window.addEventListener('beforeunload', guard);
+    else remove();
+  };
+  return { sync, remove, allowSubmit(event) { pendingSubmit = event; } };
+}
+
 const alternativeForms = Array.from(document.querySelectorAll('[data-alternative-editor]'));
 const compositionForm = document.querySelector('[data-compose-alternative]');
 const writingForms = compositionForm ? [...alternativeForms, compositionForm] : alternativeForms;
@@ -292,11 +313,7 @@ if (writingForms.length || pendingRecovery.size) {
     compositionForm.closest('details').open = true;
     return true;
   }
-  const guard = event => { event.preventDefault(); event.returnValue = true; };
-  const sync = () => {
-    if (hasUnsavedWork()) window.addEventListener('beforeunload', guard);
-    else window.removeEventListener('beforeunload', guard);
-  };
+  const { sync, allowSubmit } = protectEditor(hasUnsavedWork);
   for (const form of writingForms) {
     // Match the server's trimmed required fields. Blank alternative bodies
     // are valid, but a blank draft or composition would lose the whole editor.
@@ -309,9 +326,8 @@ if (writingForms.length || pendingRecovery.size) {
       validate();
     }
     form.addEventListener('input', sync);
-    form.addEventListener('submit', () => {
-      if (!hasUnsavedWork([form]))
-        window.removeEventListener('beforeunload', guard);
+    form.addEventListener('submit', event => {
+      if (!hasUnsavedWork([form])) allowSubmit(event);
     });
   }
   for (const recovery of pendingRecovery) {
@@ -369,6 +385,47 @@ if (writingForms.length || pendingRecovery.size) {
     for (const form of writingForms) form.addEventListener('input', () => { status.textContent = ''; });
   }
   const saveBoth = document.querySelector('[data-save-both-alternatives]');
+  // Match only this tab's successful redirect. Keep all author data out of
+  // storage and the receipt, and never treat a reload as another save.
+  const receiptKey = 'booksite-comparison-submit';
+  const saved = document.querySelector('[data-comparison-saved]');
+  if (location.hash.startsWith('#saved-')) {
+    try {
+      if (sessionStorage.getItem(receiptKey) === location.hash.slice(7)) {
+        sessionStorage.removeItem(receiptKey);
+        saved.hidden = false;
+      }
+    } catch { /* Storage is optional. The saved panes still open. */ }
+    history.replaceState(null, '', location.pathname + location.search);
+  }
+  window.addEventListener('pagehide', () => { saved.hidden = true; });
+  for (const form of writingForms) form.addEventListener('input', () => { saved.hidden = true; });
+  // Chromium may construct form data more than once for one submission.
+  // Issue the receipt after the pane-level validation handlers have run.
+  const savingForms = [...writingForms, saveBoth, document.querySelector('[data-save-all]')];
+  document.addEventListener('submit', event => {
+    const form = event.target;
+    if (event.defaultPrevented || !savingForms.includes(form)) return;
+    saved.hidden = true;
+    const check = document.createElement('a');
+    const comparison = new URL(form.action);
+    comparison.searchParams.delete('alternative');
+    check.href = comparison.href;
+    check.target = '_blank';
+    check.rel = 'noopener';
+    check.textContent = 'Check saved versions in a new tab';
+    form.querySelector('[role="status"]').replaceChildren('Save not yet confirmed. ', check, ' before retrying.');
+    // Both ways to create a combined alternative share one server-issued receipt.
+    const existing = form.elements.namedItem('receipt');
+    try {
+      const receipt = existing ?? document.createElement('input');
+      receipt.type = 'hidden';
+      receipt.name = 'receipt';
+      if (!existing) receipt.value = crypto.randomUUID();
+      sessionStorage.setItem(receiptKey, receipt.value);
+      if (!existing) form.append(receipt);
+    } catch { /* A normal form submission still works without a receipt. */ }
+  });
   for (const form of alternativeForms) {
     const status = form.querySelector('[data-alternative-save-status]');
     const count = form.closest('section').querySelector('[data-comparison-words]');
@@ -422,7 +479,7 @@ if (writingForms.length || pendingRecovery.size) {
         event.preventDefault();
         return;
       }
-      if (!hasUnsavedWork(alternativeForms)) window.removeEventListener('beforeunload', guard);
+      if (!hasUnsavedWork(alternativeForms)) allowSubmit(event);
     });
     const addPanes = event => {
       for (const [index, form] of alternativeForms.entries()) {
@@ -453,7 +510,7 @@ if (writingForms.length || pendingRecovery.size) {
           event.preventDefault();
           return;
         }
-        window.removeEventListener('beforeunload', guard);
+        allowSubmit(event);
       });
       saveAll.addEventListener('formdata', event => {
         addPanes(event);
@@ -492,6 +549,33 @@ function insertPassage(editor, position, text, status) {
   return false;
 }
 
+const passageStatus = document.querySelector('[data-copy-status]');
+const restoredSelections = new WeakMap();
+function selectedPassage(source, button) {
+  const { selectionStart: start, selectionEnd: end } = source;
+  const text = source.value.slice(start, end);
+  const restored = restoredSelections.get(source);
+  if (restored && restored.start === start && restored.end === end && restored.button !== button) {
+    // Position survives navigation. Moving that passage into a draft is a
+    // separate decision, especially if the highlight has scrolled offscreen.
+    restored.button = button;
+    const excerpt = text.length > 80 ? text.slice(0, 77) + '…' : text;
+    selectionProblem(source, 'Restored selection “' + excerpt + '”. Select another passage or choose “' +
+      button.textContent + '” again to use it.');
+    return null;
+  }
+  restoredSelections.delete(source);
+  return text;
+}
+
+function selectionProblem(source, message) {
+  // The other pane and the composition form may be several screens away.
+  (source.closest('label') || source).before(passageStatus);
+  passageStatus.textContent = message;
+  source.focus({ preventScroll: true });
+  passageStatus.scrollIntoView({ block: 'start' });
+}
+
 if (compositionForm) {
   const editor = compositionForm.elements.body;
   const status = compositionForm.querySelector('[data-compose-status]');
@@ -499,18 +583,17 @@ if (compositionForm) {
     const source = button.closest('section').querySelector('[data-comparison-text]');
     button.hidden = false;
     button.addEventListener('click', () => {
-      const text = source.value.slice(source.selectionStart, source.selectionEnd);
-      compositionForm.closest('details').open = true;
+      const text = selectedPassage(source, button);
+      if (text === null) return;
       if (!text.trim()) {
-        status.textContent = 'Select text in the comparison pane first.';
-        source.focus();
-        return;
+        return selectionProblem(source, 'Select text to add to the combined version first.');
       }
       const separator = editor.value ? '\n\n' : '';
       if (editor.value.length + separator.length + text.length > editor.maxLength) {
-        status.textContent = 'The selection would exceed the chapter length limit.';
-        return;
+        return selectionProblem(source, 'Select less text to fit the combined version’s length limit.');
       }
+      passageStatus.textContent = '';
+      compositionForm.closest('details').open = true;
       if (!insertPassage(editor, editor.value.length, separator + text, status)) return;
       status.textContent = 'Selection added.';
     });
@@ -550,16 +633,19 @@ function savePosition(storage, key, value, action) {
 const comparison = document.querySelector('[data-comparison-chapter]');
 if (comparison) {
   const editors = [...comparison.querySelectorAll('[data-comparison-text]')];
-  const reader = document.querySelector('.comparison-reader');
+  const versionName = editor => {
+    const name = editor.form.elements.name;
+    return name.value.trim() || name.defaultValue;
+  };
+  const reader = document.querySelector('[data-comparison-reading-text]')?.closest('dialog');
   if (typeof reader?.showModal === 'function') {
     const title = reader.querySelector('h2');
     const text = reader.querySelector('[data-comparison-reading-text]');
     for (const button of comparison.querySelectorAll('[data-read-comparison]')) {
       const editor = button.closest('section').querySelector('[data-comparison-text]');
-      const name = editor.form.elements.name;
       button.hidden = false;
       button.addEventListener('click', () => {
-        title.textContent = name.value.trim() || name.defaultValue;
+        title.textContent = versionName(editor);
         text.textContent = editor.value || 'This version is empty.';
         reader.showModal();
         text.scrollTop = 0;
@@ -584,19 +670,20 @@ if (comparison) {
       if (loading) return;
       loading = true;
       document.querySelector('[data-comparison-error]')?.remove();
-      status.textContent = '';
+      status.textContent = 'Opening comparison…';
       try {
         const { compareChapterParagraphs } = await import('/chapter-differences.mjs');
         const { changes, coarse } = compareChapterParagraphs(editors[0].value, editors[1].value);
+        const names = { left: versionName(editors[0]), right: versionName(editors[1]) };
         result.replaceChildren();
-        if (coarse) result.append(element('p', 'The unmatched middle is shown as one block.'));
+        if (coarse) result.append(element('p', 'Long comparison. Some unchanged paragraphs may appear with nearby edits.'));
         if (!changes.length) result.append(element('p', 'The current paragraphs match.'));
         for (const change of changes) {
           const section = element('section', '', 'chapter-difference');
           for (const side of ['left', 'right']) {
             if (!change[side].length) continue;
             const column = element('div', '', 'difference-' + side);
-            column.append(element('h3', 'Only on the ' + side), element('p', change[side].join('\n\n')));
+            column.append(element('h3', 'Only on the ' + side + ' · ' + names[side]), element('p', change[side].join('\n\n')));
             section.append(column);
           }
           result.append(section);
@@ -604,9 +691,10 @@ if (comparison) {
         preview.showModal();
         result.scrollTop = 0;
       } catch {
-        status.textContent = 'The paragraph comparison could not open. Try again.';
-        reportSessionFailure('comparison', 'preview', status.textContent, button);
+        reportSessionFailure('comparison', 'preview',
+          'The comparison could not open. Choose “Compare current edits” to retry.', button);
       } finally {
+        status.textContent = '';
         loading = false;
       }
     });
@@ -650,6 +738,10 @@ if (comparison) {
           positions[id] = { top, start, end };
           if (!editor) continue;
           editor.setSelectionRange(start, end);
+          if (start !== end) {
+            restoredSelections.set(editor, { start, end });
+            editor.addEventListener('input', () => restoredSelections.delete(editor), { once: true });
+          }
           setScroll(editor, top);
         }
       }
@@ -672,24 +764,22 @@ if (comparison) {
   comparison.addEventListener('focusout', saveComparisonPosition);
   window.addEventListener('pagehide', saveComparisonPosition);
   const scrollRange = editor => editor.scrollHeight - editor.clientHeight;
-  const copyStatus = document.querySelector('[data-copy-status]');
   for (const button of comparison.querySelectorAll('[data-copy-selection]')) {
     const source = button.closest('section').querySelector('[data-comparison-text]');
     const destination = editors.find(editor => editor !== source);
     button.hidden = false;
     button.addEventListener('click', () => {
-      const text = source.value.slice(source.selectionStart, source.selectionEnd);
+      const text = selectedPassage(source, button);
+      if (text === null) return;
       if (!text) {
-        copyStatus.textContent = 'Select text to copy first.';
-        source.focus();
-        return;
+        return selectionProblem(source, 'Select text to copy first.');
       }
       if (destination.value.length + text.length > destination.maxLength) {
-        copyStatus.textContent = 'The selection would exceed the other version’s length limit.';
-        return;
+        return selectionProblem(source, 'Select less text to fit the other version’s length limit.');
       }
-      if (!insertPassage(destination, destination.selectionEnd, text, copyStatus)) return;
-      copyStatus.textContent = 'Selection copied. Save to keep the edit.';
+      (destination.closest('label') || destination).before(passageStatus);
+      if (!insertPassage(destination, destination.selectionEnd, text, passageStatus)) return;
+      passageStatus.textContent = 'Selection copied. Save to keep the edit.';
     });
   }
   for (const editor of editors) {
@@ -926,18 +1016,8 @@ function bindEditor() {
   const value = field => field.type === 'checkbox' ? field.checked : field.value;
   const initialValues = fields.map(value);
   let saving = false;
-  const guard = event => {
-    event.preventDefault();
-    event.returnValue = true;
-  };
   const changed = () => fields.some((field, index) => value(field) !== initialValues[index]);
-  const syncGuard = () => {
-    if (saving || isUnsavedCopy || changed()) {
-      window.addEventListener('beforeunload', guard);
-    } else {
-      window.removeEventListener('beforeunload', guard);
-    }
-  };
+  const { sync: syncGuard, remove, allowSubmit } = protectEditor(() => saving || isUnsavedCopy || changed());
   let pendingRead;
   const waitMessage = 'Wait for the file to load and review the text before saving.';
   const cancelImport = document.createElement('button');
@@ -1122,7 +1202,7 @@ function bindEditor() {
         history.replaceState(null, '', expected);
         document.querySelector('main#main').replaceWith(main);
         document.title = result.title;
-        window.removeEventListener('beforeunload', guard);
+        remove();
         window.removeEventListener('pageshow', syncGuard);
         bindStudio();
         if (field) {
@@ -1146,7 +1226,7 @@ function bindEditor() {
           document.querySelector('[data-discard-draft-copy]')?.closest('.notice')?.remove();
           document.querySelector('.notice[role="status"]')?.remove();
           form.closest('.studio-layout').before(conflict);
-          conflict.querySelector('[data-discard-draft-copy]').addEventListener('submit', discard);
+          conflict.querySelector('[data-discard-draft-copy]').addEventListener('submit', allowSubmit);
           form.elements.revision.value = current.elements.revision.value;
           form.querySelector('[value="publish"]')?.remove();
           form.querySelector('[value="draft"]').textContent = 'Save recovered draft';
@@ -1175,7 +1255,6 @@ function bindEditor() {
       if (form.isConnected && followUp !== undefined) void saveChapter('draft', followUp);
     }
   };
-  const discard = () => window.removeEventListener('beforeunload', guard);
   if (form.hasAttribute('data-chapter-editor')) {
     bindSceneOrder(form.querySelector('[data-scene-order]'), editor);
     const draft = form.querySelector('button[name="intent"][value="draft"]');
@@ -1228,9 +1307,9 @@ function bindEditor() {
       saveChapter(event.submitter.value);
       return;
     }
-    if (event.submitter?.formTarget !== '_blank') window.removeEventListener('beforeunload', guard);
+    if (event.submitter?.formTarget !== '_blank') allowSubmit(event);
   });
-  document.querySelector('[data-discard-draft-copy]')?.addEventListener('submit', discard);
+  document.querySelector('[data-discard-draft-copy]')?.addEventListener('submit', allowSubmit);
   window.addEventListener('pageshow', syncGuard);
   syncGuard();
   fileInput.addEventListener('change', async () => {

@@ -489,7 +489,9 @@ export function createBooksite({ directory, origin, ownerToken, allowLoopbackPre
           const invalid = () => failure(400, 'Check the alternative', 'Use a name of up to 80 characters and text within the chapter limit.');
           if (revision !== '' && !validAlternativeId(revision)) return invalid();
           const comparison = new URLSearchParams({ chapter: slug, view: 'alternatives' });
-          const returnTo = () => send(303, '', { ...noStore, Location: route + '?' + comparison });
+          const receipt = validAlternativeId(field('receipt')) ? field('receipt') : undefined;
+          const returnTo = receipt => send(303, '', { ...noStore, Location: route + '?' + comparison +
+            (validAlternativeId(receipt) ? '#saved-' + receipt : '') });
           for (const side of ['left', 'right']) {
             const choice = url.searchParams.get(side);
             if (choice === 'draft' || validAlternativeId(choice)) comparison.set(side, choice);
@@ -537,14 +539,14 @@ export function createBooksite({ directory, origin, ownerToken, allowLoopbackPre
               ? { id: parts[0], revision: parts[1] } : undefined;
             if (composing ? (!body?.trim() || body.length > 180000) : (from !== 'saved' && from !== 'empty' && !source))
               return invalid();
-            const id = await active.forkAlternative(slug, name, revision, { body, source });
+            const id = await active.forkAlternative(slug, name, revision, { body, source, receipt: composing ? receipt : undefined });
             if (!id && composing)
               return send(409, studioAlternatives(await active.read(slug), scopedNavigation,
                 comparison.get('left'), comparison.get('right'), { composition: { name, body } }), noStore);
             if (!id) return failure(409, 'Alternative not created', 'Reload the comparison to select a current saved version or check its alternative limit.');
             if (source) comparison.set('left', source.id);
             comparison.set('right', id);
-            return returnTo();
+            return returnTo(composing ? field('receipt') : null);
           }
           const readEdit = prefix => {
             const id = field(prefix + 'id');
@@ -554,7 +556,7 @@ export function createBooksite({ directory, origin, ownerToken, allowLoopbackPre
               body: id === 'draft' ? body?.trim() : body };
           };
           const both = all || alternativeAction === 'save-both';
-          const composition = all ? { id: randomUUID(), revision, name: field('name')?.trim(),
+          const composition = all ? { id: randomUUID(), receipt, revision, name: field('name')?.trim(),
             body: field('body')?.replaceAll('\r\n', '\n') } : undefined;
           if (all && (!validAlternativeId(revision) || !composition.name || composition.name.length > 80 ||
               !composition.body?.trim() || composition.body.length > 180000)) return invalid();
@@ -567,7 +569,7 @@ export function createBooksite({ directory, origin, ownerToken, allowLoopbackPre
               edits[1].id !== comparison.get('right'))) return invalid();
           if (await active.saveAlternatives(slug, edits, { localOwner, composition })) {
             if (all) comparison.set('right', composition.id);
-            return returnTo();
+            return returnTo(field('receipt'));
           }
           return send(409, studioAlternatives(await active.read(slug), scopedNavigation,
             comparison.get('left'), comparison.get('right'), { unsaved: edits, composition }), noStore);

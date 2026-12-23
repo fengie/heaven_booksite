@@ -250,7 +250,7 @@ test('chapter alternatives are private, editable independently and survive a res
   assert.match(savedPair, /Right text<textarea[^>]*>Private paired ending/);
   assert.match(await openPrivate(revisionUrl(first, pair['left-revision'])), /Published river checkpoint/);
   assert.equal((await fetch(url + revisionUrl(second, pair['right-revision']), { headers: { authorization } })).status, 200);
-  const composer = { revision: currentRevision, name: 'Combined option',
+  const composer = { revision: currentRevision, name: 'Combined option', receipt: crypto.randomUUID(),
     body: 'Private paired opening\n\nPrivate paired ending <unique>' };
   assert.equal((await post(compare + '&alternative=compose', composer, { origin })).status, 401);
   assert.equal((await manage('compose', { ...composer, body: '   ' })).status, 400);
@@ -261,6 +261,10 @@ test('chapter alternatives are private, editable independently and survive a res
   assert.match(recoveredComposition, /data-unsaved-composition/);
   assert.match(recoveredComposition, /Private paired opening\s+Private paired ending &lt;unique&gt;/);
   assert.doesNotMatch(await openPrivate(compare), /Combined option/);
+  const receipts = [...savedPair.matchAll(/name="receipt" value="([^"]+)"/g)].map(match => match[1]);
+  assert.equal(receipts.length, 2);
+  assert.equal(receipts[0], receipts[1]);
+  composer.receipt = receipts[0];
   const completedComposition = await manage('compose', composer);
   assert.equal(completedComposition.status, 303);
   const composedPath = completedComposition.headers.get('location');
@@ -270,6 +274,10 @@ test('chapter alternatives are private, editable independently and survive a res
   await stop();
   url = await start();
   assert.match(await openPrivate(composedPath), /Combined option[\s\S]*Private paired ending &lt;unique&gt;/);
+  // Simulate a lost redirect followed by the same POST after restart.
+  const replay = await manage('compose', composer);
+  assert.equal(replay.status, 409);
+  assert.match(await replay.text(), /data-unsaved-composition/);
   const sourcesAfterComposition = await openPrivate(compare);
   assert.match(sourcesAfterComposition, /Left text<textarea[^>]*>Private paired opening<\/textarea>/);
   assert.match(sourcesAfterComposition, /Right text<textarea[^>]*>Private paired ending<\/textarea>/);
@@ -326,6 +334,9 @@ test('chapter alternatives are private, editable independently and survive a res
     'left-revision': revisionOf('draft', reopenedPair), 'right-revision': revisionOf(first, reopenedPair),
     'left-body': 'Private triple baseline', 'right-body': 'Private triple alternative' };
   const saveAll = () => post(draftComparison + '&alternative=save-all', updatedTriple);
+  const repeated = await post(draftComparison + '&alternative=save-all', { ...updatedTriple, receipt: composer.receipt });
+  assert.equal(repeated.status, 409);
+  assert.doesNotMatch(await openPrivate(draftComparison), /Private triple baseline/);
   const complete = await saveAll();
   assert.equal(complete.status, 303);
   assert.equal((await saveAll()).status, 409);
