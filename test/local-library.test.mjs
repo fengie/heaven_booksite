@@ -619,12 +619,20 @@ test('local edition keeps writing across restarts and downloads only the publish
       const tab = await context.newPage();
       tab.setDefaultTimeout(5000);
       const positions = new Map();
+      let originalPosition;
       for (const [book, width] of [['/novels/book', 1280], [path, 360]]) {
         await tab.setViewportSize({ width, height: 800 });
+        if (positions.size) {
+          // Let layout and the scroll handler finish before leaving the original.
+          await tab.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+          assert.equal(await tab.evaluate(() => localStorage.getItem('sdh-reading-position')),
+            originalPosition);
+        }
         await tab.goto(book + '/read/first');
         const anchor = await tab.locator('.prose p[data-passage]').first().getAttribute('id');
         await tab.goto(book + '/read/first#' + anchor);
         await tab.waitForFunction(id => localStorage.getItem('sdh-reading-position')?.includes('#' + id + '#'), anchor);
+        if (!positions.size) originalPosition = await tab.evaluate(() => localStorage.getItem('sdh-reading-position'));
         positions.set(book, book + '/read/first#' + anchor);
       }
       for (const [book, expected] of positions) {

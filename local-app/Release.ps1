@@ -4,11 +4,24 @@ param([Parameter(Mandatory)][string]$Destination,
 $ErrorActionPreference = 'Stop'
 $sha = git rev-parse HEAD
 if ($sha -cnotmatch '^[0-9a-f]{40}$' -or ($env:GITHUB_SHA -and $sha -cne $env:GITHUB_SHA)) { throw 'Wrong checkout' }
-if ((Get-FileHash -LiteralPath $EncoderZip).Hash -ne '8bf817dd094cb899615703aeee9a677483000679261118ad839eaf0a702bb187') { throw 'Encoder checksum mismatch' }
+# The upstream daily build expired. Recover only the same encoder from the pinned
+# Booksite release, never its launcher, application, Node or desktop runtime.
+$hash = (Get-FileHash -LiteralPath $EncoderZip -Algorithm SHA256).Hash
+$prior = $hash -eq 'ef135f23ac10e698d858d2351cd67e0b8ea2e0e55c593c52190650b8a40ffc50'
+if (!$prior -and $hash -ne '8bf817dd094cb899615703aeee9a677483000679261118ad839eaf0a702bb187') { throw 'Encoder checksum mismatch' }
 $dir = (New-Item -ItemType Directory -Path $Destination).FullName
-$encoder = Join-Path $dir 'encoder'
-[IO.Compression.ZipFile]::ExtractToDirectory((Resolve-Path -LiteralPath $EncoderZip).Path,$encoder)
-$bundle = Join-Path $encoder 'ffmpeg-n9.1-34-g0cad0744d7-win64-lgpl-shared-9.1'
+$bundle = Join-Path $dir 'encoder'
+$bin = (New-Item -ItemType Directory -Path "$bundle\bin" -Force).FullName
+$archive = [IO.Compression.ZipFile]::OpenRead((Resolve-Path -LiteralPath $EncoderZip).Path)
+try {
+  $root = 'ffmpeg-n9.1-34-g0cad0744d7-win64-lgpl-shared-9.1'
+  $prefix = if ($prior) { 'runtime' } else { "$root/bin" }
+  $license = if ($prior) { 'runtime/FFmpeg-LICENSE.txt' } else { "$root/LICENSE.txt" }
+  foreach ($name in 'ffmpeg.exe','avcodec-63.dll','avdevice-63.dll','avfilter-12.dll','avformat-63.dll','avutil-61.dll','swresample-7.dll','swscale-10.dll') {
+    [IO.Compression.ZipFileExtensions]::ExtractToFile($archive.GetEntry("$prefix/$name"), "$bin\$name")
+  }
+  [IO.Compression.ZipFileExtensions]::ExtractToFile($archive.GetEntry($license), "$bundle\LICENSE.txt")
+} finally { $archive.Dispose() }
 $old = $env:PATH
 Push-Location "$PSScriptRoot/../desktop"
 try {

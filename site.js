@@ -1778,6 +1778,9 @@ if (publishedReader) {
     remember(document.getElementById(previous || ''));
   });
   window.addEventListener('hashchange', rememberJump);
+  // Reflow can scroll a short chapter without a reader changing passages.
+  // Resume tracking on the first scroll away from the new layout position.
+  window.addEventListener('resize', () => { jumpScrollY = window.scrollY; });
   // Old exact anchors still belong to their original revision. Only the
   // reader's own bookmark can move to a uniquely matching published passage.
   if (savedChapter === chapter && savedFragment && location.hash === savedFragment &&
