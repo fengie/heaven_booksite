@@ -444,8 +444,9 @@ test('local edition keeps writing across restarts and downloads only the publish
   const comparison = firstPath + '&view=alternatives&left=draft&right=' + option;
   const right = (await (await get(comparison)).text())
     .split('name="id" value="' + option + '"')[1].match(/name="revision" value="([^"]+)"/)[1];
+  const revisedDraft = 'Private after restart, revised';
   const combined = await post(comparison + '&alternative=save-all', {
-    'left-id': 'draft', 'left-revision': draft, 'left-body': 'Private after restart, revised',
+    'left-id': 'draft', 'left-revision': draft, 'left-body': revisedDraft,
     'right-id': option, 'right-revision': right, 'right-name': 'Option', 'right-body': 'Private ending',
     revision: draft, name: 'Joined option', body: 'Private opening\n\nEnding <joined>'
   });
@@ -601,7 +602,7 @@ test('local edition keeps writing across restarts and downloads only the publish
         assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
         await page.getByRole('link', { name: 'Continue writing' }).click();
         assert.equal(page.url(), site.origin + editor + '?chapter=first');
-        assert.equal((await page.locator('[data-chapter-editor] [name=body]').inputValue()).trim(), 'Private after restart');
+        assert.equal((await page.locator('[data-chapter-editor] [name=body]').inputValue()).trim(), revisedDraft);
         await page.goto('/local');
         await page.getByRole('link', { name: 'Continue reading' }).click();
         assert.equal(new URL(page.url()).pathname, chapter);
@@ -618,12 +619,20 @@ test('local edition keeps writing across restarts and downloads only the publish
       const tab = await context.newPage();
       tab.setDefaultTimeout(5000);
       const positions = new Map();
+      let originalPosition;
       for (const [book, width] of [['/novels/book', 1280], [path, 360]]) {
         await tab.setViewportSize({ width, height: 800 });
+        if (positions.size) {
+          // Let layout and the scroll handler finish before leaving the original.
+          await tab.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+          assert.equal(await tab.evaluate(() => localStorage.getItem('sdh-reading-position')),
+            originalPosition);
+        }
         await tab.goto(book + '/read/first');
         const anchor = await tab.locator('.prose p[data-passage]').first().getAttribute('id');
         await tab.goto(book + '/read/first#' + anchor);
         await tab.waitForFunction(id => localStorage.getItem('sdh-reading-position')?.includes('#' + id + '#'), anchor);
+        if (!positions.size) originalPosition = await tab.evaluate(() => localStorage.getItem('sdh-reading-position'));
         positions.set(book, book + '/read/first#' + anchor);
       }
       for (const [book, expected] of positions) {
