@@ -75,6 +75,7 @@ jobs:
       - run: npm test
         env:
           BOOKSITE_REQUIRE_NATIVE_DOCUMENT_PARSERS: '1'
+          BOOKSITE_TEST_INK: '1'
           BOOKSITE_TEST_FFMPEG: /usr/bin/ffmpeg
       - name: Verify the author studio in Chromium
         run: npm run test:browser

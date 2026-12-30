@@ -444,8 +444,9 @@ test('local edition keeps writing across restarts and downloads only the publish
   const comparison = firstPath + '&view=alternatives&left=draft&right=' + option;
   const right = (await (await get(comparison)).text())
     .split('name="id" value="' + option + '"')[1].match(/name="revision" value="([^"]+)"/)[1];
+  const revisedDraft = 'Private after restart, revised';
   const combined = await post(comparison + '&alternative=save-all', {
-    'left-id': 'draft', 'left-revision': draft, 'left-body': 'Private after restart, revised',
+    'left-id': 'draft', 'left-revision': draft, 'left-body': revisedDraft,
     'right-id': option, 'right-revision': right, 'right-name': 'Option', 'right-body': 'Private ending',
     revision: draft, name: 'Joined option', body: 'Private opening\n\nEnding <joined>'
   });
@@ -601,7 +602,7 @@ test('local edition keeps writing across restarts and downloads only the publish
         assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
         await page.getByRole('link', { name: 'Continue writing' }).click();
         assert.equal(page.url(), site.origin + editor + '?chapter=first');
-        assert.equal((await page.locator('[data-chapter-editor] [name=body]').inputValue()).trim(), 'Private after restart');
+        assert.equal((await page.locator('[data-chapter-editor] [name=body]').inputValue()).trim(), revisedDraft);
         await page.goto('/local');
         await page.getByRole('link', { name: 'Continue reading' }).click();
         assert.equal(new URL(page.url()).pathname, chapter);
